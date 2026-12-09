@@ -21,8 +21,11 @@ check() { if eval "$2"; then ok "$1"; else not_ok "$1"; fi; }
 setup() {
     cleanup_watchers
     R=$TMP_BASE/$1
+    [ -d "$R" ] && chmod -R u+w "$R"
     rm -rf "$R"
-    mkdir -p "$R/pkg" "$R/stubs" "$R/state" "$R/mnt/us/documents" "$R/var/local/system" "$R/tmp" "$R/proc"
+    mkdir -p "$R/pkg" "$R/stubs" "$R/state" "$R/mnt/us/documents" "$R/var/local/system" "$R/tmp" "$R/proc" "$R/etc/upstart"
+    # The root file system is read-only until mntroot rw.
+    chmod a-w "$R/etc/upstart"
     cp -R "$REPO/package/." "$R/pkg/"
     export KT_ROOT="$R" PKG_DIR="$R/pkg" KT_STUBS="$R/stubs" STATE="$R/state"
     export KDEV_WATCH_INTERVAL=1 AK_APPREG_WAIT=0
@@ -51,6 +54,22 @@ case "$2" in
 esac
 EOS
     printf '#!/bin/sh\necho "sqlite3 $*" >>"$STATE/calls"\nexit ${STUB_SQLITE_RC:-0}\n' >"$R/stubs/sqlite3"
+    # mntroot: rw makes etc/upstart writable, ro read-only again. Test
+    # modes: mntroot_fail (rw does nothing), mntroot_corrupt (ro damages
+    # the jobs, like a write that did not land), mntroot_slow (rw waits).
+    cat >"$R/stubs/mntroot" <<'EOS'
+#!/bin/sh
+echo "mntroot $*" >>"$STATE/calls"
+case "$1" in
+    rw) [ -f "$STATE/mntroot_slow" ] && sleep 3
+        [ -f "$STATE/mntroot_fail" ] || chmod u+w "$KT_ROOT/etc/upstart" ;;
+    ro) if [ -f "$STATE/mntroot_corrupt" ]; then
+            for f in "$KT_ROOT"/etc/upstart/*.conf; do [ -f "$f" ] && echo "# damaged" >>"$f"; done
+        fi
+        chmod a-w "$KT_ROOT/etc/upstart" ;;
+esac
+exit 0
+EOS
     printf '#!/bin/sh\necho "tcpsvd $*" >>"$STATE/calls"\nexec sleep 30\n' >"$R/stubs/tcpsvd"
     printf '#!/bin/sh\nexec "$@"\n' >"$R/stubs/setsid"
     printf '#!/bin/sh\ncat "$STATE/pidof" 2>/dev/null || exit 1\n' >"$R/stubs/pidof"
@@ -327,6 +346,13 @@ check "msg fills placeholders" '[ "$(I18N_DIR=$R/i18n lib msg greet A B)" = "Hel
 printf 'lang=de\n' >"$R/settings.t"
 check "msg falls back to English for a missing key" '[ "$(AK_SETTINGS_FILE=$R/settings.t I18N_DIR=$R/i18n lib msg only_en)" = English ]'
 check "msg in German" '[ "$(AK_SETTINGS_FILE=$R/settings.t I18N_DIR=$R/i18n lib msg greet A B)" = "Hallo B und A" ]'
+check "msg falls back to the kit texts" '[ "$(AK_SETTINGS_FILE=$R/settings.t I18N_DIR=$R/i18n lib msg kit.save)" = Speichern ]'
+printf 'kit.save=Keep\n' >>"$R/i18n/en.txt"
+I18N_DIR=$R/i18n lib write_i18n_js >"$R/i18n.js"
+check "i18n.js has the kit texts, and a key of the app wins once" '[ "$(grep -o "\"kit.save\":\"[A-Za-z]*\"" "$R/i18n.js" | tr "\n" " ")" = "\"kit.save\":\"Speichern\" \"kit.save\":\"Keep\" " ] && grep -q "\"en\":{\"kit.cancel\":\"Cancel\"" "$R/i18n.js"'
+if command -v node >/dev/null 2>&1; then
+    check "i18n.js with kit texts is valid JavaScript" 'node -e "var s=require(\"fs\").readFileSync(process.argv[1],\"utf8\"); var o=new Function(s + \"; return AK_I18N;\")(); if(o.de[\"kit.folderUp\"]!==\"Eine Ebene nach oben\"||o.en[\"kit.save\"]!==\"Keep\"||o.en.greet.indexOf(\"Hello\")) process.exit(1)" "$R/i18n.js"'
+fi
 printf '# comment\nbattery_min=20\n' >"$SETTINGS"
 check "set_setting keeps comments" 'lib set_setting battery_min 10 && grep -q "^# comment" "$SETTINGS" && grep -qx "battery_min=10" "$SETTINGS"'
 check "set_setting refuses an invalid value" '! lib set_setting battery_min 99 && grep -qx "battery_min=10" "$SETTINGS"'
@@ -335,6 +361,208 @@ check "set_setting refuses a language without catalog" '! lib set_setting lang x
 printf '\357\273\277battery_min=20\r\n' >"$SETTINGS"
 check "settings with BOM and CRLF are read" '[ "$(lib get battery_min)" = 20 ]'
 rm -f "$SETTINGS"
+
+# ---------------------------------------------------------------- kit: autostart
+
+setup autostart
+JOB=$R/etc/upstart/kindle-devkit.conf
+last_mntroot() { grep mntroot "$STATE/calls" 2>/dev/null | tail -n 1; }
+not_root() { [ "$(id -u)" != 0 ]; }
+check "no autostart job at first" '! lib ak_autostart_enabled'
+lib ak_autostart_on boot-restore
+check "ak_autostart_on writes the job" '[ $? = 0 ] && [ -f "$JOB" ] && lib ak_autostart_enabled'
+check "the job is exactly ak_autostart_job_text plus a new line" '[ "$(cat "$JOB")" = "$(lib ak_autostart_job_text boot-restore)" ] && [ "$(tail -c 1 "$JOB" | od -An -c | tr -d " ")" = "\\n" ]'
+check "the job starts on framework_ready, once" 'grep -qx "start on framework_ready" "$JOB" && ! grep -q respawn "$JOB"'
+check "the job checks the kill switch and the package first" 'grep -qx "    \[ -e /mnt/us/kindle-devkit/NO_AUTOSTART \] && exit 0" "$JOB" && grep -qx "    L=/mnt/us/kmc/kpm/packages/kindle-devkit/launch.sh" "$JOB"'
+check "the job runs the action detached" 'grep -qx "        setsid sh \"\$L\" boot-restore </dev/null >/dev/null 2>&1 &" "$JOB"'
+check "the job has no test path in it" '! grep -q "$R" "$JOB"'
+check "the root file system was writable only for the write" '[ "$(grep mntroot "$STATE/calls" | tr "\n" ,)" = "mntroot rw,mntroot ro," ]'
+if not_root; then
+    check "the root file system is read-only again" '[ ! -w "$R/etc/upstart" ]'
+fi
+: >"$STATE/calls"
+lib ak_autostart_on boot-restore
+check "the same job again does not touch the root file system" '[ $? = 0 ] && ! grep -q mntroot "$STATE/calls"'
+lib ak_autostart_on boot-other
+check "another action rewrites the job" '[ $? = 0 ] && grep -q "setsid sh \"\$L\" boot-other " "$JOB" && [ "$(last_mntroot)" = "mntroot ro" ]'
+check "a bad action is refused" 'lib ak_autostart_on "x;reboot"; [ $? = 2 ] && lib ak_autostart_on ""; [ $? = 2 ] && lib ak_autostart_on -x; [ $? = 2 ] && grep -q boot-other "$JOB"'
+
+# The job itself, with the Kindle paths moved into the fake root.
+sed -n '/^script$/,/^end script$/p' "$JOB" | sed '1d;$d' | sed "s|/mnt/us|$R/mnt/us|g" >"$R/job.sh"
+mkdir -p "$R/mnt/us/kmc/kpm/packages/kindle-devkit" "$R/mnt/us/kindle-devkit"
+sh "$R/job.sh"
+sleep 1
+check "the job without the package does nothing" '[ ! -e "$STATE/autorun" ]'
+printf '#!/bin/sh\necho "$1" >"$STATE/autorun"\n' >"$R/mnt/us/kmc/kpm/packages/kindle-devkit/launch.sh"
+touch "$R/mnt/us/kindle-devkit/NO_AUTOSTART"
+sh "$R/job.sh"
+sleep 1
+check "the job with the kill switch does nothing" '[ ! -e "$STATE/autorun" ] && ! lib ak_autostart_allowed'
+rm -f "$R/mnt/us/kindle-devkit/NO_AUTOSTART"
+sh "$R/job.sh"
+sleep 1
+check "the job runs launch.sh with the action" '[ "$(cat "$STATE/autorun" 2>/dev/null)" = boot-other ] && lib ak_autostart_allowed'
+
+: >"$STATE/calls"
+lib ak_autostart_off
+check "ak_autostart_off removes the job" '[ $? = 0 ] && [ ! -e "$JOB" ] && [ "$(grep mntroot "$STATE/calls" | tr "\n" ,)" = "mntroot rw,mntroot ro," ]'
+: >"$STATE/calls"
+lib ak_autostart_off
+check "ak_autostart_off without a job does not touch the root file system" '[ $? = 0 ] && ! grep -q mntroot "$STATE/calls"'
+check "ak_remove_upstart_job without a job does nothing" 'lib ak_remove_upstart_job && ! grep -q mntroot "$STATE/calls"'
+
+touch "$STATE/mntroot_corrupt"
+lib ak_autostart_on boot-restore
+check "a job that reads back wrong is removed again (rollback)" '[ $? = 1 ] && [ ! -e "$JOB" ] && [ "$(last_mntroot)" = "mntroot ro" ]'
+check "the failed write is in the log" 'grep -q "autostart: could not write" "$RUNDIR/kindle-devkit.log"'
+rm -f "$STATE/mntroot_corrupt"
+if not_root; then
+    touch "$STATE/mntroot_fail"
+    : >"$STATE/calls"
+    lib ak_autostart_on boot-restore
+    check "a root file system that stays read-only fails cleanly" '[ $? = 1 ] && [ ! -e "$JOB" ] && [ "$(last_mntroot)" = "mntroot ro" ]'
+    rm -f "$STATE/mntroot_fail"
+fi
+touch "$STATE/mntroot_slow"
+: >"$STATE/calls"
+sh -c '. "$PKG_DIR/lib.sh"; ak_autostart_on boot-restore' &
+pid=$!
+sleep 1
+kill -TERM "$pid"
+wait "$pid"
+rc=$?
+rm -f "$STATE/mntroot_slow"
+check "a TERM during the write sets the root file system back to read-only" '[ "$rc" != 0 ] && [ "$(last_mntroot)" = "mntroot ro" ] && [ ! -e "$JOB" ]'
+
+# The job of kindle-tailscale, written by the kit: byte for byte the same
+# as the job that kindle-tailscale writes today (tests/fixtures), so the
+# jobs on the Kindles stay valid when kindle-tailscale moves to the kit.
+kts_kit() {
+    (
+        AK_APP=kindle-tailscale
+        AK_WAF_ID=io.github.rorar.kindletailscale
+        AK_AUTOSTART_NOTE='# Written by the scriptlet "Tailscale Autostart on". Remove it with
+# "Tailscale Autostart off". Emergency stop: create the file'
+        # shellcheck source=/dev/null
+        . "$R/pkg/appkit/appkit.sh"
+        "$@"
+    )
+}
+FIX=$HERE/fixtures/kts-autostart.conf
+kts_kit ak_autostart_job_text autostart-run >"$R/kts-text.conf"
+check "the kit job text for kindle-tailscale equals the job of kindle-tailscale" 'cmp -s "$R/kts-text.conf" "$FIX"'
+kts_kit ak_autostart_on autostart-run
+check "the job file the kit writes for kindle-tailscale is byte-identical" 'cmp -s "$R/etc/upstart/kindle-tailscale.conf" "$FIX"'
+: >"$STATE/calls"
+kts_kit ak_autostart_on autostart-run
+check "an existing kindle-tailscale job stays untouched" '! grep -q mntroot "$STATE/calls"'
+KTS_REPO=${KTS_REPO:-$REPO/../kindle-tailscale}
+if [ -f "$KTS_REPO/package/launch.sh" ] && grep -q "^autostart_job_text() {" "$KTS_REPO/package/launch.sh"; then
+    ( PKG_ID=kindle-tailscale
+      eval "$(sed -n '/^autostart_job_text() {/,/^}/p' "$KTS_REPO/package/launch.sh")"
+      autostart_job_text ) >"$R/kts-live.conf"
+    check "the fixture is the job text of the kindle-tailscale source next to this repo" 'cmp -s "$R/kts-live.conf" "$FIX"'
+fi
+
+# ---------------------------------------------------------------- kit: quick actions
+
+setup quick
+# A kit app with three quick actions.
+qkit() {
+    (
+        AK_APP=kindle-kittest
+        AK_WAF_ID=io.example.kittest
+        AK_DEFAULTS="lang=auto quick_actions=off"
+        AK_QUICK_ACTIONS="start stop status"
+        # shellcheck source=/dev/null
+        . "$R/pkg/appkit/appkit.sh"
+        "$@"
+    )
+}
+D=$R/mnt/us/documents
+for q in app start stop status; do printf '#!/bin/sh\n# Name: %s\n' "$q" >"$R/pkg/scriptlets/kx-$q.sh"; done
+have() { for _f in "$@"; do [ -f "$D/kx-$_f.sh" ] || return 1; done; }
+lacks() { for _f in "$@"; do [ ! -e "$D/kx-$_f.sh" ] && [ ! -e "$D/kx-$_f.sh.sdr" ] || return 1; done; }
+qkit install_scriptlets kx-
+check "install_scriptlets PREFIX without a list installs all (as before)" 'have app start stop status'
+mkdir -p "$D/kx-stop.sh.sdr" "$D/kx-start.sh.sdr"
+qkit install_scriptlets kx- "start,status"
+check "install_scriptlets with a list keeps app and the chosen ones" 'have app start status && [ -d "$D/kx-start.sh.sdr" ]'
+check "install_scriptlets removes the others and their .sdr folders" 'lacks stop'
+qkit install_scriptlets kx- ""
+check "an empty list leaves only the app entry" 'have app && lacks start stop status'
+cp "$R/pkg/scriptlets/kdev-app.sh" "$D/"
+qkit install_scriptlets kx- ""
+check "the scriptlets of other apps stay" '[ -f "$D/kdev-app.sh" ]'
+check "ak_quick_selected is empty by default" '[ -z "$(qkit ak_quick_selected)" ]'
+mkdir -p "$R/mnt/us/kindle-kittest"
+check "a comma list of quick actions is a valid setting" 'qkit set_setting quick_actions stop,start'
+check "ak_quick_selected prints the list, one per line, in its order" '[ "$(qkit ak_quick_selected | tr "\n" " ")" = "stop start " ]'
+qkit install_scriptlets kx- "$(qkit ak_quick_selected)"
+check "install_scriptlets takes the lines of ak_quick_selected" 'have app start stop && lacks status'
+check "quick_actions=on selects all" 'qkit set_setting quick_actions on && [ "$(qkit ak_quick_selected | tr "\n" " ")" = "start stop status " ]'
+check "unknown, empty or odd quick actions are refused" '! qkit set_setting quick_actions start,reboot && ! qkit set_setting quick_actions start,,stop && ! qkit set_setting quick_actions ,start && ! qkit set_setting quick_actions "start;reboot" && ! qkit set_setting quick_actions Start && ! qkit set_setting quick_actions "" && grep -qx "quick_actions=on" "$R/mnt/us/kindle-kittest/settings.txt"'
+check "without AK_QUICK_ACTIONS the kit leaves the setting to the app" '! lib ak_quick_valid start'
+
+# ---------------------------------------------------------------- kit: hex and folders
+
+setup folders
+check "hex_decode decodes a path" '[ "$(lib hex_decode 2f6d6e742f75732f646f63756d656e7473)" = /mnt/us/documents ]'
+check "hex_decode keeps UTF-8 bytes" '[ "$(lib hex_decode 42c3bc63686572)" = "Bücher" ]'
+check "hex_decode takes upper case hex" '[ "$(lib hex_decode 2F41)" = /A ]'
+check "hex_decode keeps % and \\ as text" '[ "$(lib hex_decode 25735c6e)" = "%s\\n" ]'
+check "hex_decode of nothing is nothing" '[ -z "$(lib hex_decode "")" ]'
+for bad in 616 6g 61-62 "61 62" 610a62 0a 6100 00 7f 611f 0d; do
+    check "hex_decode refuses $bad" 'out=$(lib hex_decode "$bad"); [ $? = 1 ] && [ -z "$out" ]'
+done
+H512=$(awk 'BEGIN { for (i = 0; i < 512; i++) printf "61" }')
+check "hex_decode takes 512 bytes" '[ "$(lib hex_decode "$H512" | wc -c | tr -d " ")" = 512 ]'
+check "hex_decode refuses 513 bytes" '! lib hex_decode "${H512}61" >/dev/null'
+
+U=$R/mnt/us
+mkdir -p "$U/documents/b" "$U/documents/a" "$U/documents/.hidden" "$U/documents/with space" "$U/documents/quo\"te" "$U/music"
+: >"$U/documents/file.txt"
+ln -s "$R/etc" "$U/documents/link"
+ln -s "$R/etc" "$U/out"
+check "ak_list_dirs lists folders sorted, without hidden ones, files and links" '[ "$(lib ak_list_dirs /mnt/us/documents)" = "{\"ok\":true,\"path\":\"/mnt/us/documents\",\"parent\":\"/mnt/us\",\"dirs\":[\"a\",\"b\",\"quo\\\"te\",\"with space\"],\"more\":false}" ]'
+if command -v python3 >/dev/null 2>&1; then
+    check "ak_list_dirs prints valid JSON" 'lib ak_list_dirs /mnt/us/documents | python3 -I -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if d[\"dirs\"][2]==\"quo\\\"te\" else 1)"'
+fi
+check "ak_list_dirs of /mnt/us has no parent" 'lib ak_list_dirs /mnt/us | grep -q "^{\"ok\":true,\"path\":\"/mnt/us\",\"parent\":null,\"dirs\":\[.*\"documents\",\"music\""'
+check "ak_list_dirs takes a trailing slash" 'lib ak_list_dirs /mnt/us/documents/ | grep -q "\"path\":\"/mnt/us/documents\","'
+check "ak_list_dirs of an empty folder" '[ "$(lib ak_list_dirs /mnt/us/music)" = "{\"ok\":true,\"path\":\"/mnt/us/music\",\"parent\":\"/mnt/us\",\"dirs\":[],\"more\":false}" ]'
+for bad in /mnt/us/documents/.. /mnt/us/../.. /mnt/us/./documents /etc / "" documents /mnt/usx /mnt /mnt/us/.hidden /mnt/us/documents/.hidden /mnt/us//documents /mnt/us/out /mnt/us/documents/link /mnt/us/missing /mnt/us/documents/file.txt "/mnt/us/a
+b"; do
+    check "ak_list_dirs refuses \"$(printf '%s' "$bad" | tr '\n' '|')\"" 'out=$(lib ak_list_dirs "$bad"); [ $? = 1 ] && [ -z "$out" ]'
+done
+mkdir -p "$U/many"
+i=0
+while [ "$i" -lt 201 ]; do mkdir "$U/many/d$i"; i=$((i + 1)); done
+check "ak_list_dirs lists at most 200 folders and says there are more" '[ "$(lib ak_list_dirs /mnt/us/many | tr , "\n" | grep -c "\"d[0-9]*\"")" = 200 ] && lib ak_list_dirs /mnt/us/many | grep -q "\"more\":true}$"'
+check "AK_LIST_MAX sets the limit" '[ "$(AK_LIST_MAX=2 lib ak_list_dirs /mnt/us/documents)" = "{\"ok\":true,\"path\":\"/mnt/us/documents\",\"parent\":\"/mnt/us\",\"dirs\":[\"a\",\"b\"],\"more\":true}" ]'
+
+# The server helpers param_hex and reply_dirs, with a test API.
+export AK_TOKEN=0123456789abcdef AK_PORT=45000
+cat >"$R/api-kit.sh" <<'EOS'
+. "$PKG_DIR/lib.sh"
+app_route() {
+    case "$1" in
+        echo) _v=$(param_hex v) || fail "400 Bad Request" "hex"
+              reply "200 OK" "{\"ok\":true,\"v\":$(json_str "$_v")}" ;;
+        dirs) reply_dirs ;;
+    esac
+}
+EOS
+kreq() { printf 'GET %s HTTP/1.1\r\nHost: 127.0.0.1:45000\r\n\r\n' "$1" | AK_API=$R/api-kit.sh sh "$PKG_DIR/appkit/server.sh"; }
+kcode() { kreq "$1" | head -n 1 | cut -d" " -f2; }
+kbody() { kreq "$1" | tail -n 1; }
+T="t=$AK_TOKEN"
+check "param_hex passes a decoded path to the app" '[ "$(kbody "/api/echo?v=2f6d6e742f7573&$T")" = "{\"ok\":true,\"v\":\"/mnt/us\"}" ]'
+check "param_hex refuses a new line, NUL, odd length, plain text and a missing value" '[ "$(kcode "/api/echo?v=610a&$T")" = 400 ] && [ "$(kcode "/api/echo?v=6100&$T")" = 400 ] && [ "$(kcode "/api/echo?v=616&$T")" = 400 ] && [ "$(kcode "/api/echo?v=%2fetc&$T")" = 400 ] && [ "$(kcode "/api/echo?$T")" = 400 ]'
+check "reply_dirs lists a folder" '[ "$(kcode "/api/dirs?p=2f6d6e742f75732f646f63756d656e7473&$T")" = 200 ] && kbody "/api/dirs?p=2f6d6e742f75732f646f63756d656e7473&$T" | grep -q "\"dirs\":\[\"a\",\"b\","'
+check "reply_dirs without p lists /mnt/us" 'kbody "/api/dirs?$T" | grep -q "^{\"ok\":true,\"path\":\"/mnt/us\",\"parent\":null"'
+check "reply_dirs refuses paths outside /mnt/us and .." '[ "$(kcode "/api/dirs?p=2f657463&$T")" = 400 ] && [ "$(kcode "/api/dirs?p=2f6d6e742f75732f2e2e&$T")" = 400 ] && [ "$(kcode "/api/dirs?p=zz&$T")" = 400 ]'
+unset AK_TOKEN AK_PORT
 
 # ---------------------------------------------------------------- install
 
@@ -659,6 +887,7 @@ check "the scriptlet opens the app with kpm" 'grep -qx "/var/local/kmc/bin/kpm l
 # ---------------------------------------------------------------- end
 
 cleanup_watchers
+chmod -R u+w "$TMP_BASE" 2>/dev/null
 rm -rf "$TMP_BASE"
 echo
 echo "$PASS passed, $FAIL failed"

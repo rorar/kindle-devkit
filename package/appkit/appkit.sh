@@ -19,6 +19,8 @@
 #   AK_DATA_DIR         settings folder on USB storage (default: /mnt/us/$AK_APP)
 #   AK_RUN_DIR          runtime folder in tmpfs (default: /tmp/$AK_APP)
 #   AK_APP_MAX_SECONDS  the app server stops after this time (default 1800)
+#   AK_QUICK_ACTIONS    names of the quick actions, e.g. "start stop status"
+#   AK_AUTOSTART_NOTE   comment lines of the autostart job (see ak_autostart_on)
 # Optional hook, defined by the app:
 #   app_valid_setting NAME VALUE   returns 0 if VALUE is allowed for NAME
 
@@ -40,6 +42,12 @@ AK_APP_MAX_SECONDS=${AK_APP_MAX_SECONDS:-1800}
 AK_LOG=${AK_LOG:-$AK_RUN_DIR/$AK_APP.log}
 AK_LOG_MAX_BYTES=${AK_LOG_MAX_BYTES:-65536}
 I18N_DIR=${I18N_DIR:-$PKG_DIR/i18n}
+AK_KIT_I18N_DIR=${AK_KIT_I18N_DIR:-$AK_KIT_DIR/i18n}
+AK_UPSTART_JOB=${AK_UPSTART_JOB:-$KT_ROOT/etc/upstart/$AK_APP.conf}
+AK_NO_AUTOSTART=${AK_NO_AUTOSTART:-$AK_DATA_DIR/NO_AUTOSTART}
+AK_QUICK_ACTIONS=${AK_QUICK_ACTIONS:-}
+AK_QUICK_SETTING=${AK_QUICK_SETTING:-quick_actions}
+AK_US_ROOT=${AK_US_ROOT:-/mnt/us}
 SYSTEM_LOCALE_FILE=$KT_ROOT/var/local/system/locale
 
 WAF_DIR=$KT_ROOT/var/local/mesquite/$AK_WAF_NAME
@@ -134,8 +142,11 @@ lang() {
 }
 
 # catalog_text LANG KEY prints the text of KEY from one language file.
+# Keys the app does not have come from the kit catalog appkit/i18n/LANG.txt.
 catalog_text() {
-    sed -n "s/^$2=//p" "$I18N_DIR/$1.txt" 2>/dev/null | head -n 1
+    _ak_ct=$(sed -n "s/^$2=//p" "$I18N_DIR/$1.txt" 2>/dev/null | head -n 1)
+    [ -z "$_ak_ct" ] && _ak_ct=$(sed -n "s/^$2=//p" "$AK_KIT_I18N_DIR/$1.txt" 2>/dev/null | head -n 1)
+    printf '%s\n' "$_ak_ct"
 }
 
 # msg KEY [ARG ...] prints one message in the language in use. {1}, {2} ...
@@ -176,7 +187,8 @@ languages() {
 }
 
 # write_i18n_js prints all language files as one JavaScript object for the
-# page: AK_I18N[code][key] = text.
+# page: AK_I18N[code][key] = text. The texts of the kit (appkit/i18n, keys
+# kit.*) come first; a key in the app's file wins.
 write_i18n_js() {
     printf 'var AK_I18N = {'
     _ak_first=1
@@ -187,13 +199,20 @@ write_i18n_js() {
         [ "$_ak_first" = 1 ] || printf ','
         _ak_first=0
         printf '"%s":' "$_ak_c"
-        tr -d '\r' <"$_ak_f" | awk '
-            BEGIN { printf "{"; n = 0 }
+        { cat "$AK_KIT_I18N_DIR/$_ak_c.txt" 2>/dev/null; echo; cat "$_ak_f"; } | tr -d '\r' | awk '
+            BEGIN { n = 0 }
             /^#/ || !/=/ { next }
             { k = $0; sub(/=.*/, "", k); v = $0; sub(/^[^=]*=/, "", v)
-              gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v)
-              printf "%s\"%s\":\"%s\"", (n++ ? "," : ""), k, v }
-            END { printf "}" }'
+              if (!(k in val)) { order[n++] = k }
+              val[k] = v }
+            END {
+              printf "{"
+              for (i = 0; i < n; i++) {
+                  v = val[order[i]]
+                  gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v)
+                  printf "%s\"%s\":\"%s\"", (i ? "," : ""), order[i], v
+              }
+              printf "}" }'
     done
     printf '};\n'
 }
@@ -235,6 +254,10 @@ valid_setting() {
         *)
             # Only names with a default exist.
             case " $AK_DEFAULTS " in *" $1="*) ;; *) return 1 ;; esac
+            if [ -n "$AK_QUICK_ACTIONS" ] && [ "$1" = "$AK_QUICK_SETTING" ]; then
+                ak_quick_valid "$2"
+                return
+            fi
             command -v app_valid_setting >/dev/null 2>&1 || return 1
             app_valid_setting "$1" "$2" ;;
     esac
@@ -325,6 +348,28 @@ kit_status_fields() {
     printf '"package":%s,"lang":%s,"lang_setting":%s,"system_lang":%s' \
         "$(json_str "$(package_version)")" "$(json_str "$(lang)")" \
         "$(json_str "$(get lang)")" "$(json_str "$(system_lang)")"
+}
+
+# hex_decode HEX prints the text of a hex string such as 2f6d6e74 ("/mnt").
+# The page sends values with "/" or spaces this way (AK.hex), because param
+# refuses them. Returns 1 and prints nothing for: odd length, other
+# characters than 0-9 a-f A-F, more than 512 bytes, and control
+# characters (bytes 00-1f and 7f: no NUL, no new line). Bytes from 80 up
+# pass, so UTF-8 names work.
+hex_decode() {
+    case "$1" in *[!0-9a-fA-F]*) return 1 ;; esac
+    [ "${#1}" -le 1024 ] && [ $((${#1} % 2)) -eq 0 ] || return 1
+    _ak_fmt=$(printf '%s\n' "$1" | tr 'A-F' 'a-f' | awk '{
+        h = "0123456789abcdef"
+        for (i = 1; i < length($0); i += 2) {
+            v = (index(h, substr($0, i, 1)) - 1) * 16 + index(h, substr($0, i + 1, 1)) - 1
+            if (v < 32 || v == 127) { exit 1 }
+            out = out sprintf("\\%03o", v)
+        }
+        printf "%s", out }') || return 1
+    # The format holds only octal escapes \NNN, made above.
+    # shellcheck disable=SC2059
+    printf "$_ak_fmt"
 }
 
 # ---------------------------------------------------------------- WAF app
@@ -454,15 +499,40 @@ app_watch() {
 
 # ---------------------------------------------------------------- scriptlets
 
-# install_scriptlets PREFIX copies package/scriptlets/PREFIX*.sh to the
-# library folder; remove_scriptlets PREFIX deletes them and their .sdr
-# folders.
+# install_scriptlets PREFIX [LIST] copies library entries from
+# package/scriptlets to /mnt/us/documents.
+#   Without LIST: every scriptlets/PREFIX*.sh.
+#   With LIST (names separated by spaces, commas or new lines; may be
+#   empty): PREFIXapp.sh always, and PREFIXNAME.sh only for each NAME in
+#   LIST. Every other PREFIX*.sh of the package is removed from the library
+#   together with its .sdr folder. With the quick actions:
+#     install_scriptlets kts- "$(ak_quick_selected)"
+# remove_scriptlets PREFIX deletes them all and their .sdr folders.
 DOCS_DIR=${DOCS_DIR:-$KT_ROOT/mnt/us/documents}
 
 install_scriptlets() {
     mkdir -p "$DOCS_DIR" || return 1
+    if [ "$#" -lt 2 ]; then
+        for _ak_s in "$PKG_DIR"/scriptlets/"$1"*.sh; do
+            [ -f "$_ak_s" ] && cp -f "$_ak_s" "$DOCS_DIR/"
+        done
+        return 0
+    fi
+    _ak_sel=" $(printf '%s' "$2" | tr ',\n' '  ') "
     for _ak_s in "$PKG_DIR"/scriptlets/"$1"*.sh; do
-        [ -f "$_ak_s" ] && cp -f "$_ak_s" "$DOCS_DIR/"
+        [ -f "$_ak_s" ] || continue
+        _ak_n=${_ak_s##*/}
+        _ak_q=${_ak_n#"$1"}
+        _ak_q=${_ak_q%.sh}
+        case "$_ak_q" in
+            app) cp -f "$_ak_s" "$DOCS_DIR/" ;;
+            *)
+                case "$_ak_sel" in
+                    *" $_ak_q "*) cp -f "$_ak_s" "$DOCS_DIR/" ;;
+                    *) rm -f "$DOCS_DIR/$_ak_n"
+                       rm -rf "$DOCS_DIR/$_ak_n.sdr" ;;
+                esac ;;
+        esac
     done
     return 0
 }
@@ -475,4 +545,206 @@ remove_scriptlets() {
         rm -rf "$DOCS_DIR/$_ak_n.sdr"
     done
     return 0
+}
+
+# ---------------------------------------------------------------- quick actions
+#
+# Quick actions are single library entries next to the app entry, one
+# scriptlet each. AK_QUICK_ACTIONS names them; the setting AK_QUICK_SETTING
+# (default quick_actions; it needs a default in AK_DEFAULTS) holds "on"
+# (all), "off" (none) or a comma list. valid_setting checks it with
+# ak_quick_valid.
+
+# ak_is_quick NAME returns 0 if NAME is one of AK_QUICK_ACTIONS.
+ak_is_quick() {
+    for _ak_q in $AK_QUICK_ACTIONS; do
+        [ "$_ak_q" = "$1" ] && return 0
+    done
+    return 1
+}
+
+# ak_quick_valid VALUE returns 0 for on, off, or a comma list of quick
+# action names without empty items.
+ak_quick_valid() {
+    case "$1" in
+        on|off) return 0 ;;
+        ""|,*|*,|*,,*|*[!a-z0-9,-]*) return 1 ;;
+    esac
+    _ak_rest=$1,
+    while [ -n "$_ak_rest" ]; do
+        ak_is_quick "${_ak_rest%%,*}" || return 1
+        _ak_rest=${_ak_rest#*,}
+    done
+    return 0
+}
+
+# ak_quick_selected prints the quick actions that are switched on, one per
+# line, in the order of the setting.
+ak_quick_selected() {
+    _ak_v=$(get "$AK_QUICK_SETTING")
+    case "$_ak_v" in
+        on) for _ak_q in $AK_QUICK_ACTIONS; do echo "$_ak_q"; done ;;
+        off|"") ;;
+        *) printf '%s\n' "$_ak_v" | tr ',' '\n' ;;
+    esac
+}
+
+# ---------------------------------------------------------------- autostart
+#
+# The autostart is an upstart job /etc/upstart/AK_APP.conf on the root file
+# system. It runs once per boot on framework_ready (no respawn) and starts
+# "launch.sh RUN_ACTION" detached. It does nothing if the kill switch
+# AK_DATA_DIR/NO_AUTOSTART exists (create it over USB) or if the package is
+# gone. The root file system is read-only; the kit makes it writable only
+# for the change and always sets it back, also on exit or a signal.
+
+# mntroot_rw and mntroot_ro make the root file system writable and
+# read-only again (mntroot of the Kindle, else mount -o remount).
+mntroot_rw() {
+    if [ -n "${KT_STUBS:-}" ] || command -v mntroot >/dev/null 2>&1; then
+        sys mntroot rw >/dev/null 2>&1
+    else
+        mount -o remount,rw / >/dev/null 2>&1
+    fi
+}
+
+mntroot_ro() {
+    if [ -n "${KT_STUBS:-}" ] || command -v mntroot >/dev/null 2>&1; then
+        sys mntroot ro >/dev/null 2>&1
+    else
+        mount -o remount,ro / >/dev/null 2>&1
+    fi
+}
+
+# _ak_root_open and _ak_root_close bracket a change of the root file
+# system. The traps replace EXIT, HUP, INT and TERM traps of the caller.
+_ak_root_open() {
+    trap 'mntroot_ro' EXIT
+    trap 'mntroot_ro; exit 1' HUP INT TERM
+    mntroot_rw
+}
+
+_ak_root_close() {
+    mntroot_ro
+    trap - EXIT HUP INT TERM
+}
+
+# ak_autostart_job_text RUN_ACTION prints the job. Its comment lines are
+# "# AK_APP autostart.", AK_AUTOSTART_NOTE and the path of the kill switch.
+# Paths in the job are paths on the Kindle (without KT_ROOT).
+ak_autostart_job_text() {
+    _ak_kill=${AK_NO_AUTOSTART#"$KT_ROOT"}
+    _ak_note=${AK_AUTOSTART_NOTE:-"# Written by the app $AK_APP. Emergency stop: create the file"}
+    cat <<EOF
+# $AK_APP autostart.
+$_ak_note
+# $_ak_kill over USB.
+start on framework_ready
+
+script
+    [ -e $_ak_kill ] && exit 0
+    L=/mnt/us/kmc/kpm/packages/$AK_APP/launch.sh
+    [ -f "\$L" ] || exit 0
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh "\$L" $1 </dev/null >/dev/null 2>&1 &
+    else
+        sh "\$L" $1 </dev/null >/dev/null 2>&1 &
+    fi
+end script
+EOF
+}
+
+# ak_autostart_enabled returns 0 if the job exists.
+ak_autostart_enabled() {
+    [ -e "$AK_UPSTART_JOB" ]
+}
+
+# ak_autostart_allowed returns 1 if the kill switch exists. The run action
+# checks it first, like the job does.
+ak_autostart_allowed() {
+    [ ! -e "$AK_NO_AUTOSTART" ]
+}
+
+# ak_autostart_on RUN_ACTION writes the job, reads it back, and removes it
+# again if it is not exactly the text. A job with the same text stays as
+# it is (the root file system is not touched). Returns 0 on success, 1 if
+# the job could not be written, 2 for a bad RUN_ACTION.
+ak_autostart_on() {
+    case "${1:-}" in ""|-*|*[!a-z0-9-]*) return 2 ;; esac
+    _ak_text=$(ak_autostart_job_text "$1")
+    [ -f "$AK_UPSTART_JOB" ] && [ "$(cat "$AK_UPSTART_JOB" 2>/dev/null)" = "$_ak_text" ] && return 0
+    _ak_root_open
+    { printf '%s\n' "$_ak_text" >"$AK_UPSTART_JOB"; } 2>/dev/null
+    _ak_root_close
+    if [ "$(cat "$AK_UPSTART_JOB" 2>/dev/null)" = "$_ak_text" ]; then
+        log "autostart on: $1"
+        return 0
+    fi
+    log "autostart: could not write $AK_UPSTART_JOB"
+    ak_remove_upstart_job
+    return 1
+}
+
+# ak_autostart_off removes the job. Without a job it does not touch the
+# root file system.
+ak_autostart_off() {
+    ak_remove_upstart_job
+}
+
+# ak_remove_upstart_job deletes the job. It touches the root file system
+# only if the job exists.
+ak_remove_upstart_job() {
+    [ -e "$AK_UPSTART_JOB" ] || return 0
+    _ak_root_open
+    rm -f "$AK_UPSTART_JOB"
+    _ak_root_close
+    if [ -e "$AK_UPSTART_JOB" ]; then
+        log "could not remove $AK_UPSTART_JOB"
+        return 1
+    fi
+    log "removed $AK_UPSTART_JOB"
+    return 0
+}
+
+# ---------------------------------------------------------------- folders
+
+# ak_list_dirs PATH prints the subfolders of PATH as one line of JSON:
+#   {"ok":true,"path":"/mnt/us/documents","parent":"/mnt/us","dirs":[...],"more":false}
+# PATH is a path on the Kindle and must lie in AK_US_ROOT (/mnt/us), also
+# after resolving symbolic links. Refused (return 1, no output): other
+# paths, "." or ".." parts and other hidden parts (starting with "."),
+# "//", control characters, more than 512 bytes. Listed: folders only, no
+# hidden ones, no symbolic links, no names with control characters; sorted
+# by bytes, at most AK_LIST_MAX (200); "more" is true if there were more.
+ak_list_dirs() {
+    _ak_p=$1
+    [ "${#_ak_p}" -le 512 ] || return 1
+    case "$_ak_p" in
+        "$AK_US_ROOT"|"$AK_US_ROOT"/*) ;;
+        *) return 1 ;;
+    esac
+    case "$_ak_p" in */.*|*//*) return 1 ;; esac
+    _ak_cc=$(printf '\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177_')
+    _ak_cc=${_ak_cc%_}
+    case "$_ak_p" in *["$_ak_cc"]*) return 1 ;; esac
+    _ak_p=${_ak_p%/}
+    _ak_base=$(cd "$KT_ROOT$AK_US_ROOT" 2>/dev/null && pwd -P) || return 1
+    _ak_real=$(cd "$KT_ROOT$_ak_p" 2>/dev/null && pwd -P) || return 1
+    case "$_ak_real" in "$_ak_base"|"$_ak_base"/*) ;; *) return 1 ;; esac
+    # The path the caller sees is the resolved one, without KT_ROOT.
+    _ak_p=$AK_US_ROOT${_ak_real#"$_ak_base"}
+    _ak_parent=null
+    [ "$_ak_p" = "$AK_US_ROOT" ] || _ak_parent=$(json_str "${_ak_p%/*}")
+    printf '{"ok":true,"path":%s,"parent":%s,"dirs":[' "$(json_str "$_ak_p")" "$_ak_parent"
+    for _ak_d in "$_ak_real"/*; do
+        [ -d "$_ak_d" ] && [ ! -L "$_ak_d" ] || continue
+        _ak_n=${_ak_d##*/}
+        case "$_ak_n" in *["$_ak_cc"]*) continue ;; esac
+        printf '%s\n' "$_ak_n"
+    done | LC_ALL=C sort | awk -v max="${AK_LIST_MAX:-200}" '
+        { n++
+          if (n > max) { more = 1; next }
+          gsub(/\\/, "\\\\"); gsub(/"/, "\\\"")
+          printf "%s\"%s\"", (n > 1 ? "," : ""), $0 }
+        END { printf "],\"more\":%s}\n", (more ? "true" : "false") }'
 }

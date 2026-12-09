@@ -13,6 +13,7 @@
 #   - t=<token of this session>
 #   - the path is /api/ACTION, and the app's app_route must know ACTION
 # Parameter values are refused unless they consist of A-Z a-z 0-9 . _ , -
+# Other values (paths, text) come hex-encoded: param_hex.
 #
 # The app file $AK_API sources the app library (and with it appkit.sh) and
 # defines app_route ACTION. app_route answers with reply or fail; if it
@@ -65,6 +66,17 @@ param() {
     _pv=$(printf '&%s&' "$QUERY" | sed -n "s/.*&$1=\([^&]*\)&.*/\1/p" | head -n 1)
     case "$_pv" in *[!A-Za-z0-9._,-]*) _pv="" ;; esac
     printf '%s' "$_pv"
+}
+
+# param_hex NAME prints the text of a hex-encoded parameter (AK.hex in the
+# page), for values that param refuses, such as paths. It returns 1 and
+# prints nothing if NAME is missing or not valid for hex_decode (odd
+# length, not hex, over 512 bytes, NUL, new line or other control
+# characters). Check the text before use, like every parameter.
+param_hex() {
+    _ph=$(param "$1")
+    [ -n "$_ph" ] || return 1
+    hex_decode "$_ph"
 }
 
 [ -n "${AK_TOKEN:-}" ] && [ "$(param t)" = "$AK_TOKEN" ] || fail "403 Forbidden" "token"
@@ -120,6 +132,22 @@ set_from_query() {
     _sv=$(param v)
     case " $* " in *" $_sk "*) [ -n "$_sk" ] || fail "400 Bad Request" "key" ;; *) fail "400 Bad Request" "key" ;; esac
     set_setting "$_sk" "$_sv" || fail "400 Bad Request" "value"
+}
+
+# ---------------------------------------------------------------- folders
+
+# reply_dirs answers the subfolders of the folder p (hex, see param_hex;
+# default /mnt/us) with the JSON of ak_list_dirs, or 400 "path". An app
+# offers the folder picker (AK.folderPicker) with one line in app_route:
+#   dirs) reply_dirs ;;
+reply_dirs() {
+    if [ -n "$(param p)" ]; then
+        _rd=$(param_hex p) || fail "400 Bad Request" "path"
+    else
+        _rd=$AK_US_ROOT
+    fi
+    _rj=$(ak_list_dirs "$_rd") || fail "400 Bad Request" "path"
+    reply "200 OK" "$_rj"
 }
 
 app_route "$ACTION"

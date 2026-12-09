@@ -1,0 +1,14 @@
+# App kit language file: English. Texts of the kit (keys kit.*), merged
+# into the page texts of every kit app; a key in the app's own language
+# file wins. Format: key=text, {1} is a placeholder.
+kit.cancel=Cancel
+kit.save=Save
+kit.loading=Loading …
+kit.quickTitle=Quick actions
+kit.quickHint=Single entries in the library, next to the app. Choose which ones.
+kit.folderTitle=Choose a folder
+kit.folderUp=One level up
+kit.folderChoose=Choose this folder
+kit.folderEmpty=No subfolders.
+kit.folderMore=Only the first {1} folders are shown.
+kit.folderError=This folder cannot be read.
