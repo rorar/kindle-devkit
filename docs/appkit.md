@@ -1,0 +1,241 @@
+# App kit
+
+The app kit is the shared part of a Kindle app: a KPM package with a page that mesquite shows (a WAF app), and a small HTTP server on `127.0.0.1` that runs only while the page is in front. kindle-devkit uses it for the app "Kindle Devkit". It is written so that other packages, for example kindle-tailscale, can copy the folder `package/appkit/` unchanged and keep only their own actions, texts and page.
+
+The kit grew out of the app of kindle-tailscale: server rules, session watcher, registry entry, language files and the tap handling are the same, with names that do not depend on one app.
+
+## Files
+
+| File | Runs | Purpose |
+| --- | --- | --- |
+| `appkit/appkit.sh` | sourced by the package scripts | system tool hook, i18n, settings, JSON, WAF registration, app session, scriptlets |
+| `appkit/server.sh` | by `tcpsvd`, once per request | HTTP checks, parameters, jobs; hands the action to the app |
+| `appkit/web/appkit.js` | in the page | global `AK`: buttons, dialogs, server calls, texts, chrome |
+| `appkit/web/appkit.css` | in the page | base e-ink styles |
+| `appkit/web/icons/state-*.svg` | in the page | status icons `ok`, `off`, `wait`, `login` |
+| `appkit/web/flags/*.svg` | in the page | flags for the language button (`de`, `gb`, `none`) |
+
+## How an app uses the kit
+
+A package has this layout:
+
+```
+package/
+  appkit/                 the kit, unchanged
+  lib.sh                  sets AK_* and sources appkit/appkit.sh
+  launch.sh               actions; must map "app" and "app-watch"
+  app/api.sh              app_route ACTION: the server actions
+  app/waf/                index.html, app.js, app.css, config.xml, own icons
+  i18n/en.txt, de.txt     texts of scripts (KEY=) and page (app.KEY=)
+  settings.default        commented defaults, copied once to the data folder
+  scriptlets/             library entries
+```
+
+`lib.sh` of the app:
+
+```sh
+AK_APP=kindle-example                    # package id
+AK_WAF_ID=io.github.example.kindleexample # unique app id
+PKG_DIR=${PKG_DIR:-$KT_ROOT/mnt/us/kmc/kpm/packages/$AK_APP}
+AK_DEFAULTS="lang=auto color=black"      # every setting with its default
+. "$PKG_DIR/appkit/appkit.sh"
+
+app_valid_setting() {                    # all settings except lang
+    case "$1" in
+        color) case "$2" in black|white) return 0 ;; esac ;;
+    esac
+    return 1
+}
+```
+
+`launch.sh` must offer the two kit actions:
+
+```sh
+case "$1" in
+    app) app_open ;;
+    app-watch) app_watch "$2" "$3" ;;
+    ...
+esac
+```
+
+`app/api.sh` sources `lib.sh` and defines `app_route`:
+
+```sh
+. "$PKG_DIR/lib.sh"
+app_route() {
+    case "$1" in
+        status) reply "200 OK" "{\"ok\":true,$(kit_status_fields),\"color\":$(json_str "$(get color)")}" ;;
+        set) set_from_query lang color; reply "200 OK" "{\"ok\":true}" ;;
+        update) start_job update ;;
+    esac
+}
+```
+
+## Shell API (`appkit.sh`)
+
+### Configuration
+
+Set before sourcing. Only `AK_APP` and `AK_WAF_ID` are required.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AK_APP` | none | package id; also the name of the log file |
+| `AK_WAF_ID` | none | app id in the registry and in `config.xml`; must be unique on the Kindle |
+| `PKG_DIR` | `/mnt/us/kmc/kpm/packages/$AK_APP` | package folder |
+| `AK_DEFAULTS` | `lang=auto` | `name=value` list of all settings |
+| `AK_WAF_NAME` | `$AK_APP` | page folder `/var/local/mesquite/$AK_WAF_NAME/` |
+| `AK_DATA_DIR` | `/mnt/us/$AK_APP` | folder of `settings.txt` on USB storage |
+| `AK_RUN_DIR` | `/tmp/$AK_APP` | runtime files, log, server PID, jobs |
+| `AK_SETTINGS_FILE` | `$AK_DATA_DIR/settings.txt` | settings file |
+| `AK_SETTINGS_DEFAULT` | `$PKG_DIR/settings.default` | copied when the settings file is missing |
+| `AK_API` | `$PKG_DIR/app/api.sh` | file with `app_route` |
+| `AK_LAUNCH` | `$PKG_DIR/launch.sh` | target of jobs and of the session watcher |
+| `AK_WAF_SRC` | `$PKG_DIR/app/waf` | page files of the app |
+| `AK_APP_MAX_SECONDS` | `1800` | the server stops after this time even if the app stays in front |
+| `I18N_DIR` | `$PKG_DIR/i18n` | language files |
+| `KT_ROOT` | empty | prefix of all absolute paths; tests set a temporary folder |
+| `KT_STUBS` | empty | folder with stand-in programs for `sys` (tests) |
+
+Test and development variables: `AK_AUTOTEST` (see [Test hooks](#test-hooks)), `AK_WATCH_WAIT` (seconds the watcher waits for the app to come to the front, default 20), `AK_APPREG_WAIT` (pause between registry retries, default 1).
+
+### Functions
+
+| Function | Does |
+| --- | --- |
+| `sys CMD ARGS` | runs a system tool, or `$KT_STUBS/CMD` if it exists. busybox ash runs its applets before `PATH`, so tests need this hook. |
+| `log TEXT` | one time-stamped line in `$AK_RUN_DIR/$AK_APP.log`; the log is emptied above 64 KB |
+| `run_limited SECONDS CMD` | runs CMD and kills it after SECONDS |
+| `random_hex BYTES` | random hex digits from `/dev/urandom` |
+| `package_version` | version from `manifest.json`, e.g. `0.2.0` |
+| `rescan_library` | asks the Kindle to index `documents/` again |
+| `system_lang` | Kindle language from `/var/local/system/locale`, e.g. `de_DE` |
+| `resolve_lang CODE` | best language file: `de_AT`, else `de`, else `en` |
+| `lang` | language in use (setting `lang`, `auto` follows the Kindle) |
+| `msg KEY ARGS` | prints the text of KEY with `{1}`, `{2}` replaced; falls back to English, then to KEY |
+| `languages` | one line per language file: code, flag, name |
+| `write_i18n_js` | all language files as `var AK_I18N = {...}` |
+| `setting NAME DEFAULT` | raw value from the settings file (never sourced; BOM and CR removed) |
+| `valid_setting NAME VALUE` | `lang` is checked by the kit, everything else by `app_valid_setting`; names without a default are refused |
+| `default_of NAME` | default from `AK_DEFAULTS` |
+| `get NAME` | validated value, invalid values give the default |
+| `check_settings` | prints `setting_is_invalid_using_default` for each invalid value |
+| `set_setting NAME VALUE` | writes one validated value; comments and other lines stay |
+| `install_settings` | copies `settings.default` if there is no settings file yet |
+| `json_str TEXT` | TEXT as a JSON string with quotes |
+| `json_bool CMD` | `true` if CMD succeeds, else `false` |
+| `json_num VALUE` | VALUE if it is a whole number, else `null` |
+| `kit_status_fields` | JSON fields `package`, `lang`, `lang_setting`, `system_lang` (without braces) |
+| `appreg SQL` | runs SQL on `/var/local/appreg.db` with `PRAGMA busy_timeout=3000`, up to 5 tries |
+| `register_waf` | copies `appkit/web/` and then `app/waf/` into the page folder, writes `i18n.js`, registers the app |
+| `unregister_waf` | removes the registry entries, the page folder and the mesquite data folder of the app |
+| `active_app` | id of the app in front |
+| `app_open` | opens the app: see [Session](#session) |
+| `app_watch SERVER_PID PORT` | stops the server of one session when the app leaves the screen |
+| `stop_app_server` | stops the server and removes `session.js` |
+| `install_scriptlets PREFIX` | copies `scriptlets/PREFIX*.sh` to `/mnt/us/documents` |
+| `remove_scriptlets PREFIX` | removes them and their `.sdr` folders |
+
+The kit uses the message key `setting_is_invalid_using_default` (placeholders `{1}` name, `{2}` default); the app's language files must contain it.
+
+### Session
+
+`app_open`:
+
+1. `register_waf`, so the page is always the one of the installed package.
+2. Stops an older server; removes results of finished jobs.
+3. Creates a token (16 random bytes) and a port (40000 to 49999) and writes `session.js`: `var AK_SESSION = {"port": …, "token": "…", "autotest": "…", "lang": "…"};`.
+4. Starts `tcpsvd -c 4 -E 127.0.0.1 PORT sh appkit/server.sh` in its own session.
+5. Restarts the app through `appmgrd` and starts `launch.sh app-watch SERVER_PID PORT`.
+6. Waits up to 15 seconds until the app is in front, because the scriptlet launcher shows the home screen as soon as the script ends.
+
+`app_watch` waits up to 20 seconds for the app to come to the front, then checks every 2 seconds. When another app is in front, after `AK_APP_MAX_SECONDS`, or when a newer session replaced its own, it stops its server and removes `session.js` only if it still belongs to its session.
+
+## Server API (`server.sh`)
+
+Every request must pass these checks, in this order; the kit answers with JSON `{"ok":false,"error":"…"}`:
+
+| Check | Answer if it fails |
+| --- | --- |
+| method is `GET` | 405 |
+| `Host` is `127.0.0.1:<port of the session>` | 403 `host` |
+| no `Origin` header (pages in the Kindle browser send one) | 403 `origin` |
+| `t=<token of the session>` | 403 `token` |
+| path is `/api/ACTION`, ACTION only `a-z 0-9 -` | 404 `path` / `action` |
+| `app_route ACTION` answers | 404 `action` |
+
+Functions for `app_route`:
+
+| Function | Does |
+| --- | --- |
+| `reply STATUS JSON` | answers and ends the request |
+| `fail STATUS ERROR` | answers `{"ok":false,"error":ERROR}` and ends the request |
+| `param NAME` | value of NAME from the query, or nothing if missing or if it has other characters than `A-Z a-z 0-9 . _ , -` |
+| `set_from_query KEY…` | stores `k`=`v` if `k` is one of KEY and `v` is valid; 400 `key` / `value` otherwise |
+| `start_job ACTION [ARG]` | runs `launch.sh ACTION ARG` in the background, answers 202, or 409 `busy` while a job runs |
+| `job_running` | 0 while the job runs |
+| `job_fields` | JSON fields `job`, `job_running`, `job_output` (last 4 lines) |
+
+Validate every parameter in `app_route` before use. A parameter never reaches a shell command unchecked.
+
+## Web API (`appkit.js`)
+
+The page loads, in this order: `session.js`, `i18n.js`, `appkit.js`, the app's script. ES5 only (WebKit 534).
+
+| Member | Does |
+| --- | --- |
+| `AK.init({appId, prefix, onShow})` | sets the app id for the chrome, the text prefix (default `app.`), and a handler for `kindle.appmgr.ongo`; starts the test hook |
+| `AK.$(id)` | `document.getElementById`; elements pass through |
+| `AK.bindPress(el, fn)` | tap handler, see [Buttons](#buttons) |
+| `AK.setActive(el, on)` | class `inactive`: dashed, ignores taps |
+| `AK.show(el, on)` | class `hidden` |
+| `AK.setText(el, text)`, `AK.setHtml(el, html)` | change the page only when the content changed (each change costs an e-ink refresh) |
+| `AK.esc(text)`, `AK.fmt(text, a1, …)` | HTML escaping; `{1}`, `{2}` placeholders |
+| `AK.t(key, a1, …)` | text of `prefix + key` in the language in use, else English, else the key |
+| `AK.lang()`, `AK.setLang(code)` | language in use; the app sets it from its status (`lang`) |
+| `AK.langName(code)`, `AK.flagImg(code)`, `AK.languages()`, `AK.systemLangCode(sys)` | language helpers |
+| `AK.api(path, done)` | `GET /api/PATH` with token; `done(data, httpStatus)`, data `null` if not JSON |
+| `AK.chrome(title)` | title bar with close button |
+| `AK.segmented(cell, value, options, onPick)` | row of buttons; ids `CELLID-VALUE` |
+| `AK.iconImg(name)`, `AK.setIcon(el, name)` | `icons/state-NAME.svg`; the app may add own icons |
+| `AK.dialog(html, handler)` | full-screen dialog; each button with `data-a="NAME"` calls `handler(NAME, button)` |
+| `AK.closeDialog()`, `AK.dialogOpen()` | |
+| `AK.button(action, label, cls, id)`, `AK.buttonPair(left, right)` | dialog buttons (`cls`: `ok`, `cancel`, `danger`, `sel`) |
+| `AK.langDialog({setting, systemLang, title, autoLabel, cancel, onPick})` | language choice with "automatic" first |
+| `AK.langButton(cell, code, setting, autoLabel, onPress)` | button that shows the language in use (id `ak-lang`) |
+| `AK.schedule(name, fn, ms)` | one timer per name; a new call replaces the old one |
+| `AK.press(id)` | sends a `mousedown` to an element |
+
+### Buttons
+
+Kindle WebKit 534 crashed (SIGSEGV, "Softwarefehler") when a tapped `<button>` got focus and the page then changed or disabled it. So:
+
+- `bindPress` reacts on `mousedown`, calls `preventDefault` (no focus, no click) and runs the action 120 ms later.
+- A button is never `disabled`; `AK.setActive(el, false)` makes it dashed and it ignores taps.
+- `config.xml` must not contain a `<kindle:gestures>` block: real finger taps then crash mesquite.
+
+### Styles (`appkit.css`)
+
+Classes: `card`, `state-line`, `dot`, `details`, `primary`, `small`, `seg` (`first`, `last`, `sel`), `inactive`, `pressed`, `rows` with `label`, `sub`, `ctl`, `note`, `job`, `foot`, `flag`, `lang`, `overlay`, `dialog`, `dtitle`, `dhint`, `dline`, `lrow`, `dbuttons`, `textin`, `hidden`. Black on white, no animation, tap targets at least 100 px high.
+
+## Texts
+
+One file per language in `i18n/`, `KEY=text`, `#` for comments. `_name` and `_flag` name the language and its flag (`appkit/web/flags/FLAG.svg`). Keys without prefix are messages of the scripts (`msg KEY`); keys with `app.` are texts of the page (`AK.t("KEY")`). English is the fallback. `tests/check-i18n.sh` checks that every language has every English key with the same placeholders, and that every key used in the scripts and in `app.js` exists. Use only literal keys in `t("…")`, so the check sees them.
+
+The Kindle font has no glyph for some characters. Checked on a Paperwhite 4: → × „ “ … · ✓ exist; U+22EE (⋮) does not.
+
+## Test hooks
+
+- `KT_ROOT` and `KT_STUBS`: see the configuration. `tests/run.sh` builds a fake Kindle with stand-ins for `lipc-set-prop`, `lipc-get-prop`, `sqlite3`, `tcpsvd`, `pidof` and `ip`.
+- `AK_AUTOTEST=id1,id2` for `launch.sh app`: the page presses these elements one after the other, 4 seconds after loading and then every 3 seconds. Only `A-Z a-z 0-9 , -` are accepted. Dialog buttons and segmented buttons have ids for this.
+
+Synthetic touch events written to `/dev/input/event*` do not reach the page on a Paperwhite 4 with firmware 5.18.1 (the framework holds the touch screen), so on-device UI tests use `AK_AUTOTEST`.
+
+## Adopting the kit in kindle-tailscale
+
+kindle-tailscale does not use the kit yet. The kit keeps its function names (`sys`, `msg`, `get`, `set_setting`, `json_str`, `register_waf`, …), so the steps are:
+
+1. Copy `package/appkit/` into the package.
+2. In `lib.sh`: set `AK_APP=kindle-tailscale`, `AK_WAF_ID=io.github.rorar.kindletailscale`, `AK_DEFAULTS`, map `DATA_DIR`, `RUN_DIR` and `SETTINGS_FILE` to the `AK_*` names, source `appkit.sh`, move the app-specific part of `valid_setting` into `app_valid_setting`, and delete the functions that the kit now provides.
+3. Move the actions of `app/server.sh` into `app/api.sh` as `app_route`.
+4. In the page: `KTS_SESSION` becomes `AK_SESSION`, `KTS_I18N` becomes `AK_I18N`; use `AK.bindPress`, `AK.api`, `AK.t` and the dialogs of the kit; load `appkit.css` and `appkit.js`.
+5. `KTS_AUTOTEST` becomes `AK_AUTOTEST`; `KTS_WATCH_WAIT` becomes `AK_WATCH_WAIT`.

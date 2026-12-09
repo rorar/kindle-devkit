@@ -1,0 +1,93 @@
+# shellcheck shell=sh
+# app/api.sh - the actions of the app "Kindle Devkit".
+#
+# Sourced by appkit/server.sh for each request, after the request passed
+# the checks of the kit (GET, Host, no Origin, token). app_route ACTION
+# answers with reply or fail; reply and fail end the request.
+#
+#   status                 JSON with everything the page shows
+#   awake?d=DURATION       15m, 1h, 4h, 8h, 24h, inf, or N m / N h up to 24 h
+#   awake-until?at=HHMM    keep awake until HH:MM (Kindle time)
+#   awake-off              normal power saving
+#   set?k=KEY&v=VALUE      KEY: lang, battery_min
+
+PKG_DIR=${PKG_DIR:?}
+# shellcheck source=package/lib.sh
+. "$PKG_DIR/lib.sh"
+
+status_json() {
+    _b=$(battery)
+    _now=$(now)
+    _until=$(cat "$UNTIL" 2>/dev/null)
+    _awake=false
+    _inf=false
+    _left=null
+    _hm=""
+    _day=""
+    if awake_on; then
+        _awake=true
+        if [ "$_until" = inf ]; then
+            _inf=true
+        else
+            _left=$((_until - _now))
+            [ "$_left" -lt 0 ] && _left=0
+            _hm=$(hm_of "$_until")
+            if [ "$(day_of "$_until")" = "$(day_of "$_now")" ]; then _day=today; else _day=tomorrow; fi
+        fi
+    fi
+    _charging=false
+    [ "${_b#* }" = true ] && _charging=true
+    _port=$(ssh_port)
+    printf '{"ok":true,%s,"awake":%s,"infinite":%s,"label":%s,"left_s":%s,"until_hm":%s,"until_day":%s,"ended":%s,"now_hm":%s,"battery":%s,"charging":%s,"battery_min":%s,"wifi_ip":%s,"ssh":%s,"ssh_port":%s}' \
+        "$(kit_status_fields)" "$_awake" "$_inf" \
+        "$(json_str "$([ "$_awake" = true ] && cat "$LABEL" 2>/dev/null)")" "$_left" \
+        "$(json_str "$_hm")" "$(json_str "$_day")" \
+        "$(json_str "$([ "$_awake" = false ] && cat "$ENDED" 2>/dev/null)")" \
+        "$(json_str "$(hm_of "$_now")")" "$(json_num "${_b% *}")" "$_charging" \
+        "$(json_str "$(get battery_min)")" "$(json_str "$(wifi_address)")" \
+        "$([ -n "$_port" ] && echo true || echo false)" "$(json_str "$_port")"
+}
+
+# awake ARG... runs launch.sh awake-on and answers with the new status.
+# Exit code 3 of launch.sh: the battery guard refuses.
+awake() {
+    sh "$AK_LAUNCH" awake-on "$@" >/dev/null 2>&1
+    case $? in
+        0) reply "200 OK" "$(status_json)" ;;
+        3) fail "409 Conflict" "battery" ;;
+        *) fail "400 Bad Request" "value" ;;
+    esac
+}
+
+# api_duration D prints D if it is a preset or N m / N h from 1 min to 24 h.
+api_duration() {
+    case "$1" in
+        inf) echo inf; return 0 ;;
+        [1-9]m|[1-9][0-9]m|[1-9][0-9][0-9]m|[1-9][0-9][0-9][0-9]m|[1-9]h|[1-9][0-9]h) ;;
+        *) return 1 ;;
+    esac
+    _s=$(seconds_of "$1") || return 1
+    [ "$_s" -ge 60 ] && [ "$_s" -le "$MAX_SECONDS" ] || return 1
+    echo "$1"
+}
+
+app_route() {
+    case "$1" in
+        status)
+            reply "200 OK" "$(status_json)" ;;
+        awake)
+            _d=$(api_duration "$(param d)") || fail "400 Bad Request" "value"
+            awake "$_d" ;;
+        awake-until)
+            _at=$(param at)
+            case "$_at" in [0-9][0-9][0-9][0-9]) ;; *) fail "400 Bad Request" "value" ;; esac
+            clock_hm "$_at" >/dev/null || fail "400 Bad Request" "value"
+            awake until "$_at" ;;
+        awake-off)
+            sh "$AK_LAUNCH" awake-off >/dev/null 2>&1
+            reply "200 OK" "$(status_json)" ;;
+        set)
+            set_from_query lang battery_min
+            reply "200 OK" "$(status_json)" ;;
+    esac
+}

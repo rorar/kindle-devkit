@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:kindle="http://kindle.amazon.com/ns/widget-extensions"
+    id="io.github.rorar.kindledevkit" version="1" viewmodes="application">
+    <name xml:lang="en">Kindle Devkit</name>
+    <name xml:lang="de">Kindle Devkit</name>
+    <description>Kindle Devkit (kindle-devkit)</description>
+    <content src="index.html" />
+
+    <!-- No kindle:gestures block: with gestures on and no gesture handler in
+         the page, a real finger tap crashes mesquite (SIGSEGV) on a
+         Paperwhite 4. Plain mouse events from the touch screen work. -->
+
+    <!-- The page talks to its own server on 127.0.0.1 (appkit/server.sh). -->
+    <kindle:permissions>
+        <kindle:permission name="local-port-access" />
+    </kindle:permissions>
+
+    <kindle:messaging>
+        <kindle:app name="com.lab126.chromebar" value="yes" />
+    </kindle:messaging>
+
+    <feature name="http://kindle.amazon.com/apis" required="true">
+        <param name="appmgr" value="yes" />
+        <param name="messaging" value="yes" />
+        <param name="chrome" value="yes" />
+    </feature>
+
+    <kindle:settings>
+        <kindle:setting name="saveContext" value="no" />
+        <kindle:setting name="internetRequired" value="no" />
+    </kindle:settings>
+</widget>

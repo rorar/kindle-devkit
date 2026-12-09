@@ -27,12 +27,15 @@ tar --sort=name --owner=0 --group=0 --numeric-owner \
     --mtime='2026-01-01 00:00:00Z' --mode='u+rwX,go+rX,go-w' \
     -C "$PKG" -cf - . | gzip -n -9 >"$DIST/$NAME"
 
-# Check the archive: owner 0/0 only, and the hooks are present.
+# Check the archive: owner 0/0 only, and the hooks and app files are present.
 if tar -tvzf "$DIST/$NAME" | awk '{print $2}' | grep -qv '^0/0$'; then
     echo "error: archive has an owner other than 0/0" >&2
     exit 1
 fi
-for f in ./manifest.json ./install.sh ./uninstall.sh ./launch.sh; do
+for f in ./manifest.json ./install.sh ./uninstall.sh ./launch.sh ./lib.sh ./settings.default \
+    ./appkit/appkit.sh ./appkit/server.sh ./appkit/web/appkit.js ./appkit/web/appkit.css \
+    ./app/api.sh ./app/waf/index.html ./app/waf/app.js ./app/waf/config.xml \
+    ./i18n/en.txt ./i18n/de.txt ./scriptlets/kdev-app.sh; do
     tar -tzf "$DIST/$NAME" | grep -qx "$f" || { echo "error: $f missing" >&2; exit 1; }
 done
 

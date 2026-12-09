@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Kindle Devkit</title>
+<link rel="stylesheet" type="text/css" href="appkit.css">
+<link rel="stylesheet" type="text/css" href="app.css">
+</head>
+<body>
+<div id="card" class="card">
+  <div class="state-line"><span id="dot" class="dot"></span><span id="state-text">…</span></div>
+  <div id="details" class="details"></div>
+</div>
+
+<div id="note" class="note hidden"></div>
+<button id="b-off" class="primary hidden" type="button"></button>
+
+<div id="h-awake" class="section"></div>
+<table class="grid">
+  <tr><td><button id="p-15m" class="preset" type="button"></button></td>
+      <td><button id="p-1h" class="preset" type="button"></button></td>
+      <td><button id="p-4h" class="preset" type="button"></button></td></tr>
+  <tr><td><button id="p-8h" class="preset" type="button"></button></td>
+      <td><button id="p-24h" class="preset" type="button"></button></td>
+      <td><button id="p-inf" class="preset" type="button"></button></td></tr>
+</table>
+<table class="grid">
+  <tr><td><button id="b-custom" class="preset" type="button"></button></td>
+      <td><button id="b-until" class="preset" type="button"></button></td></tr>
+</table>
+
+<div class="block">
+  <div id="l-guard" class="label"></div>
+  <div id="s-guard" class="sub"></div>
+  <div id="c-guard" class="segrow"></div>
+</div>
+
+<table class="rows">
+  <tr><td><div id="l-lang" class="label"></div></td>
+      <td class="ctl" id="c-lang"></td></tr>
+</table>
+
+<div id="foot" class="foot"></div>
+
+<script type="text/javascript" src="session.js"></script>
+<script type="text/javascript" src="i18n.js"></script>
+<script type="text/javascript" src="appkit.js"></script>
+<script type="text/javascript" src="app.js"></script>
+</body>
+</html>

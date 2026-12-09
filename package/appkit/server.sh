@@ -1,0 +1,126 @@
+#!/bin/sh
+# shellcheck disable=SC2329 # the job and set helpers are called by app_route
+# appkit/server.sh - answers one HTTP request of a kit app.
+#
+# busybox tcpsvd runs this script once per connection, only on 127.0.0.1
+# and only while the app is open (see app_open in appkit.sh). The request
+# arrives on stdin, the answer goes to stdout.
+#
+# Rules for every request:
+#   - GET only
+#   - Host must be 127.0.0.1:<port of this session>
+#   - no Origin header (pages in the Kindle browser always send one)
+#   - t=<token of this session>
+#   - the path is /api/ACTION, and the app's app_route must know ACTION
+# Parameter values are refused unless they consist of A-Z a-z 0-9 . _ , -
+#
+# The app file $AK_API sources the app library (and with it appkit.sh) and
+# defines app_route ACTION. app_route answers with reply or fail; if it
+# returns, the action is unknown.
+
+PKG_DIR=${PKG_DIR:?}
+AK_API=${AK_API:?}
+# shellcheck source=/dev/null
+. "$AK_API"
+
+# reply STATUS JSON
+reply() {
+    printf 'HTTP/1.0 %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' \
+        "$1" "$(printf '%s' "$2" | wc -c | tr -d ' ')" "$2"
+    exit 0
+}
+
+# fail STATUS ERROR
+fail() {
+    reply "$1" "{\"ok\":false,\"error\":$(json_str "$2")}"
+}
+
+IFS= read -r REQUEST_LINE || exit 0
+REQUEST_LINE=$(printf '%s' "$REQUEST_LINE" | tr -d '\r')
+HOST=""
+ORIGIN=""
+while IFS= read -r _h; do
+    _h=$(printf '%s' "$_h" | tr -d '\r')
+    [ -z "$_h" ] && break
+    case "$_h" in
+        [Hh][Oo][Ss][Tt]:*) HOST=$(printf '%s' "${_h#*:}" | tr -d ' ') ;;
+        [Oo][Rr][Ii][Gg][Ii][Nn]:*) ORIGIN=$(printf '%s' "${_h#*:}" | tr -d ' ') ;;
+    esac
+done
+
+METHOD=${REQUEST_LINE%% *}
+TARGET=${REQUEST_LINE#* }
+TARGET=${TARGET%% *}
+[ "$METHOD" = GET ] || fail "405 Method Not Allowed" "GET only"
+[ "$HOST" = "127.0.0.1:${AK_PORT:?}" ] || fail "403 Forbidden" "host"
+[ -z "$ORIGIN" ] || fail "403 Forbidden" "origin"
+
+PATH_PART=${TARGET%%\?*}
+QUERY=""
+case "$TARGET" in *\?*) QUERY=${TARGET#*\?} ;; esac
+
+# param NAME prints the value of NAME from the query, or nothing if it is
+# missing or has other characters than A-Z a-z 0-9 . _ , -
+param() {
+    _pv=$(printf '&%s&' "$QUERY" | sed -n "s/.*&$1=\([^&]*\)&.*/\1/p" | head -n 1)
+    case "$_pv" in *[!A-Za-z0-9._,-]*) _pv="" ;; esac
+    printf '%s' "$_pv"
+}
+
+[ -n "${AK_TOKEN:-}" ] && [ "$(param t)" = "$AK_TOKEN" ] || fail "403 Forbidden" "token"
+
+ACTION=${PATH_PART#/api/}
+[ "$ACTION" != "$PATH_PART" ] || fail "404 Not Found" "path"
+case "$ACTION" in ""|*[!a-z0-9-]*) fail "404 Not Found" "action" ;; esac
+
+# ---------------------------------------------------------------- jobs
+#
+# A job is a launch.sh action that runs longer than one request. Only one
+# job runs at a time; the page polls job_fields to follow it.
+
+JOB_PID_FILE=$AK_RUN_DIR/job.pid
+JOB_NAME_FILE=$AK_RUN_DIR/job.name
+JOB_OUT_FILE=$AK_RUN_DIR/job.out
+
+job_running() {
+    _jp=$(cat "$JOB_PID_FILE" 2>/dev/null)
+    [ -n "$_jp" ] && kill -0 "$_jp" 2>/dev/null
+}
+
+# job_fields prints "job", "job_running" and "job_output" as JSON fields.
+job_fields() {
+    _jr=false
+    job_running && _jr=true
+    printf '"job":%s,"job_running":%s,"job_output":%s' \
+        "$(json_str "$(cat "$JOB_NAME_FILE" 2>/dev/null)")" "$_jr" \
+        "$(json_str "$(tail -n 4 "$JOB_OUT_FILE" 2>/dev/null)")"
+}
+
+# start_job ACTION [ARG] runs "launch.sh ACTION ARG" in the background and
+# answers 202, or 409 while another job runs. The caller validates ARG.
+start_job() {
+    job_running && fail "409 Conflict" "busy"
+    mkdir -p "$AK_RUN_DIR"
+    echo "$1" >"$JOB_NAME_FILE"
+    : >"$JOB_OUT_FILE"
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh "$AK_LAUNCH" "$1" ${2:+"$2"} </dev/null >"$JOB_OUT_FILE" 2>&1 &
+    else
+        sh "$AK_LAUNCH" "$1" ${2:+"$2"} </dev/null >"$JOB_OUT_FILE" 2>&1 &
+    fi
+    echo $! >"$JOB_PID_FILE"
+    log "app: job $1"
+    reply "202 Accepted" "{\"ok\":true,\"job\":$(json_str "$1")}"
+}
+
+# set_from_query KEY... stores setting k=v from the query if k is one of
+# KEY and v is valid. It answers 400 otherwise and returns on success.
+set_from_query() {
+    _sk=$(param k)
+    _sv=$(param v)
+    case " $* " in *" $_sk "*) [ -n "$_sk" ] || fail "400 Bad Request" "key" ;; *) fail "400 Bad Request" "key" ;; esac
+    set_setting "$_sk" "$_sv" || fail "400 Bad Request" "value"
+}
+
+app_route "$ACTION"
+fail "404 Not Found" "action"

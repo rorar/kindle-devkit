@@ -64,15 +64,25 @@ Connection
   kdev status              awake mode, battery, power state, uptime, address
 
 Keep awake (needs the kindle-devkit package on the Kindle)
-  kdev awake on [30m|4h]   no screen saver, Wi-Fi and SSH stay up (default 4h)
+  kdev awake on [30m|4h]   no screen saver, Wi-Fi and SSH stay up (default 4h,
+                           at most 24h)
+  kdev awake on inf        stay awake until "awake off", the battery guard or
+                           a restart of the Kindle
+  kdev awake on until 18:00
+                           stay awake until 18:00 in the Kindle's time (the
+                           clock in its title bar), tomorrow if it has passed
   kdev awake off           normal power saving
+  kdev app                 open the app "Kindle Devkit" on the Kindle
   kdev install-devkit      build and install the kindle-devkit package
+  The battery guard (app or settings.txt, default 15 %) ends every mode when
+  the battery falls below it and no charger is connected.
 
 Development
   kdev screenshot [FILE]   save the screen as PNG (default kindle-<time>.png)
   kdev push SRC DEST       copy a file or folder to the Kindle
   kdev kpm-install DIR ID  install package ID from a KPM repository folder DIR
-  kdev launch ID ACTION    kpm launch ID ACTION
+  kdev launch ID ACTION [ARG ...]
+                           kpm launch ID ACTION ARG ...
   kdev rescan              make the library index new files
   kdev home                show the home screen
   kdev crashes             count app crashes (exit code 139) since boot
@@ -124,10 +134,20 @@ cmd_status() {
 }
 
 cmd_awake() {
+    local usage="usage: kdev awake on [30m|4h|inf|until HH:MM] | off"
     case "${1:-}" in
-        on) k "$KPM launch kindle-devkit awake-on ${2:-4h} 2>/dev/null" ;;
+        on)
+            case "${2:-4h}" in
+                inf) k "$KPM launch kindle-devkit awake-on inf 2>/dev/null" ;;
+                until)
+                    [[ ${3:-} =~ ^[0-9]{1,2}:[0-9]{2}$ ]] || die "$usage"
+                    k "$KPM launch kindle-devkit awake-on until $3 2>/dev/null" ;;
+                *)
+                    [[ ${2:-4h} =~ ^[0-9]+[mhs]?$ ]] || die "$usage"
+                    k "$KPM launch kindle-devkit awake-on ${2:-4h} 2>/dev/null" ;;
+            esac ;;
         off) k "$KPM launch kindle-devkit awake-off 2>/dev/null" ;;
-        *) die "usage: kdev awake on [30m|4h] | off" ;;
+        *) die "$usage" ;;
     esac
 }
 
@@ -187,7 +207,8 @@ case "${1:-help}" in
     push) shift; cmd_push "$@" ;;
     kpm-install) shift; cmd_kpm_install "$@" ;;
     install-devkit) cmd_install_devkit ;;
-    launch) shift; [[ $# -ge 2 ]] || die "usage: kdev launch ID ACTION"; k "$KPM launch $* 2>/dev/null" ;;
+    launch) shift; [[ $# -ge 2 ]] || die "usage: kdev launch ID ACTION [ARG ...]"; k "$KPM launch $* 2>/dev/null" ;;
+    app) k "$KPM launch kindle-devkit app 2>/dev/null" ;;
     rescan) k 'lipc-set-prop com.lab126.scanner doFullScan 1' ;;
     home) k 'lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home' ;;
     crashes) k 'grep -c "exitcode=139" /var/log/messages || true' ;;

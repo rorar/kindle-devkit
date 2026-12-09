@@ -1,10 +1,10 @@
 {
   "manifest_version": 2,
   "id": "kindle-devkit",
-  "name": "Kindle devkit",
+  "name": "Kindle Devkit",
   "author": "rorar",
-  "description": "Development helper: keep the Kindle awake so Wi-Fi and SSH stay up, controlled from the library or remotely.",
-  "version": [0, 1, 0],
+  "description": "Development helper with the app Kindle Devkit: keep the Kindle awake so Wi-Fi and SSH stay up (timed, until a time of day or infinite, with battery guard), controlled from the app, the library or remotely.",
+  "version": [0, 2, 0],
   "dependencies": [],
   "supported_platforms": ["kindlepw2", "kindlehf"]
 }

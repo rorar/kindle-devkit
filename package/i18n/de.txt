@@ -1,0 +1,74 @@
+# kindle-devkit language file: Deutsch
+# Format: key=text. {1}, {2} ... are placeholders. Lines with # are comments.
+# A missing key falls back to English. Keys app.* are texts of the app.
+_name=Deutsch
+_flag=de
+
+# Messages of the scripts
+usage=Aufruf: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | status
+bad_duration=Ungültige Dauer: {1} (Beispiele: 30m, 4h, inf, until 18:00)
+bad_time=Ungültige Uhrzeit: {1} (Beispiel: until 18:00)
+battery_too_low=Akku {1} % liegt unter dem Akku-Schutz von {2} %, und kein Ladegerät ist angeschlossen.
+awake_on_min=Der Kindle bleibt {1} min wach.
+awake_on_until=Der Kindle bleibt bis {1} wach ({2} min).
+awake_on_inf=Der Kindle bleibt wach, bis du ihn ausschaltest, der Akku-Schutz greift oder er neu startet.
+awake_off=Der Kindle spart wieder Energie (Bildschirmschoner an).
+could_not_install_the_app=Die App konnte nicht eingerichtet werden. Log: /tmp/kindle-devkit
+setting_is_invalid_using_default=Einstellung {1} ist ungültig. Nutze Standard: {2}
+installed=kindle-devkit ist installiert. Bibliothek: Kindle Devkit.
+removed=kindle-devkit ist entfernt. Die Einstellungen in /mnt/us/kindle-devkit bleiben.
+
+# App
+app.title=Kindle Devkit
+app.lost=Keine Verbindung zur App. Schließe die App und öffne sie neu.
+app.stateOn=Bleibt wach
+app.stateInf=Bleibt wach
+app.stateOff=Wach-Modus aus
+app.leftUntil=Noch {1} · bis {2}
+app.leftUntilTomorrow=Noch {1} · bis morgen {2}
+app.infLine=Unendlich: bis „Ausschalten“, Akku-Schutz oder Neustart
+app.endedTime=Zuletzt: Zeit abgelaufen
+app.endedBattery=Zuletzt: vom Akku-Schutz beendet
+app.endedOff=Zuletzt: von Hand ausgeschaltet
+app.batteryCharging=Akku: {1} % · lädt
+app.batteryNotCharging=Akku: {1} % · lädt nicht
+app.batteryUnknown=Akku: unbekannt
+app.guardLine=Akku-Schutz: unter {1} % ohne Ladegerät
+app.guardOffLine=Akku-Schutz: aus
+app.wifi=WLAN: {1}
+app.wifiNone=WLAN: keine Adresse
+app.sshOn=SSH: läuft · Port {1}
+app.sshOff=SSH: läuft nicht
+app.infNoGuard=Der Akku-Schutz ist aus: Der Kindle bleibt wach, bis der Akku leer ist.
+app.offButton=Ausschalten
+app.keepAwake=Wach halten
+app.minutes={1} min
+app.hours={1} h
+app.hoursMinutes={1} h {2} min
+app.infinite=Unendlich
+app.custom=Eigene Dauer …
+app.until=Bis Uhrzeit …
+app.untilSet=Bis {1}
+app.customSet=Eigene: {1}
+app.guard=Akku-Schutz
+app.guardSub=Beendet den Wach-Modus unter dieser Grenze, wenn kein Ladegerät angeschlossen ist. Gilt auch für „Unendlich“.
+app.off=Aus
+app.lang=Sprache
+app.langAuto=Sprache des Kindle
+app.langAutoLong=Wie der Kindle (automatisch)
+app.langTitle=Sprache wählen
+app.cancel=Abbrechen
+app.keepAwakeButton=Wach halten
+app.customTitle=Eigene Dauer
+app.customHint=1 Minute bis 24 Stunden
+app.customBad=Bitte eine Dauer von 1 Minute bis 24 Stunden wählen.
+app.unitMinutes=Minuten
+app.unitHours=Stunden
+app.untilTitle=Wach bis Uhrzeit
+app.untilHint=Uhrzeit des Kindle, jetzt {1}
+app.today=heute
+app.tomorrow=morgen
+app.hour=Stunde
+app.minute=Minute
+app.errBattery=Akku zu schwach: unter {1} % und kein Ladegerät.
+app.errFailed=Das hat nicht geklappt.

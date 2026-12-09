@@ -1,0 +1,13 @@
+# kindle-devkit settings.
+# One setting per line: name=value. Lines that start with # are ignored.
+# The app "Kindle Devkit" changes these values too.
+
+# Language of messages and of the app. auto follows the language of the
+# Kindle. Or a language file name from the package folder i18n/, for
+# example en or de. Default: auto
+lang=auto
+
+# Battery guard: keep-awake ends when the battery falls below this many
+# percent and no charger is connected. Also for "infinite".
+# off, 10, 15, 20 or 30. Default: 15
+battery_min=15

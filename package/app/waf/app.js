@@ -1,0 +1,319 @@
+/* Kindle Devkit app. ES5 only: the Kindle runs WebKit 534.
+ * Built on appkit.js (global AK); texts come from package/i18n (key app.*). */
+(function () {
+    "use strict";
+
+    var t = AK.t, $ = AK.$, esc = AK.esc;
+    var APP_ID = "io.github.rorar.kindledevkit";
+    var PRESETS = ["15m", "1h", "4h", "8h", "24h", "inf"];
+    var GUARD = ["off", "10", "15", "20", "30"];
+    var status = null, lastJson = "", gotAt = 0;
+    var note = "", noteUntil = 0;
+    var custom = { v: 30, unit: "m" };
+    var until = null;
+
+    function nowMs() { return new Date().getTime(); }
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+
+    // ---------------------------------------------------------- texts
+
+    function minutesText(n) { return t("minutes", n); }
+    function hoursText(n) { return t("hours", n); }
+
+    function presetLabel(p) { return p === "inf" ? t("infinite") : labelText(p); }
+
+    // labelText("90m") -> "90 min", labelText("2h") -> "2 h"; seconds
+    // (from the command line: "90s" or "90") as a duration.
+    function labelText(label) {
+        var n = parseInt(label, 10), unit = label.charAt(label.length - 1);
+        if (isNaN(n)) { return label; }
+        if (unit === "h") { return hoursText(n); }
+        if (unit === "m") { return minutesText(n); }
+        return duration(n);
+    }
+
+    // duration(seconds) as "45 min", "3 h" or "3 h 12 min".
+    function duration(secs) {
+        var m = Math.max(0, Math.ceil(secs / 60)), h = Math.floor(m / 60);
+        if (h === 0) { return minutesText(m); }
+        if (m % 60 === 0) { return hoursText(h); }
+        return t("hoursMinutes", h, m % 60);
+    }
+
+    function secondsLeft() {
+        if (!status || status.left_s === null) { return 0; }
+        return status.left_s - Math.floor((nowMs() - gotAt) / 1000);
+    }
+
+    function endedText(why) {
+        if (why === "time") { return t("endedTime"); }
+        if (why === "battery") { return t("endedBattery"); }
+        if (why === "off") { return t("endedOff"); }
+        return "";
+    }
+
+    function flash(text) {
+        note = text;
+        noteUntil = nowMs() + 15000;
+        render();
+        AK.schedule("note", render, 15500);
+    }
+
+    // ---------------------------------------------------------- render
+
+    function render() {
+        var s = status, i, lines = [];
+        AK.chrome(t("title"));
+        if (!s) {
+            AK.setText("state-text", t("lost"));
+            AK.setIcon("dot", "off");
+            AK.setHtml("details", "");
+            AK.show("b-off", false);
+            return;
+        }
+        AK.setLang(s.lang);
+
+        if (s.awake) {
+            AK.setText("state-text", s.infinite ? t("stateInf") : t("stateOn"));
+            AK.setIcon("dot", s.infinite ? "inf" : "ok");
+            if (s.infinite) {
+                lines.push(t("infLine"));
+            } else {
+                lines.push(s.until_day === "tomorrow" ?
+                    t("leftUntilTomorrow", duration(secondsLeft()), s.until_hm) :
+                    t("leftUntil", duration(secondsLeft()), s.until_hm));
+            }
+        } else {
+            AK.setText("state-text", t("stateOff"));
+            AK.setIcon("dot", "off");
+            if (endedText(s.ended)) { lines.push(endedText(s.ended)); }
+        }
+        if (s.battery === null) { lines.push(t("batteryUnknown")); }
+        else { lines.push(s.charging ? t("batteryCharging", s.battery) : t("batteryNotCharging", s.battery)); }
+        lines.push(s.battery_min === "off" ? t("guardOffLine") : t("guardLine", s.battery_min));
+        lines.push(s.wifi_ip ? t("wifi", s.wifi_ip) : t("wifiNone"));
+        lines.push(s.ssh ? t("sshOn", s.ssh_port) : t("sshOff"));
+        var html = "";
+        for (i = 0; i < lines.length; i++) { html += "<div>" + esc(lines[i]) + "</div>"; }
+        AK.setHtml("details", html);
+
+        var noteText = "";
+        if (noteUntil > nowMs()) { noteText = note; }
+        else if (s.awake && s.infinite && s.battery_min === "off") { noteText = t("infNoGuard"); }
+        AK.setText("note", noteText);
+        AK.show("note", noteText !== "");
+
+        AK.setText("b-off", t("offButton"));
+        AK.show("b-off", s.awake);
+
+        AK.setText("h-awake", t("keepAwake"));
+        for (i = 0; i < PRESETS.length; i++) {
+            var b = $("p-" + PRESETS[i]);
+            AK.setText(b, presetLabel(PRESETS[i]));
+            if (s.awake && s.label === PRESETS[i]) { AK.addClass(b, "sel"); } else { AK.removeClass(b, "sel"); }
+        }
+        var isPreset = false;
+        for (i = 0; i < PRESETS.length; i++) { if (s.label === PRESETS[i]) { isPreset = true; } }
+        var isUntil = s.awake && s.label.indexOf("until") === 0;
+        var isCustom = s.awake && !isPreset && !isUntil;
+        AK.setText("b-custom", isCustom ? t("customSet", labelText(s.label)) : t("custom"));
+        AK.setText("b-until", isUntil ? t("untilSet", s.label.substring(6)) : t("until"));
+        if (isCustom) { AK.addClass($("b-custom"), "sel"); } else { AK.removeClass($("b-custom"), "sel"); }
+        if (isUntil) { AK.addClass($("b-until"), "sel"); } else { AK.removeClass($("b-until"), "sel"); }
+
+        AK.setText("l-guard", t("guard"));
+        AK.setText("s-guard", t("guardSub"));
+        var opts = [];
+        for (i = 0; i < GUARD.length; i++) {
+            opts.push([GUARD[i], GUARD[i] === "off" ? t("off") : GUARD[i] + " %"]);
+        }
+        AK.segmented("c-guard", s.battery_min, opts, function (v) {
+            api("set?k=battery_min&v=" + v);
+        });
+
+        AK.setText("l-lang", t("lang"));
+        AK.langButton("c-lang", s.lang, s.lang_setting, t("langAuto"), openLang);
+        AK.setText("foot", "kindle-devkit " + s.package);
+    }
+
+    // ---------------------------------------------------------- server
+
+    function took(data) {
+        if (data && data.ok && data.awake !== undefined) {
+            status = data;
+            gotAt = nowMs();
+            lastJson = JSON.stringify(data);
+            render();
+        }
+        schedule(status && status.awake ? 15000 : 30000);
+    }
+
+    // api(path) runs an action and shows its result or error.
+    function api(path) {
+        AK.api(path, function (data, code) {
+            if (data && data.ok) { took(data); return; }
+            if (code === 409 && data && data.error === "battery") {
+                flash(t("errBattery", status ? status.battery_min : "?"));
+            } else if (!data) {
+                status = null;
+                lastJson = "lost";
+                render();
+            } else {
+                flash(t("errFailed"));
+            }
+            schedule(1000);
+        });
+    }
+
+    function poll() {
+        AK.api("status", function (data) {
+            if (data && data.ok) {
+                gotAt = nowMs();
+                var json = JSON.stringify(data);
+                status = data;
+                if (json !== lastJson) { lastJson = json; }
+                render();
+            } else if (lastJson !== "lost") {
+                lastJson = "lost";
+                status = null;
+                render();
+            }
+            schedule(status && status.awake ? 15000 : 30000);
+        });
+    }
+
+    function schedule(ms) { AK.schedule("poll", poll, ms); }
+
+    // ---------------------------------------------------------- dialogs
+
+    function openLang() {
+        if (!status) { return; }
+        AK.langDialog({
+            setting: status.lang_setting, systemLang: status.system_lang, title: t("langTitle"),
+            autoLabel: t("langAutoLong"), cancel: t("cancel"),
+            onPick: function (code) { api("set?k=lang&v=" + code); }
+        });
+    }
+
+    function stepper(minus, value, plus) {
+        return '<table class="stepper"><tr>' +
+            '<td><button type="button" class="step" data-a="' + minus + '" id="d-' + minus + '">-</button></td>' +
+            "<td>" + value + "</td>" +
+            '<td><button type="button" class="step" data-a="' + plus + '" id="d-' + plus + '">+</button></td>' +
+            "</tr></table>";
+    }
+
+    function okCancel(okLabel) {
+        return AK.buttonPair(AK.button("cancel", esc(t("cancel")), "cancel", "d-cancel"),
+                             AK.button("ok", esc(okLabel), "ok", "d-ok"));
+    }
+
+    // Custom duration: a number with - and + and the unit minutes or hours.
+    function openCustom() {
+        var err = "";
+        function max() { return custom.unit === "m" ? 1440 : 24; }
+        function draw() {
+            var html = '<div class="dtitle">' + esc(t("customTitle")) + "</div>" +
+                '<div class="dhint">' + esc(t("customHint")) + "</div>" +
+                stepper("minus", '<input type="text" id="d-value" class="numin" maxlength="4" value="' + custom.v + '">', "plus") +
+                '<div class="dseg">' +
+                '<button type="button" class="seg first' + (custom.unit === "m" ? " sel" : "") + '" data-a="unit-m" id="d-unit-m">' + esc(t("unitMinutes")) + "</button>" +
+                '<button type="button" class="seg last' + (custom.unit === "h" ? " sel" : "") + '" data-a="unit-h" id="d-unit-h">' + esc(t("unitHours")) + "</button>" +
+                "</div>" +
+                '<div class="dline">' + esc(err) + "</div>" +
+                okCancel(t("keepAwakeButton"));
+            AK.dialog(html, act);
+        }
+        function readValue() {
+            var v = parseInt($("d-value").value, 10);
+            return isNaN(v) ? -1 : v;
+        }
+        function act(a) {
+            var v = readValue(), step = custom.unit === "m" ? 5 : 1;
+            if (a === "cancel") { AK.closeDialog(); return; }
+            if (a === "minus" || a === "plus") {
+                if (v < 1) { v = custom.v; }
+                if (a === "plus") { v = v - (v % step) + step; } else { v = v % step ? v - (v % step) : v - step; }
+                custom.v = Math.min(max(), Math.max(1, v));
+                $("d-value").value = String(custom.v);
+                return;
+            }
+            if (a === "unit-m" || a === "unit-h") {
+                if (v >= 1) { custom.v = v; }
+                custom.unit = a === "unit-m" ? "m" : "h";
+                custom.v = Math.min(max(), custom.v);
+                err = "";
+                draw();
+                return;
+            }
+            if (a === "ok") {
+                if (v < 1 || v > max()) {
+                    if (v >= 1) { custom.v = v; }
+                    err = t("customBad");
+                    draw();
+                    return;
+                }
+                custom.v = v;
+                AK.closeDialog();
+                api("awake?d=" + v + custom.unit);
+            }
+        }
+        draw();
+    }
+
+    // Until a time of day: hour and minute with - and +. The time is the
+    // Kindle's time, the same as in its title bar.
+    function openUntil() {
+        if (!status) { return; }
+        var nowParts = (status.now_hm || "00:00").split(":");
+        var nowMin = parseInt(nowParts[0], 10) * 60 + parseInt(nowParts[1], 10);
+        if (!until) {
+            if (status.awake && status.label.indexOf("until ") === 0) {
+                var p = status.label.substring(6).split(":");
+                until = { h: parseInt(p[0], 10), m: parseInt(p[1], 10) };
+            } else {
+                until = { h: (Math.floor(nowMin / 60) + 1) % 24, m: 0 };
+            }
+        }
+        function draw() {
+            var tomorrow = until.h * 60 + until.m <= nowMin;
+            var html = '<div class="dtitle">' + esc(t("untilTitle")) + "</div>" +
+                '<div class="dhint">' + esc(t("untilHint", status.now_hm)) + "</div>" +
+                '<div class="bigtime" id="d-time">' + pad(until.h) + ":" + pad(until.m) + "</div>" +
+                '<div class="dline" style="text-align:center">' + esc(tomorrow ? t("tomorrow") : t("today")) + "</div>" +
+                '<table class="stepper"><tr><td class="steplabel">' + esc(t("hour")) + '</td><td class="steplabel">' + esc(t("minute")) + "</td></tr><tr><td>" +
+                stepper("h-minus", '<span class="stepval">' + pad(until.h) + "</span>", "h-plus") + "</td><td>" +
+                stepper("m-minus", '<span class="stepval">' + pad(until.m) + "</span>", "m-plus") + "</td></tr></table>" +
+                okCancel(t("keepAwakeButton"));
+            AK.dialog(html, act);
+        }
+        function act(a) {
+            if (a === "cancel") { AK.closeDialog(); return; }
+            if (a === "h-plus") { until.h = (until.h + 1) % 24; }
+            if (a === "h-minus") { until.h = (until.h + 23) % 24; }
+            if (a === "m-plus") { until.m = (until.m - until.m % 5 + 5) % 60; }
+            if (a === "m-minus") { until.m = until.m % 5 ? until.m - until.m % 5 : (until.m + 55) % 60; }
+            if (a === "ok") {
+                AK.closeDialog();
+                api("awake-until?at=" + pad(until.h) + pad(until.m));
+                return;
+            }
+            draw();
+        }
+        draw();
+    }
+
+    // ---------------------------------------------------------- controls
+
+    function bindPreset(p) {
+        AK.bindPress("p-" + p, function () { api("awake?d=" + p); });
+    }
+    for (var i = 0; i < PRESETS.length; i++) { bindPreset(PRESETS[i]); }
+    AK.bindPress("b-off", function () { api("awake-off"); });
+    AK.bindPress("b-custom", openCustom);
+    AK.bindPress("b-until", openUntil);
+
+    AK.init({ appId: APP_ID, onShow: function () { render(); schedule(0); } });
+    render();
+    poll();
+}());
