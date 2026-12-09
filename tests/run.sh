@@ -34,6 +34,7 @@ setup() {
 #!/bin/sh
 echo "lipc-set-prop $*" >>"$STATE/calls"
 [ "$2" = preventScreenSaver ] && echo "$3" >"$STATE/prevent"
+[ "$2" = flIntensity ] && echo "$3" >"$STATE/fl"
 exit 0
 EOS
     cat >"$R/stubs/lipc-get-prop" <<'EOS'
@@ -43,6 +44,8 @@ case "$2" in
     preventScreenSaver) cat "$STATE/prevent" 2>/dev/null || echo 0 ;;
     state) echo active ;;
     activeApp) cat "$STATE/active_app" 2>/dev/null ;;
+    flIntensity) [ -f "$STATE/no_fl" ] && exit 1; cat "$STATE/fl" 2>/dev/null || echo 15 ;;
+    flMaxIntensity) echo 24 ;;
 esac
 EOS
     printf '#!/bin/sh\necho "sqlite3 $*" >>"$STATE/calls"\nexit ${STUB_SQLITE_RC:-0}\n' >"$R/stubs/sqlite3"
@@ -196,6 +199,119 @@ echo 192.0.2.17 >"$STATE/ip"
 check "status shows the Wi-Fi address" '$L status | grep -qx "wifi_address=192.0.2.17"'
 check "an unknown action prints the usage and fails" '! $L reboot >"$R/out" && grep -q "^usage" "$R/out"'
 
+# ---------------------------------------------------------------- frontlight
+
+setup light
+export KDEV_MINUTE=1   # one "minute" of light_dim_after is 1 s here
+mkdir -p "$R/mnt/us/kindle-devkit"
+fl_is() { [ "$(cat "$STATE/fl" 2>/dev/null || echo 15)" = "$1" ]; }
+irq() { printf '127:      %s  gpio-mxc   3 Edge      gt9xx-ts\n248:    4126930       GPC  36 Level     21a0000.i2c\n' "$1" >"$R/proc/interrupts"; }
+fl_calls() { grep -c "flIntensity" "$STATE/calls" 2>/dev/null; }
+
+: >"$STATE/calls"
+$L awake-on 1h >/dev/null
+$L awake-off >/dev/null
+check "light_awake=keep leaves the light alone" '[ "$(fl_calls)" = 0 ] && [ ! -f "$RUNDIR/light.user" ]'
+
+echo 15 >"$STATE/fl"
+echo "light_awake=off" >"$SETTINGS"
+$L awake-on 1h >/dev/null
+check "light_awake=off turns the light off when keep-awake starts" 'fl_is 0 && [ "$(cat "$RUNDIR/light.user")" = 15 ]'
+check "status shows the light and the saved level" '$L status | grep -qx "light=0" && $L status | grep -qx "light_user=15"'
+$L awake-off >/dev/null
+check "awake-off brings back the level from before" 'fl_is 15 && [ ! -f "$RUNDIR/light.user" ] && [ ! -f "$RUNDIR/light.set" ]'
+
+echo "light_awake=5" >"$SETTINGS"
+$L awake-on 1h >/dev/null
+check "light_awake=5 sets level 5" 'fl_is 5'
+echo 9 >"$STATE/fl"
+$L awake-on 2h >/dev/null
+check "extending keep-awake does not set the light again" 'fl_is 9'
+$L awake-off >/dev/null
+check "a level the user set by hand stays at the end" 'fl_is 9 && [ ! -f "$RUNDIR/light.user" ]'
+
+echo 15 >"$STATE/fl"
+printf 'light_awake=off\n' >"$SETTINGS"
+$L awake-on 3s >/dev/null
+sleep 6
+check "the end of the time brings the light back" 'fl_is 15 && $L status | grep -qx "awake_ended=time"'
+$L awake-on 1h >/dev/null
+echo '{"battInfo":[{"type":"PRIMARY","cap":10,"charging":false}]}' >"$STATE/batt"
+sleep 3
+check "the battery guard brings the light back" 'fl_is 15 && $L status | grep -qx "awake_ended=battery"'
+echo '{"battInfo":[{"type":"PRIMARY","cap":65,"charging":false}]}' >"$STATE/batt"
+
+# dimming with the touch counter
+irq 100
+printf 'light_awake=keep\nlight_dim_after=1\nlight_dim=0\n' >"$SETTINGS"
+check "the touch counter of the touch screen is found" '$L light status | grep -qx "touch_detect=true"'
+$L awake-on inf >/dev/null
+sleep 4
+check "no touch for light_dim_after dims the light" 'fl_is 0 && [ "$(cat "$RUNDIR/light.dimmed")" = 15 ]'
+check "status says the light is dimmed" '$L status | grep -qx "light_dimmed=true"'
+printf 'light_awake=keep\nlight_dim_after=15\nlight_dim=0\n' >"$SETTINGS"
+sleep 2
+irq 107
+sleep 2
+check "a touch brings the light back" 'fl_is 15 && [ ! -f "$RUNDIR/light.dimmed" ]'
+printf 'light_awake=keep\nlight_dim_after=1\nlight_dim=0\n' >"$SETTINGS"
+sleep 4
+check "the light dims again without a touch" 'fl_is 0'
+$L awake-off >/dev/null
+check "awake-off while dimmed brings the light back" 'fl_is 15 && [ ! -f "$RUNDIR/light.dimmed" ]'
+printf 'light_awake=keep\nlight_dim_after=5\nlight_dim=2\n' >"$SETTINGS"
+irq 120
+$L awake-on inf >/dev/null
+sleep 3
+irq 121
+sleep 2
+irq 122
+sleep 2
+check "touches keep the light on" 'fl_is 15'
+sleep 5
+check "the dim level light_dim is used" 'fl_is 2'
+printf 'light_awake=keep\nlight_dim_after=off\nlight_dim=2\n' >"$SETTINGS"
+sleep 3
+check "turning dimming off brings the light back" 'fl_is 15'
+$L awake-off >/dev/null
+echo 1 >"$STATE/fl"
+printf 'light_dim_after=1\nlight_dim=2\n' >"$SETTINGS"
+$L awake-on inf >/dev/null
+sleep 4
+check "a light at or below the dim level stays" 'fl_is 1 && [ ! -f "$RUNDIR/light.dimmed" ]'
+$L awake-off >/dev/null
+echo 15 >"$STATE/fl"
+
+# plain timer without a touch counter
+rm -f "$R/proc/interrupts"
+printf 'light_dim_after=1\nlight_dim=0\n' >"$SETTINGS"
+check "without a touch counter status says so" '$L light status | grep -qx "touch_detect=false"'
+$L awake-on inf >/dev/null
+sleep 4
+check "without a touch counter dimming is a plain timer" 'fl_is 0'
+$L awake-off >/dev/null
+check "awake-off ends the plain timer with the light back" 'fl_is 15'
+rm -f "$SETTINGS"
+
+# command line
+check "light 7 sets the light" '$L light 7 | grep -q "Light is at 7" && fl_is 7 && [ "$(cat "$RUNDIR/light.user")" = 15 ]'
+check "light restore brings back the level from before" '$L light restore | grep -q "back at 15" && fl_is 15 && [ ! -f "$RUNDIR/light.user" ]'
+check "light restore without a saved level says so" '$L light restore | grep -q "nothing to restore"'
+check "light off is level 0" '$L light off >/dev/null && fl_is 0 && $L light restore >/dev/null && fl_is 15'
+check "light 25 is refused" '[ "$($L light 25 >/dev/null; echo $?)" = 2 ] && fl_is 15'
+check "light with text is refused" '[ "$($L light "1;reboot" >/dev/null; echo $?)" = 2 ] && [ "$($L light -1 >/dev/null; echo $?)" = 2 ]'
+check "light status prints the state" '$L light status | grep -qx "light=15" && $L light status | grep -qx "light_max=24" && $L light status | grep -qx "light_awake=keep"'
+touch "$STATE/no_fl"
+check "without the powerd property light fails cleanly" '[ "$($L light 5 >/dev/null; echo $?)" = 1 ]'
+echo "light_awake=off" >"$SETTINGS"
+check "without the powerd property keep-awake still starts" '$L awake-on 1h >/dev/null && $L status | grep -qx "awake=on"'
+$L awake-off >/dev/null
+rm -f "$STATE/no_fl" "$SETTINGS"
+printf 'light_awake=7\nlight_dim_after=3\nlight_dim=30\n' >"$SETTINGS"
+check "invalid light settings fall back to the defaults" '$L light status | grep -qx "light_awake=7" && $L light status | grep -qx "light_dim_after=off" && $L light status | grep -qx "light_dim=0"'
+rm -f "$SETTINGS"
+unset KDEV_MINUTE
+
 # ---------------------------------------------------------------- kit helpers
 
 check "json_str escapes quotes, backslashes and new lines" '[ "$(lib json_str "a\"b\\c
@@ -254,10 +370,13 @@ check "install after an upgrade resumes the mode" '$L status | grep -qx "awake_m
 
 : >"$STATE/calls"
 mkdir -p "$R/mnt/us/documents/kdev-app.sh.sdr" "$R/var/local/mesquite/io.github.rorar.kindledevkit"
+echo 12 >"$STATE/fl"
+$L light 3 >/dev/null
 sh "$PKG_DIR/uninstall.sh" >/dev/null 2>&1
 rc=$?
 check "uninstall.sh ends with 0" '[ "$rc" = 0 ]'
 check "uninstall ends the keep-awake mode" 'prevent_is 0 && $L status | grep -qx "awake=off"'
+check "uninstall brings back the light from before" '[ "$(cat "$STATE/fl")" = 12 ] && [ ! -f "$RUNDIR/light.user" ]'
 check "uninstall removes scriptlets and their .sdr folders" '[ -z "$(ls "$R/mnt/us/documents" | grep "^kdev-")" ]'
 check "uninstall removes the app" '[ ! -e "$WAF" ] && [ ! -e "$R/var/local/mesquite/io.github.rorar.kindledevkit" ] && grep -q "DELETE FROM properties WHERE handlerId=.io.github.rorar.kindledevkit" "$STATE/calls"'
 check "uninstall keeps the settings" '[ -f "$R/mnt/us/kindle-devkit/settings.txt" ]'
@@ -278,7 +397,7 @@ body() { req "$@" | tail -n 1; }
 T="t=$AK_TOKEN"
 check "status with token answers 200" '[ "$(code "/api/status?$T")" = 200 ]'
 body "/api/status?$T" >"$R/status.json"
-check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.2.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
+check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.3.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
 if command -v python3 >/dev/null 2>&1; then
     check "status parses as JSON" 'python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" "$R/status.json"'
 fi
@@ -329,6 +448,17 @@ echo 192.0.2.17 >"$STATE/ip"
 echo 4242 >"$STATE/pidof"
 mkdir -p "$R/proc/4242"
 printf 'dropbear\000-p\00022\000' >"$R/proc/4242/cmdline"
+echo 15 >"$STATE/fl"
+check "status reports the light" 'body "/api/status?$T" | grep -q "\"light\":15,\"light_max\":24,\"light_user\":null,\"light_dimmed\":false,\"light_awake\":\"keep\",\"light_dim_after\":\"off\",\"light_dim\":\"0\",\"touch_detect\":false"'
+check "light?v=4 sets the light" 'body "/api/light?v=4&$T" | grep -q "\"light\":4,\"light_max\":24,\"light_user\":15"'
+check "light?v=restore brings it back" 'body "/api/light?v=restore&$T" | grep -q "\"light\":15,\"light_max\":24,\"light_user\":null"'
+check "light?v=25 and light without v are refused" '[ "$(code "/api/light?v=25&$T")" = 400 ] && [ "$(code "/api/light?$T")" = 400 ] && [ "$(code "/api/light?v=4;reboot&$T")" = 400 ]'
+code "/api/awake?d=inf&$T" >/dev/null
+check "set light_awake=off during keep-awake turns the light off at once" 'body "/api/set?k=light_awake&v=off&$T" | grep -q "\"light\":0,\"light_max\":24,\"light_user\":15"'
+check "set light_awake=keep during keep-awake brings it back" 'body "/api/set?k=light_awake&v=keep&$T" | grep -q "\"light\":15,"'
+check "set light_dim_after and light_dim work" '[ "$(code "/api/set?k=light_dim_after&v=5&$T")" = 200 ] && [ "$(code "/api/set?k=light_dim&v=2&$T")" = 200 ] && grep -qx "light_dim_after=5" "$SETTINGS" && grep -qx "light_dim=2" "$SETTINGS"'
+check "invalid light settings are refused" '[ "$(code "/api/set?k=light_dim_after&v=2&$T")" = 400 ] && [ "$(code "/api/set?k=light_awake&v=25&$T")" = 400 ] && [ "$(code "/api/set?k=light_dim&v=on&$T")" = 400 ]'
+code "/api/awake-off?$T" >/dev/null
 check "status reports Wi-Fi and SSH" 'body "/api/status?$T" | grep -q "\"wifi_ip\":\"192.0.2.17\",\"ssh\":true,\"ssh_port\":\"22\""'
 
 # Jobs of the kit, with a test API that offers one long action.
@@ -374,7 +504,7 @@ echo io.github.rorar.kindledevkit >"$STATE/active_app"
 AK_AUTOTEST=b-custom,d-ok $L app >/dev/null 2>&1
 check "app writes an allowed autotest list" 'grep -q "\"autotest\": \"b-custom,d-ok\"" "$SESSION"'
 NEW_PID=$(cat "$RUNDIR/app-server.pid")
-echo com.lab126.booklet.home >"$STATE/active_app"
+# The app stays in front: the watcher of the new session must keep it.
 AK_WATCH_WAIT=1 $L app-watch "$OLD_PID" "$OLD_PORT" >/dev/null 2>&1
 check "an old watcher leaves a newer session alone" '[ -f "$SESSION" ] && kill -0 "$NEW_PID" 2>/dev/null'
 kill "$NEW_PID" 2>/dev/null
@@ -391,6 +521,15 @@ if command -v node >/dev/null 2>&1; then
         check "${js#"$REPO"/} parses" 'node -e "new Function(require(\"fs\").readFileSync(process.argv[1], \"utf8\"))" "$js"'
     done
 fi
+if command -v node >/dev/null 2>&1; then
+    node "$HERE/kit-web.js" "$REPO/package/appkit/web/appkit.js" >"$TMP_BASE/kit.out" 2>&1
+    rc=$?
+    cat "$TMP_BASE/kit.out"
+    PASS=$((PASS + $(grep -c "^ok " "$TMP_BASE/kit.out")))
+    FAIL=$((FAIL + $(grep -c "^FAIL " "$TMP_BASE/kit.out")))
+    [ "$rc" = 0 ] || [ "$(grep -c "^FAIL " "$TMP_BASE/kit.out")" != 0 ] || not_ok "tests/kit-web.js ran"
+fi
+check "the app icon of the page is the icon of the library entry" '[ "$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$REPO/package/scriptlets/kdev-app.sh")" = "$(base64 <"$REPO/package/app/waf/icons/app.png" | tr -d "\n")" ]'
 # ES5 only: no arrow functions, let/const, template strings or classes.
 check "the page scripts use ES5 only" '! grep -nE "=>|\blet |\bconst |\`|^\s*class " "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js"'
 check "config.xml has no kindle:gestures block" '! grep -q "<kindle:gestures" "$REPO/package/app/waf/config.xml"'

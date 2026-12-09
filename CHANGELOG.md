@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.3.0] - 2026-12-09
+
+### Added
+
+- Frontlight while keep-awake runs. Setting `light_awake` (`keep`, `off`, `1`-`24`; default `keep`) applies when a mode starts, and at once when it changes during a mode. `light_dim_after` (`off`, `1`, `5`, `15` minutes; default `off`) dims the light to `light_dim` (`0`-`24`; default 0) after that time without a touch; the next touch brings it back. The level from before is kept in `/tmp/kindle-devkit/light.user` and comes back on `awake-off`, at the end of the time, on the battery guard and on uninstall. A level the user sets by hand in the Kindle menu during the mode stays.
+- Touches are seen by the interrupt counter of the touch screen controller in `/proc/interrupts` (Paperwhite 4: `gt9xx-ts`). On the device the counter stayed still without a touch. Without such a counter, dimming is a plain timer, and opening the app brings the light back.
+- `launch.sh light LEVEL|off|restore|status`, `kdev light LEVEL|off|restore|status`; `status` prints `light`, `light_max`, `light_user`, `light_dimmed`, the light settings and `touch_detect`.
+- App: controls "Light while awake", "Dim when not touched" and "Dim to"; a status line for the light; button **Info** with the unofficial note, trademarks, license and version.
+- App kit: loading screen with the app icon, name and three dots that grow one after the other (one class change every 600 ms). The connection error shows only after 10 s without an answer, or at once when the server stops answering later. `AK.init({name, icon, lostAfter, onLost})`, `AK.online()`, `AK.offline()`, `AK.isLoading()`.
+- App icon `package/app/waf/icons/app.png`, the same image as in the library entry.
+- `NOTICE.md` and `THIRD_PARTY.md` (in the repository and in the package), and a legal section in both READMEs.
+- `tests/kit-web.js`: touch, buttons and loading screen of `appkit.js` in `node`; light tests with stand-ins in `tests/run.sh` (set, restore, dim, undim on touch, plain timer, end by time, battery guard, `awake-off` and uninstall, server actions).
+- Test hook `AK_AUTOTEST`: `scroll-N` scrolls the page.
+
+### Fixed
+
+- Scrolling the app with a finger was very slow. The Kindle touch driver sends a swipe as one mouse-wheel tick, and WebKit 534 scrolled only 40 px for it. The kit now scrolls the page with the finger (redraw at most every 100 ms), cancels the wheel tick, and moves 75 % of a screen if only the tick arrives. Same fix as in kindle-tailscale 0.6.0.
+- A swipe that started on a button also pressed the button. Buttons now act on `mouseup`, and only if the finger moved less than 30 px. Dialogs block page scroll; text fields keep the normal mouse behaviour.
+- The app showed "No connection" right after opening, until the first status arrived.
+
+### Changed
+
+- `AK.press` (test hook) sends `mousedown` and `mouseup`.
+- `docs/appkit.md` has the section "Touch rules (required)".
+- The package contains `LICENSE`, `NOTICE.md` and `THIRD_PARTY.md`.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

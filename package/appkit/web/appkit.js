@@ -21,23 +21,134 @@ var AK = (function () {
         if (hasClass(el, c)) { el.className = el.className.replace(new RegExp("(^| )" + c + "( |$)", "g"), " ").replace(/^ +| +$/g, ""); }
     }
 
+    function now() { return new Date().getTime(); }
+
+    // ------------------------------------------------------------ touch
+    //
+    // The Kindle touch driver sends a finger on the page as a mouse: button
+    // down, moves, button up. WebKit 534 does not scroll for that. When the
+    // driver sees a swipe, it also sends ONE tick of the mouse wheel, and
+    // WebKit scrolls 40 px for it, however far the finger moved. So the kit
+    // scrolls itself: between mousedown and mouseup the page follows the
+    // finger, and the wheel tick is cancelled. If only the tick arrives
+    // (no moves after it), the page moves 75 % of a screen.
+    //
+    // Buttons run on mouseup, and only if the finger moved less than
+    // TAP_SLOP: a swipe that starts on a button scrolls and presses nothing.
+    // A dialog or the loading screen covers the page; the page below stays.
+    // Text fields keep the normal mouse behaviour (caret, keyboard).
+    var TAP_SLOP = 30;      // px. A press that moves further is no tap.
+    var PRESS_MS = 120;     // a pressed button stays black at least this long
+    var SCROLL_MS = 100;    // the page moves at most this often while the finger moves
+    var SWIPE_PART = 0.75;  // one wheel tick without moves scrolls this part of a screen
+    var touch = null;       // the finger on the screen, from mousedown to mouseup
+
+    function isField(n) { return !!(n && n.tagName && /^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName)); }
+
+    function covered() {
+        var ov = $("ak-overlay"), ld = $("ak-loading");
+        return !!((ov && !hasClass(ov, "hidden")) || (ld && !hasClass(ld, "hidden")));
+    }
+
+    function scrollPage(y) {
+        if (covered()) { return; }
+        y = Math.max(0, Math.round(y));
+        if (y !== window.pageYOffset) { window.scrollTo(0, y); }
+    }
+
+    // follow moves the page to y, but not for every move of the finger: the
+    // touch screen sends about 50 moves a second, and each scroll draws the
+    // page again. The single CPU core cannot draw that fast, and the page
+    // would fall behind the finger.
+    function follow(t, y) {
+        var n = now();
+        t.want = y;
+        if (n - t.drawn >= SCROLL_MS) {
+            t.drawn = n;
+            scrollPage(y);
+        } else if (!t.timer) {
+            t.timer = setTimeout(function () {
+                t.timer = null;
+                if (touch === t) { t.drawn = now(); scrollPage(t.want); }
+            }, SCROLL_MS);
+        }
+    }
+
+    function unpress(t) {
+        if (t.el) { removeClass(t.el, "pressed"); }
+        t.el = null;
+    }
+
+    function bindTouch() {
+        // Capture phase: this runs before the mousedown handler of a button.
+        document.addEventListener("mousedown", function (ev) {
+            if (touch) { unpress(touch); }
+            touch = null;
+            if (isField(ev.target)) { return; }
+            touch = { x: ev.screenX, y: ev.screenY, top: window.pageYOffset, time: now(),
+                      moved: false, swipe: 0, after: 0, el: null, fn: null, want: 0, drawn: 0, timer: null };
+        }, true);
+
+        document.addEventListener("mousemove", function (ev) {
+            var t = touch;
+            if (!t) { return; }
+            if (!ev.which) { touch = null; unpress(t); return; }    // the release got lost
+            if (t.swipe) { t.after++; }
+            if (!t.moved) {
+                if (Math.abs(ev.screenY - t.y) < TAP_SLOP && Math.abs(ev.screenX - t.x) < TAP_SLOP) { return; }
+                t.moved = true;
+                unpress(t);
+            }
+            follow(t, t.top + t.y - ev.screenY);
+        }, false);
+
+        document.addEventListener("mouseup", function (ev) {
+            var t = touch;
+            touch = null;
+            if (!t) { return; }
+            if (t.swipe && !t.after) {
+                // A swipe, but the driver sent no moves after it: one step.
+                scrollPage(t.top + t.swipe * Math.round(window.innerHeight * SWIPE_PART));
+            } else if (t.moved) {
+                scrollPage(t.top + t.y - ev.screenY);
+            } else if (t.fn && !t.swipe) {
+                setTimeout(function () {
+                    var fn = t.fn, el = t.el;
+                    unpress(t);
+                    fn(el);
+                }, Math.max(0, PRESS_MS - (now() - t.time)));
+                return;
+            }
+            unpress(t);
+        }, false);
+
+        // One wheel tick is one swipe of the finger: up or down, no distance.
+        window.addEventListener("mousewheel", function (ev) {
+            if (!touch || !ev.wheelDeltaY) { return; }               // no finger, or a swipe to the side
+            if (ev.preventDefault) { ev.preventDefault(); }          // not the 40 px of WebKit
+            touch.swipe = ev.wheelDeltaY > 0 ? -1 : 1;
+            touch.after = 0;
+        }, false);
+    }
+
     // Kindle WebKit 534 crashes (SIGSEGV) when a tapped <button> gets focus
-    // and the page then changes or disables it. So buttons react on
-    // mousedown, prevent the default action (no focus, no click) and run
-    // the action a moment later, after the event has ended. A button is
-    // never "disabled"; the class "inactive" makes it ignore taps.
+    // and the page then changes or disables it. So bindPress prevents the
+    // default action of mousedown (no focus, no click), marks the button
+    // and runs fn(el) after mouseup, after the event has ended, if the
+    // finger did not move. A button is never "disabled"; the class
+    // "inactive" makes it ignore taps.
     function bindPress(el, fn) {
         el = $(el);
         el.addEventListener("mousedown", function (ev) {
             if (ev.preventDefault) { ev.preventDefault(); }
-            if (hasClass(el, "inactive")) { return; }
+            if (!touch || hasClass(el, "inactive")) { return; }
             addClass(el, "pressed");
-            setTimeout(function () {
-                removeClass(el, "pressed");
-                fn(el);
-            }, 120);
+            touch.el = el;
+            touch.fn = fn;
         }, false);
     }
+
+    bindTouch();
 
     function setActive(el, active) {
         el = $(el);
@@ -252,38 +363,126 @@ var AK = (function () {
         timers[name] = setTimeout(function () { timers[name] = null; fn(); }, ms);
     }
 
-    // press(id) sends a mousedown to an element, like a finger.
+    // press(id) sends mousedown and mouseup to an element, like a finger
+    // that taps without moving.
     function press(id) {
-        var target = $(id);
+        var target = $(id), types = ["mousedown", "mouseup"], i, ev;
         if (!target) { return false; }
-        var ev = document.createEvent("MouseEvents");
-        ev.initMouseEvent("mousedown", true, true, window, 1, 0, 0, 0, 0, false, false, false, false, 0, null);
-        target.dispatchEvent(ev);
+        for (i = 0; i < types.length; i++) {
+            ev = document.createEvent("MouseEvents");
+            ev.initMouseEvent(types[i], true, true, window, 1, 0, 0, 0, 0, false, false, false, false, 0, null);
+            target.dispatchEvent(ev);
+        }
         return true;
     }
 
+    // ------------------------------------------------------------ loading
+    //
+    // Until the first answer of the server, the kit shows a loading screen
+    // with the app icon, its name and three dots that grow one after the
+    // other. E-ink: one class change every LOAD_STEP_MS, no animation.
+    // The app shows its connection error only when offline() says so: after
+    // lostAfter ms without any answer, or at once when the server stops
+    // answering after it had answered.
+    var LOAD_STEP_MS = 600;
+    var link = { state: "none", started: 0, lostAfter: 10000, onLost: null, step: 0 };
+
+    function loadingStep() {
+        var box = $("ak-loading");
+        if (link.state !== "loading" || !box) { return; }
+        link.step = (link.step + 1) % 4;
+        $("ak-dots").className = "ldots step" + link.step;
+        schedule("ak-dots", loadingStep, LOAD_STEP_MS);
+    }
+
+    function loadingEnd() {
+        var box = $("ak-loading");
+        if (box) { show(box, false); }
+        removeClass(document.body, "ak-busy");
+        if (timers["ak-dots"]) { clearTimeout(timers["ak-dots"]); timers["ak-dots"] = null; }
+        if (timers["ak-lost"]) { clearTimeout(timers["ak-lost"]); timers["ak-lost"] = null; }
+    }
+
+    // loading({name, icon, lostAfter, onLost}) shows the loading screen.
+    // It is a normal block, and the class ak-busy on <body> hides everything
+    // else: WebKit 534 on the Kindle did not paint a fixed overlay shown
+    // while the page loads (the page showed through).
+    function loading(o) {
+        var box = $("ak-loading"), d = "", i, h = Math.max(400, (window.innerHeight || 1200) - 60);
+        if (!box) {
+            box = document.createElement("div");
+            box.id = "ak-loading";
+            box.className = "loading";
+            document.body.appendChild(box);
+        }
+        for (i = 0; i < 3; i++) { d += '<td><span class="ldot ldot' + i + '"></span></td>'; }
+        box.innerHTML = '<table class="lbox" style="height:' + h + 'px"><tr><td>' +
+            (o.icon ? '<img class="licon" src="' + esc(o.icon) + '" alt="">' : "") +
+            '<div class="ltitle">' + esc(o.name || "") + "</div>" +
+            '<table id="ak-dots" class="ldots step0"><tr>' + d + "</tr></table>" +
+            "</td></tr></table>";
+        show(box, true);
+        addClass(document.body, "ak-busy");
+        link.state = "loading";
+        link.started = now();
+        link.step = 0;
+        if (o.lostAfter) { link.lostAfter = o.lostAfter; }
+        link.onLost = o.onLost || null;
+        schedule("ak-dots", loadingStep, LOAD_STEP_MS);
+        // A request that hangs gives no answer at all: give up after lostAfter.
+        schedule("ak-lost", function () {
+            if (link.state !== "loading") { return; }
+            link.state = "lost";
+            loadingEnd();
+            if (link.onLost) { link.onLost(); }
+        }, link.lostAfter);
+    }
+
+    // online() is called by the app for every good answer of the server.
+    function online() {
+        if (link.state === "loading") { loadingEnd(); }
+        link.state = "online";
+    }
+
+    // offline() is called by the app when a request got no answer. It
+    // returns true if the app should show its connection error now.
+    function offline() {
+        if (link.state === "loading") {
+            if (now() - link.started < link.lostAfter) { return false; }
+            loadingEnd();
+        }
+        link.state = "lost";
+        return true;
+    }
+
+    function isLoading() { return link.state === "loading"; }
+
     // Test hook: the session names elements (comma list) that are pressed
     // one after the other, 3 seconds apart, starting 4 seconds after load.
+    // "scroll-N" scrolls the page to N px instead (to see a long page).
     function autotest() {
         if (!session || !session.autotest) { return; }
         var ids = session.autotest.split(","), i = 0;
         function next() {
             if (i >= ids.length) { return; }
-            press(ids[i]);
+            if (/^scroll-[0-9]+$/.test(ids[i])) { window.scrollTo(0, parseInt(ids[i].substring(7), 10)); }
+            else { press(ids[i]); }
             i++;
             setTimeout(next, 3000);
         }
         setTimeout(next, 4000);
     }
 
-    // init({appId, prefix, onShow}) sets up the kit. onShow runs when the
-    // app comes to the front again.
+    // init({appId, prefix, onShow, name, icon, lostAfter, onLost}) sets up
+    // the kit. onShow runs when the app comes to the front again. With name
+    // or icon, the loading screen shows until the app calls online().
     function init(o) {
         cfg.appId = o.appId || "";
         if (o.prefix !== undefined) { cfg.prefix = o.prefix; }
         try {
             kindle.appmgr.ongo = function () { if (o.onShow) { o.onShow(); } };
         } catch (e) { /* outside the Kindle */ }
+        if (o.name || o.icon) { loading(o); }
         autotest();
     }
 
@@ -296,6 +495,8 @@ var AK = (function () {
         api: api, chrome: chrome, segmented: segmented, iconImg: iconImg, setIcon: setIcon,
         dialog: dialog, closeDialog: closeDialog, dialogOpen: dialogOpen, button: button,
         buttonPair: buttonPair, langDialog: langDialog, langButton: langButton,
-        schedule: schedule, press: press
+        schedule: schedule, press: press,
+        loading: loading, online: online, offline: offline, isLoading: isLoading,
+        TAP_SLOP: TAP_SLOP
     };
 }());

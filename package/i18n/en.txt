@@ -5,7 +5,7 @@ _name=English
 _flag=gb
 
 # Messages of the scripts
-usage=usage: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | status
+usage=usage: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | status
 bad_duration=Bad duration: {1} (examples: 30m, 4h, inf, until 18:00)
 bad_time=Bad time of day: {1} (example: until 18:00)
 battery_too_low=Battery {1} % is below the battery guard of {2} %, and no charger is connected.
@@ -17,6 +17,12 @@ could_not_install_the_app=Could not set up the app. Log: /tmp/kindle-devkit
 setting_is_invalid_using_default=Setting {1} is invalid. Using the default: {2}
 installed=kindle-devkit is installed. Library: Kindle Devkit.
 removed=kindle-devkit is removed. The settings in /mnt/us/kindle-devkit stay.
+
+bad_light=Bad light level: {1} (0 to 24, off, restore or status)
+light_set=Light is at {1}. "light restore" brings back the level from before.
+light_restored=Light is back at {1}.
+light_nothing_to_restore=kindle-devkit did not change the light; nothing to restore.
+light_failed=Could not set the light (powerd has no flIntensity).
 
 # App
 app.title=Kindle Devkit
@@ -72,3 +78,21 @@ app.hour=Hour
 app.minute=Minute
 app.errBattery=Battery too low: below {1} % and no charger.
 app.errFailed=That did not work.
+app.light=Light while awake
+app.lightSub=Applied when keep-awake starts. When it ends, the level from before comes back.
+app.lightKeep=Unchanged
+app.lightLine=Light: {1} of {2}
+app.lightOff=Light: off
+app.lightBack=back to {1} at the end
+app.lightDimmed=Light: dimmed to {1} · a touch brings it back
+app.dim=Dim when not touched
+app.dimSub=After this time without a touch, the light goes to the dim level. The next touch brings it back.
+app.dimSubTimer=After this time the light goes to the dim level. This Kindle reports no touches: opening the app brings the light back.
+app.dimLevel=Dim to
+app.info=Info
+app.infoTitle=About Kindle Devkit
+app.infoUnofficial=Kindle Devkit is an unofficial developer helper. It is not an official Kindle or Amazon development kit and is not made, endorsed or supported by Amazon.
+app.infoTrademarks=“Kindle” and “Amazon” are trademarks of Amazon.com, Inc. or its affiliates.
+app.infoLicense=kindle-devkit {1} · MIT license · © 2026 rorar
+app.infoThirdParty=Third-party parts and licenses: NOTICE.md and THIRD_PARTY.md in the package folder kmc/kpm/packages/kindle-devkit on the USB storage.
+app.close=Close

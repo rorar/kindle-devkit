@@ -77,6 +77,14 @@ Keep awake (needs the kindle-devkit package on the Kindle)
   The battery guard (app or settings.txt, default 15 %) ends every mode when
   the battery falls below it and no charger is connected.
 
+Frontlight (needs the kindle-devkit package on the Kindle)
+  kdev light LEVEL         set the light to LEVEL (0-24, or off); the level
+                           before is kept
+  kdev light restore       back to the level from before kindle-devkit changed it
+  kdev light status        light level, saved level, dimming settings
+  The app sets the light while keep-awake runs, dims it after some minutes
+  without a touch, and brings back the level from before when the mode ends.
+
 Development
   kdev screenshot [FILE]   save the screen as PNG (default kindle-<time>.png)
   kdev push SRC DEST       copy a file or folder to the Kindle
@@ -151,6 +159,15 @@ cmd_awake() {
         off) k "$KPM launch kindle-devkit awake-off 2>/dev/null" ;;
         *) die "$usage" ;;
     esac
+}
+
+cmd_light() {
+    local usage="usage: kdev light LEVEL|off|restore|status (LEVEL 0-24)"
+    case "${1:-status}" in
+        status|restore|off) ;;
+        *) [[ $1 =~ ^([0-9]|1[0-9]|2[0-4])$ ]] || die "$usage" ;;
+    esac
+    k "$KPM launch kindle-devkit light ${1:-status} 2>/dev/null"
 }
 
 cmd_screenshot() {
@@ -259,6 +276,7 @@ case "${1:-help}" in
     wait) shift; cmd_wait "$@" ;;
     status) cmd_status ;;
     awake) shift; cmd_awake "$@" ;;
+    light) shift; cmd_light "$@" ;;
     screenshot) shift; cmd_screenshot "$@" ;;
     push) shift; cmd_push "$@" ;;
     kpm-install) shift; cmd_kpm_install "$@" ;;

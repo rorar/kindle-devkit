@@ -5,7 +5,7 @@ _name=Deutsch
 _flag=de
 
 # Messages of the scripts
-usage=Aufruf: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | status
+usage=Aufruf: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | status
 bad_duration=Ungültige Dauer: {1} (Beispiele: 30m, 4h, inf, until 18:00)
 bad_time=Ungültige Uhrzeit: {1} (Beispiel: until 18:00)
 battery_too_low=Akku {1} % liegt unter dem Akku-Schutz von {2} %, und kein Ladegerät ist angeschlossen.
@@ -17,6 +17,12 @@ could_not_install_the_app=Die App konnte nicht eingerichtet werden. Log: /tmp/ki
 setting_is_invalid_using_default=Einstellung {1} ist ungültig. Nutze Standard: {2}
 installed=kindle-devkit ist installiert. Bibliothek: Kindle Devkit.
 removed=kindle-devkit ist entfernt. Die Einstellungen in /mnt/us/kindle-devkit bleiben.
+
+bad_light=Ungültige Helligkeit: {1} (0 bis 24, off, restore oder status)
+light_set=Das Licht steht auf {1}. „light restore“ stellt die Helligkeit von vorher wieder her.
+light_restored=Das Licht steht wieder auf {1}.
+light_nothing_to_restore=kindle-devkit hat das Licht nicht verändert; nichts wiederherzustellen.
+light_failed=Das Licht ließ sich nicht einstellen (powerd kennt flIntensity nicht).
 
 # App
 app.title=Kindle Devkit
@@ -72,3 +78,21 @@ app.hour=Stunde
 app.minute=Minute
 app.errBattery=Akku zu schwach: unter {1} % und kein Ladegerät.
 app.errFailed=Das hat nicht geklappt.
+app.light=Licht im Wach-Modus
+app.lightSub=Gilt ab dem Start des Wach-Modus. Danach kommt die Helligkeit von vorher zurück.
+app.lightKeep=Wie bisher
+app.lightLine=Licht: {1} von {2}
+app.lightOff=Licht: aus
+app.lightBack=am Ende wieder {1}
+app.lightDimmed=Licht: gedimmt auf {1} · eine Berührung holt es zurück
+app.dim=Dimmen ohne Berührung
+app.dimSub=Nach dieser Zeit ohne Berührung geht das Licht auf die Dimm-Stufe. Die nächste Berührung holt es zurück.
+app.dimSubTimer=Nach dieser Zeit geht das Licht auf die Dimm-Stufe. Dieser Kindle meldet keine Berührungen: Das Öffnen der App holt das Licht zurück.
+app.dimLevel=Dimmen auf
+app.info=Über
+app.infoTitle=Über Kindle Devkit
+app.infoUnofficial=Kindle Devkit ist ein inoffizieller Entwicklerhelfer, kein offizielles Entwicklungskit für Kindle oder von Amazon. Es stammt nicht von Amazon und wird von Amazon weder empfohlen noch unterstützt.
+app.infoTrademarks=„Kindle“ und „Amazon“ sind Marken von Amazon.com, Inc. oder verbundenen Unternehmen.
+app.infoLicense=kindle-devkit {1} · MIT-Lizenz · © 2026 rorar
+app.infoThirdParty=Teile Dritter und Lizenzen: NOTICE.md und THIRD_PARTY.md im Paketordner kmc/kpm/packages/kindle-devkit im USB-Speicher.
+app.close=Schließen

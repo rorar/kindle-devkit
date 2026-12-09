@@ -13,7 +13,7 @@ KT_ROOT=${KT_ROOT:-}
 AK_APP=kindle-devkit
 AK_WAF_ID=io.github.rorar.kindledevkit
 PKG_DIR=${PKG_DIR:-$KT_ROOT/mnt/us/kmc/kpm/packages/$AK_APP}
-AK_DEFAULTS="lang=auto battery_min=15"
+AK_DEFAULTS="lang=auto battery_min=15 light_awake=keep light_dim_after=off light_dim=0"
 # The app may stay open for a long session while the Kindle is kept awake.
 AK_APP_MAX_SECONDS=${AK_APP_MAX_SECONDS:-28800}
 # shellcheck source=package/appkit/appkit.sh
@@ -26,12 +26,29 @@ ENDED=$RUN/awake.ended     # why the last mode ended: time, battery, off
 PIDF=$RUN/watch.pid
 MAX_SECONDS=86400
 BATTERY_STEPS="off 10 15 20 30"
+DIM_STEPS="off 1 5 15"
+# Frontlight state of the keep-awake mode (see "Frontlight" below).
+LIGHT_USER=$RUN/light.user     # level the user had before kindle-devkit changed it
+LIGHT_SET=$RUN/light.set       # level kindle-devkit set last
+LIGHT_DIMMED=$RUN/light.dimmed # while dimmed: the level before dimming
+TOUCH_FILE=$KT_ROOT/proc/interrupts
+
+# light_level VALUE returns 0 for a whole number from 0 to 24.
+light_level() {
+    case "$1" in [0-9]|1[0-9]|2[0-4]) return 0 ;; esac
+    return 1
+}
 
 app_valid_setting() {
     case "$1" in
         battery_min)
             for _s in $BATTERY_STEPS; do [ "$2" = "$_s" ] && return 0; done
             return 1 ;;
+        light_awake) [ "$2" = keep ] || [ "$2" = off ] || light_level "$2"; return ;;
+        light_dim_after)
+            for _s in $DIM_STEPS; do [ "$2" = "$_s" ] && return 0; done
+            return 1 ;;
+        light_dim) light_level "$2"; return ;;
     esac
     return 1
 }
@@ -154,4 +171,162 @@ ssh_port() {
         [ -n "$_port" ] && { echo "$_port"; return 0; }
     done
     return 1
+}
+
+# ---------------------------------------------------------------- frontlight
+#
+# The light is the powerd property flIntensity: 0 (off) to flMaxIntensity
+# (24 on a Paperwhite 4); the kernel device below is /sys/class/backlight.
+# The keep-awake mode can set a level of its own (light_awake) and dim the
+# light after some minutes without a touch (light_dim_after, light_dim).
+# The level the user had before is kept in $LIGHT_USER and comes back when
+# the mode ends. If the light is not at the level kindle-devkit set last
+# ($LIGHT_SET), the user changed it by hand in the Kindle menu: that level
+# then counts as the user's level and stays.
+
+# fl_get prints the light level, or fails if powerd has no such property.
+fl_get() {
+    _fl=$(sys lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null)
+    case "$_fl" in ""|*[!0-9]*) return 1 ;; esac
+    echo "$_fl"
+}
+
+fl_max() {
+    _fm=$(sys lipc-get-prop com.lab126.powerd flMaxIntensity 2>/dev/null)
+    case "$_fm" in ""|*[!0-9]*) echo 24 ;; *) echo "$_fm" ;; esac
+}
+
+# fl_set LEVEL sets the light and notes the level in $LIGHT_SET.
+fl_set() {
+    _fs=$1
+    _fm=$(fl_max)
+    [ "$_fs" -gt "$_fm" ] && _fs=$_fm
+    mkdir -p "$RUN"
+    echo "$_fs" >"$LIGHT_SET"
+    sys lipc-set-prop com.lab126.powerd flIntensity "$_fs" >/dev/null 2>&1
+}
+
+# One change of the light state at a time: the watcher, the app and the
+# command line can act at the same moment. A lock older than 5 s is stale.
+light_lock() {
+    mkdir -p "$RUN"
+    _lk=0
+    while ! mkdir "$RUN/light.lock" 2>/dev/null; do
+        _lk=$((_lk + 1))
+        [ "$_lk" -ge 5 ] && rmdir "$RUN/light.lock" 2>/dev/null
+        sleep 1
+    done
+}
+light_unlock() { rmdir "$RUN/light.lock" 2>/dev/null; }
+locked() { light_lock; "$@"; _lrc=$?; light_unlock; return $_lrc; }
+
+# _light_sync takes a level that the user set by hand as the user's level.
+_light_sync() {
+    _ls=$(cat "$LIGHT_SET" 2>/dev/null)
+    [ -n "$_ls" ] || return 0
+    _lc=$(fl_get) || return 0
+    [ "$_lc" = "$_ls" ] && return 0
+    echo "$_lc" >"$LIGHT_USER"
+    echo "$_lc" >"$LIGHT_SET"
+    rm -f "$LIGHT_DIMMED"
+    log "light: changed by hand to $_lc"
+}
+light_sync() { locked _light_sync; }
+
+# light_to LEVEL sets the light; the user's level is kept for later.
+_light_to() {
+    _light_sync
+    _lc=$(fl_get) || return 1
+    [ -f "$LIGHT_USER" ] || echo "$_lc" >"$LIGHT_USER"
+    rm -f "$LIGHT_DIMMED"
+    fl_set "$1"
+    log "light: $1 (user level $(cat "$LIGHT_USER" 2>/dev/null))"
+}
+light_to() {
+    light_level "$1" || return 2
+    locked _light_to "$1"
+}
+
+# light_restore end|force puts the user's level back and forgets the state.
+# It prints the level, or fails if kindle-devkit did not change the light.
+# "end" (end of a mode): a level the user set by hand stays. "force"
+# (command line, app): back to the saved level in any case.
+_light_restore() {
+    [ "$1" = force ] || _light_sync
+    _lu=$(cat "$LIGHT_USER" 2>/dev/null)
+    rm -f "$LIGHT_USER" "$LIGHT_SET" "$LIGHT_DIMMED"
+    light_level "$_lu" || return 1
+    sys lipc-set-prop com.lab126.powerd flIntensity "$_lu" >/dev/null 2>&1
+    log "light: back to $_lu"
+    echo "$_lu"
+}
+light_restore() { locked _light_restore "$@"; }
+
+# light_apply sets the light of the keep-awake mode (setting light_awake):
+# at the start of a mode, and when the setting changes during a mode.
+light_apply() {
+    _la=$(get light_awake)
+    case "$_la" in
+        keep) light_restore end >/dev/null ;;
+        off) light_to 0 ;;
+        *) light_to "$_la" ;;
+    esac
+    return 0
+}
+
+# light_dim LEVEL dims the light. It fails if the light is already at or
+# below LEVEL; then there is nothing to bring back.
+_light_dim() {
+    _lc=$(fl_get) || return 1
+    [ "$_lc" -gt "$1" ] || return 1
+    [ -f "$LIGHT_USER" ] || echo "$_lc" >"$LIGHT_USER"
+    echo "$_lc" >"$LIGHT_DIMMED"
+    fl_set "$1"
+    log "light: dimmed to $1 (was $_lc)"
+}
+light_dim() { locked _light_dim "$1"; }
+
+# light_undim brings back the level from before dimming.
+_light_undim() {
+    _ld=$(cat "$LIGHT_DIMMED" 2>/dev/null)
+    rm -f "$LIGHT_DIMMED"
+    light_level "$_ld" || return 0
+    fl_set "$_ld"
+    log "light: undimmed to $_ld"
+}
+light_undim() {
+    [ -f "$LIGHT_DIMMED" ] || return 0
+    locked _light_undim
+}
+
+# touch_read sets TOUCH_LINE to the line of the touch screen controller in
+# /proc/interrupts. Its counter grows with every touch and stays still
+# without one (Paperwhite 4: gt9xx-ts). The framework holds the touch
+# device itself, but the interrupt counter is open to everyone. Shell
+# builtins only: the watcher reads it every second while the light is
+# dimmed. Fails if no touch controller is found.
+touch_read() {
+    TOUCH_LINE=""
+    [ -r "$TOUCH_FILE" ] || return 1
+    while IFS= read -r _tl; do
+        case "$_tl" in
+            *gt9xx*|*goodix*|*cyttsp*|*zforce*|*elan*|*touch*|*[_-]ts)
+                TOUCH_LINE=$_tl
+                return 0 ;;
+        esac
+    done <"$TOUCH_FILE"
+    return 1
+}
+
+# light_lines prints the light state as name=value lines.
+light_lines() {
+    echo "light=$(fl_get)"
+    echo "light_max=$(fl_max)"
+    _lu=$(cat "$LIGHT_USER" 2>/dev/null)
+    [ -n "$_lu" ] && echo "light_user=$_lu"
+    if [ -f "$LIGHT_DIMMED" ]; then echo "light_dimmed=true"; else echo "light_dimmed=false"; fi
+    echo "light_awake=$(get light_awake)"
+    echo "light_dim_after=$(get light_dim_after)"
+    echo "light_dim=$(get light_dim)"
+    if touch_read; then echo "touch_detect=true"; else echo "touch_detect=false"; fi
 }

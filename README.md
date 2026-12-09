@@ -4,14 +4,14 @@
 
 Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ hält den Kindle wach, damit WLAN und SSH während der Entwicklung erreichbar bleiben, und zeigt Akku, WLAN-Adresse und SSH auf einen Blick. Mit `kdev` steuerst du den Kindle vom Computer aus.
 
-Das Projekt stammt nicht von Amazon. Es ist für Entwickler gedacht, nicht für den Alltag: Ein wacher Kindle braucht deutlich mehr Akku.
+„Kindle Devkit“ ist ein inoffizieller Entwicklerhelfer, kein offizielles Entwicklungskit für Kindle oder von Amazon. Es stammt nicht von Amazon und wird von Amazon weder empfohlen noch unterstützt (siehe [Rechtliches](#rechtliches)). Es ist für Entwickler gedacht, nicht für den Alltag: Ein wacher Kindle braucht deutlich mehr Akku.
 
 ## Teile
 
 | Teil | Wo | Aufgabe |
 | --- | --- | --- |
 | KPM-Paket `kindle-devkit` | `package/` | Wach-Modus auf dem Kindle: kein Bildschirmschoner, kein Ruhezustand |
-| App „Kindle Devkit“ | Bibliothek | Status und Bedienung des Wach-Modus, Akku-Schutz, Sprache |
+| App „Kindle Devkit“ | Bibliothek | Status und Bedienung des Wach-Modus, Akku-Schutz, Licht, Sprache |
 | Quick Actions | Bibliothek | **Dev: keep awake on (4 h)** und **Dev: keep awake off** |
 | `kdev` | `host/kdev` | Steuerung vom Computer per SSH: Wach-Modus, Status, Screenshot, Dateien kopieren, KPM-Pakete installieren, Bibliothek neu einlesen, Logs |
 | App-Baukasten | `package/appkit/` | gemeinsamer Teil für Kindle-Apps, siehe [docs/appkit.md](docs/appkit.md) |
@@ -26,7 +26,12 @@ Das Projekt stammt nicht von Amazon. Es ist für Entwickler gedacht, nicht für 
 - **Bis Uhrzeit …:** Stunde und Minute (in 5-Minuten-Schritten) wählen. Es gilt die Uhrzeit des Kindle, die auch in seiner Titelleiste steht. Ist die Uhrzeit heute schon vorbei, gilt sie für morgen; der Dialog zeigt „heute“ oder „morgen“.
 - **Ausschalten:** beendet den Wach-Modus, der Kindle spart wieder Energie.
 - **Akku-Schutz:** Aus, 10, 15, 20 oder 30 %. Unter dieser Grenze endet jeder Wach-Modus, auch „Unendlich“, aber nur, wenn kein Ladegerät angeschlossen ist. Ist der Akku schon zu schwach, lehnt der Kindle den Wach-Modus ab. Standard: 15 %.
+- **Licht im Wach-Modus:** „Wie bisher“, „Aus“ oder eine Stufe (4, 8, 12; in den Einstellungen 1 bis 24). Gilt ab dem Start des Wach-Modus; ändert sich die Einstellung während des Wach-Modus, gilt sie sofort. Endet der Wach-Modus, kommt die Helligkeit von vorher zurück. Siehe [Licht](#licht).
+- **Dimmen ohne Berührung:** Aus, 1, 5 oder 15 min. Nach dieser Zeit ohne Berührung geht das Licht auf die Stufe **Dimmen auf** (Standard: aus); die nächste Berührung holt es zurück.
 - **Sprache:** Deutsch oder Englisch, Standard wie der Kindle.
+- **Über** (unten): inoffizieller Hinweis, Marken, MIT-Lizenz und Version.
+
+Beim Öffnen zeigt die App das App-Symbol mit drei wachsenden Punkten, bis der Kindle den ersten Status liefert. „Keine Verbindung“ erscheint erst, wenn nach 10 Sekunden keine Antwort kam oder der Server später nicht mehr antwortet. Die Seite folgt beim Wischen dem Finger; ein Knopf löst erst beim Loslassen aus und nur, wenn der Finger nicht gewischt hat.
 
 Der Wach-Modus läuft unabhängig von der App weiter, auch wenn du sie schließt. „Unendlich“ endet nur durch **Ausschalten**, den Akku-Schutz oder einen Neustart des Kindle. Jeder Neustart beendet den Wach-Modus.
 
@@ -61,12 +66,15 @@ kdev app                    # die App auf dem Kindle öffnen
 kdev screenshot             # Bildschirm als PNG
 kdev wait                   # warten, bis der Kindle antwortet
 kdev awake off              # wieder Energie sparen
+kdev light 5                # Licht auf Stufe 5 (0 bis 24, oder off)
+kdev light restore          # Licht wie vor der Änderung durch kindle-devkit
+kdev light status           # Licht, gemerkte Stufe, Dimm-Einstellungen
 kdev help                   # alle Befehle
 ```
 
-`kdev status` gibt eine Zeile `name=wert` pro Angabe aus, zum Beispiel `awake=on`, `awake_mode=timed` oder `infinite`, `awake_left_min=95` oder `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. Nach dem Ende eines Wach-Modus steht dort `awake_ended=time`, `battery` oder `off`.
+`kdev status` gibt eine Zeile `name=wert` pro Angabe aus, zum Beispiel `awake=on`, `awake_mode=timed` oder `infinite`, `awake_left_min=95` oder `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. Nach dem Ende eines Wach-Modus steht dort `awake_ended=time`, `battery` oder `off`. Zum Licht: `light=15`, `light_max=24`, `light_user=15` (die gemerkte Stufe, nur wenn kindle-devkit das Licht verändert hat), `light_dimmed=true` oder `false`, `light_awake`, `light_dim_after`, `light_dim` und `touch_detect=true` (der Kindle meldet Berührungen).
 
-Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off` und `status`.
+Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status` und `status`.
 
 ## Einstellungen
 
@@ -76,6 +84,9 @@ Die App ändert die Einstellungen selbst. Du kannst sie auch in `/mnt/us/kindle-
 | --- | --- | --- |
 | `lang` | `auto`, `de`, `en` | `auto` (wie der Kindle) |
 | `battery_min` | `off`, `10`, `15`, `20`, `30` | `15` |
+| `light_awake` | `keep` (wie bisher), `off`, `1` bis `24` | `keep` |
+| `light_dim_after` | `off`, `1`, `5`, `15` (Minuten) | `off` |
+| `light_dim` | `0` (aus) bis `24` | `0` |
 
 Ungültige Werte gelten als Standard. Beim Deinstallieren bleibt die Datei erhalten.
 
@@ -87,9 +98,19 @@ Ungültige Werte gelten als Standard. Beim Deinstallieren bleibt die Datei erhal
 | `/mnt/us/kindle-devkit/settings.txt` | Einstellungen |
 | `/mnt/us/documents/kdev-*.sh` | die Einträge in der Bibliothek |
 | `/var/local/mesquite/kindle-devkit/` und ein Eintrag in `/var/local/appreg.db` | die App-Seite und ihre Anmeldung beim Kindle (wie bei jeder Kindle-Web-App) |
-| `/tmp/kindle-devkit/` | Wach-Modus, Log, App-Sitzung; weg nach jedem Neustart |
+| `/tmp/kindle-devkit/` | Wach-Modus, gemerkte Lichtstufe, Log, App-Sitzung; weg nach jedem Neustart |
 
-Das Paket schreibt nichts ins Root-Dateisystem und nichts nach `/etc`. Beim Deinstallieren endet der Wach-Modus, und App und Bibliothekseinträge verschwinden.
+Das Paket schreibt nichts ins Root-Dateisystem und nichts nach `/etc`. Beim Deinstallieren endet der Wach-Modus, das Licht kommt auf die Stufe von vorher zurück, und App und Bibliothekseinträge verschwinden.
+
+## Licht
+
+Ein wacher Kindle lässt das Licht an, solange er wach ist. Um es zu schonen, kann der Wach-Modus das Licht ausschalten, auf eine Stufe setzen oder nach einigen Minuten ohne Berührung dimmen.
+
+- Das Licht ist die Eigenschaft `flIntensity` des Kindle-Dienstes `powerd`: 0 (aus) bis `flMaxIntensity` (24 beim Paperwhite 4). Darunter liegt `/sys/class/backlight/bl/brightness` (0 bis 2047).
+- Bevor kindle-devkit das Licht zum ersten Mal ändert, merkt es sich die Stufe in `/tmp/kindle-devkit/light.user`. Bei **Ausschalten**, am Ende der Zeit, beim Akku-Schutz und beim Deinstallieren kommt diese Stufe zurück.
+- Stellst du das Licht während des Wach-Modus selbst im Kindle-Menü ein, gilt deine Stufe: Sie bleibt auch am Ende.
+- Berührungen erkennt kindle-devkit am Zähler des Touchscreen-Controllers in `/proc/interrupts` (beim Paperwhite 4 `gt9xx-ts`). Der Zähler steigt nur bei Berührungen. Ist das Licht gedimmt, liest der Wächter ihn jede Sekunde, sonst alle 10 Sekunden; das kostet kaum Rechenzeit. Die Eingabegeräte selbst hält die Kindle-Oberfläche fest, daher dieser Weg.
+- Findet kindle-devkit keinen solchen Zähler (`touch_detect=false`), ist das Dimmen ein einfacher Zeitgeber ab dem Start des Wach-Modus. Dann holt das Öffnen der App das Licht zurück, ebenso `kdev light restore` oder **Ausschalten**.
 
 ## Sicherheit
 
@@ -118,18 +139,25 @@ Laufende Programme wie Tailscale laufen dabei weiter.
 - „Bis Uhrzeit“ nutzt die Uhr des Kindle. Steht der Kindle auf einer anderen Zeitzone als dein Computer, unterscheiden sich die Uhrzeiten. Bei einer Zeitumstellung in der Nacht kann das Ende um eine Stunde abweichen.
 - `kdev screenshot` braucht `python3` mit Pillow und einen Framebuffer mit 8 Bit, wie beim Paperwhite 4.
 - Der Wach-Modus nutzt die Eigenschaft `preventScreenSaver` des Kindle-Dienstes `powerd`. Getestet auf einem Paperwhite 4 mit Firmware 5.18.1.
+- Die Berührung, die gedimmtes Licht zurückholt, wirkt auch auf dem Bildschirm, zum Beispiel auf einen Knopf der App.
+- Die Erkennung von Berührungen ist nur auf dem Paperwhite 4 geprüft. Andere Kindle-Modelle haben andere Touch-Controller; ihre Namen sind geraten (`cyttsp`, `zforce`, `elan`, `goodix`).
 
 ## Tests
 
 ```sh
 sh tests/run.sh             # Gerätelogik, App-Server, Sitzung, Texte; auch auf dem Kindle lauffähig
 sh tests/check-i18n.sh      # Sprachdateien vollständig
+node tests/kit-web.js package/appkit/web/appkit.js   # Touch und Ladebildschirm des Baukastens
 shellcheck host/kdev tools/build.sh
 shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/scriptlets/*.sh tests/*.sh
 ```
 
-`tests/run.sh` prüft die JavaScript-Dateien mit `node`, wenn es installiert ist.
+`tests/run.sh` prüft die JavaScript-Dateien mit `node`, wenn es installiert ist, und ruft dann auch `tests/kit-web.js` auf.
 
-## Lizenz
+## Rechtliches
 
-MIT, siehe [LICENSE](LICENSE).
+„Kindle Devkit“ ist ein inoffizieller Entwicklerhelfer. Es ist kein offizielles Entwicklungskit für Kindle oder von Amazon. Es stammt nicht von Amazon und wird von Amazon weder empfohlen noch unterstützt.
+
+„Kindle“ und „Amazon“ sind Marken von Amazon.com, Inc. oder verbundenen Unternehmen. Andere Namen und Marken gehören ihren Inhabern. Die Namen stehen nur hier, um zu sagen, mit welchem Gerät das Werkzeug arbeitet.
+
+kindle-devkit steht unter der MIT-Lizenz, siehe [LICENSE](LICENSE). [NOTICE.md](NOTICE.md) enthält diesen Hinweis auf Deutsch und Englisch, [THIRD_PARTY.md](THIRD_PARTY.md) nennt die Teile Dritter mit Urheber, Lizenz und Quelle. Alle drei Dateien liegen auch im Paket auf dem Kindle (`kmc/kpm/packages/kindle-devkit/`).

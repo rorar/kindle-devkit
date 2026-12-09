@@ -11,3 +11,15 @@ lang=auto
 # percent and no charger is connected. Also for "infinite".
 # off, 10, 15, 20 or 30. Default: 15
 battery_min=15
+
+# Frontlight while keep-awake runs. keep leaves it as it is, off turns it
+# off, a number from 1 to 24 sets that level. When keep-awake ends, the
+# level from before comes back. Default: keep
+light_awake=keep
+
+# Dim the light after this many minutes without a touch while keep-awake
+# runs; the next touch brings it back. off, 1, 5 or 15. Default: off
+light_dim_after=off
+
+# Level of the dimmed light, 0 (off) to 24. Default: 0
+light_dim=0

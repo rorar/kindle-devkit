@@ -9,7 +9,9 @@
 #   awake?d=DURATION       15m, 1h, 4h, 8h, 24h, inf, or N m / N h up to 24 h
 #   awake-until?at=HHMM    keep awake until HH:MM (Kindle time)
 #   awake-off              normal power saving
-#   set?k=KEY&v=VALUE      KEY: lang, battery_min
+#   light?v=LEVEL          frontlight 0-24, or "restore"
+#   set?k=KEY&v=VALUE      KEY: lang, battery_min, light_awake,
+#                          light_dim_after, light_dim
 
 PKG_DIR=${PKG_DIR:?}
 # shellcheck source=package/lib.sh
@@ -38,14 +40,21 @@ status_json() {
     _charging=false
     [ "${_b#* }" = true ] && _charging=true
     _port=$(ssh_port)
-    printf '{"ok":true,%s,"awake":%s,"infinite":%s,"label":%s,"left_s":%s,"until_hm":%s,"until_day":%s,"ended":%s,"now_hm":%s,"battery":%s,"charging":%s,"battery_min":%s,"wifi_ip":%s,"ssh":%s,"ssh_port":%s}' \
+    _lu=$(cat "$LIGHT_USER" 2>/dev/null)
+    _touch=false
+    touch_read && _touch=true
+    printf '{"ok":true,%s,"awake":%s,"infinite":%s,"label":%s,"left_s":%s,"until_hm":%s,"until_day":%s,"ended":%s,"now_hm":%s,"battery":%s,"charging":%s,"battery_min":%s,"wifi_ip":%s,"ssh":%s,"ssh_port":%s,"light":%s,"light_max":%s,"light_user":%s,"light_dimmed":%s,"light_awake":%s,"light_dim_after":%s,"light_dim":%s,"touch_detect":%s}' \
         "$(kit_status_fields)" "$_awake" "$_inf" \
         "$(json_str "$([ "$_awake" = true ] && cat "$LABEL" 2>/dev/null)")" "$_left" \
         "$(json_str "$_hm")" "$(json_str "$_day")" \
         "$(json_str "$([ "$_awake" = false ] && cat "$ENDED" 2>/dev/null)")" \
         "$(json_str "$(hm_of "$_now")")" "$(json_num "${_b% *}")" "$_charging" \
         "$(json_str "$(get battery_min)")" "$(json_str "$(wifi_address)")" \
-        "$([ -n "$_port" ] && echo true || echo false)" "$(json_str "$_port")"
+        "$([ -n "$_port" ] && echo true || echo false)" "$(json_str "$_port")" \
+        "$(json_num "$(fl_get)")" "$(json_num "$(fl_max)")" "$(json_num "$_lu")" \
+        "$([ -f "$LIGHT_DIMMED" ] && echo true || echo false)" \
+        "$(json_str "$(get light_awake)")" "$(json_str "$(get light_dim_after)")" \
+        "$(json_str "$(get light_dim)")" "$_touch"
 }
 
 # awake ARG... runs launch.sh awake-on and answers with the new status.
@@ -86,8 +95,22 @@ app_route() {
         awake-off)
             sh "$AK_LAUNCH" awake-off >/dev/null 2>&1
             reply "200 OK" "$(status_json)" ;;
+        light)
+            _v=$(param v)
+            if [ "$_v" = restore ]; then
+                light_restore force >/dev/null
+            else
+                light_level "$_v" || fail "400 Bad Request" "value"
+                light_to "$_v" || fail "409 Conflict" "light"
+            fi
+            reply "200 OK" "$(status_json)" ;;
         set)
-            set_from_query lang battery_min
+            set_from_query lang battery_min light_awake light_dim_after light_dim
+            # A new light while keep-awake runs applies at once.
+            case "$(param k)" in
+                light_awake) awake_on && light_apply ;;
+                light_dim_after) [ "$(param v)" = off ] && light_undim ;;
+            esac
             reply "200 OK" "$(status_json)" ;;
     esac
 }

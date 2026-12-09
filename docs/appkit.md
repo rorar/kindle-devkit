@@ -2,7 +2,7 @@
 
 The app kit is the shared part of a Kindle app: a KPM package with a page that mesquite shows (a WAF app), and a small HTTP server on `127.0.0.1` that runs only while the page is in front. kindle-devkit uses it for the app "Kindle Devkit". It is written so that other packages, for example kindle-tailscale, can copy the folder `package/appkit/` unchanged and keep only their own actions, texts and page.
 
-The kit grew out of the app of kindle-tailscale: server rules, session watcher, registry entry, language files and the tap handling are the same, with names that do not depend on one app.
+The kit grew out of the app of kindle-tailscale: server rules, session watcher, registry entry, language files and the touch handling are the same, with names that do not depend on one app. Every app built on the kit gets the [touch rules](#touch-rules-required) and the [loading screen](#loading-screen) without own code.
 
 ## Files
 
@@ -10,7 +10,7 @@ The kit grew out of the app of kindle-tailscale: server rules, session watcher, 
 | --- | --- | --- |
 | `appkit/appkit.sh` | sourced by the package scripts | system tool hook, i18n, settings, JSON, WAF registration, app session, scriptlets |
 | `appkit/server.sh` | by `tcpsvd`, once per request | HTTP checks, parameters, jobs; hands the action to the app |
-| `appkit/web/appkit.js` | in the page | global `AK`: buttons, dialogs, server calls, texts, chrome |
+| `appkit/web/appkit.js` | in the page | global `AK`: touch and buttons, loading screen, dialogs, server calls, texts, chrome |
 | `appkit/web/appkit.css` | in the page | base e-ink styles |
 | `appkit/web/icons/state-*.svg` | in the page | status icons `ok`, `off`, `wait`, `login` |
 | `appkit/web/flags/*.svg` | in the page | flags for the language button (`de`, `gb`, `none`) |
@@ -25,7 +25,8 @@ package/
   lib.sh                  sets AK_* and sources appkit/appkit.sh
   launch.sh               actions; must map "app" and "app-watch"
   app/api.sh              app_route ACTION: the server actions
-  app/waf/                index.html, app.js, app.css, config.xml, own icons
+  app/waf/                index.html, app.js, app.css, config.xml, own icons,
+                          icons/app.png (app icon for the loading screen)
   i18n/en.txt, de.txt     texts of scripts (KEY=) and page (app.KEY=)
   settings.default        commented defaults, copied once to the data folder
   scriptlets/             library entries
@@ -183,9 +184,10 @@ The page loads, in this order: `session.js`, `i18n.js`, `appkit.js`, the app's s
 
 | Member | Does |
 | --- | --- |
-| `AK.init({appId, prefix, onShow})` | sets the app id for the chrome, the text prefix (default `app.`), and a handler for `kindle.appmgr.ongo`; starts the test hook |
+| `AK.init({appId, prefix, onShow, name, icon, lostAfter, onLost})` | sets the app id for the chrome, the text prefix (default `app.`), and a handler for `kindle.appmgr.ongo`; with `name` or `icon` it shows the [loading screen](#loading-screen); starts the test hook |
+| `AK.online()`, `AK.offline()`, `AK.isLoading()` | connection state for the loading screen, see [Loading screen](#loading-screen) |
 | `AK.$(id)` | `document.getElementById`; elements pass through |
-| `AK.bindPress(el, fn)` | tap handler, see [Buttons](#buttons) |
+| `AK.bindPress(el, fn)` | tap handler, see [Touch rules](#touch-rules-required); `fn(el)` runs after the finger lifts |
 | `AK.setActive(el, on)` | class `inactive`: dashed, ignores taps |
 | `AK.show(el, on)` | class `hidden` |
 | `AK.setText(el, text)`, `AK.setHtml(el, html)` | change the page only when the content changed (each change costs an e-ink refresh) |
@@ -203,30 +205,73 @@ The page loads, in this order: `session.js`, `i18n.js`, `appkit.js`, the app's s
 | `AK.langDialog({setting, systemLang, title, autoLabel, cancel, onPick})` | language choice with "automatic" first |
 | `AK.langButton(cell, code, setting, autoLabel, onPress)` | button that shows the language in use (id `ak-lang`) |
 | `AK.schedule(name, fn, ms)` | one timer per name; a new call replaces the old one |
-| `AK.press(id)` | sends a `mousedown` to an element |
+| `AK.press(id)` | sends `mousedown` and `mouseup` to an element, like a tap |
 
-### Buttons
+### Touch rules (required)
 
-Kindle WebKit 534 crashed (SIGSEGV, "Softwarefehler") when a tapped `<button>` got focus and the page then changed or disabled it. So:
+These rules come from crashes and slow scrolling on a Kindle Paperwhite 4 (firmware 5.18.1, WebKit 534 in mesquite). The kit follows them; an app must not break them.
 
-- `bindPress` reacts on `mousedown`, calls `preventDefault` (no focus, no click) and runs the action 120 ms later.
-- A button is never `disabled`; `AK.setActive(el, false)` makes it dashed and it ignores taps.
-- `config.xml` must not contain a `<kindle:gestures>` block: real finger taps then crash mesquite.
+1. **No `<kindle:gestures>` in `config.xml`.** With gestures on and no gesture handler in the page, a real finger tap crashes mesquite with SIGSEGV ("Softwarefehler"). Plain mouse events from the touch screen work. `tests/run.sh` checks this.
+2. **The page scrolls itself (`bindTouch`).** The touch driver sends a finger as a mouse: button down, moves, button up. WebKit 534 does not scroll for that. For a swipe the driver also sends ONE mouse-wheel tick, and WebKit scrolls 40 px for it, however far the finger moved. So `appkit.js` installs document handlers when it loads:
+   - Between `mousedown` and `mouseup` the page follows the finger with `window.scrollTo`, at most every 100 ms (the touch screen sends about 50 moves a second; the single CPU core cannot redraw that fast).
+   - The wheel tick of a swipe is cancelled (`preventDefault`). If only the tick arrives and no moves after it, the page moves 75 % of a screen in the direction of the swipe.
+   - An open dialog or the loading screen blocks page scroll; the page below stays where it is.
+   - Text fields (`input`, `textarea`, `select`) keep the normal mouse behaviour: caret, selection, keyboard.
+3. **Buttons act on `mouseup` (`bindPress`).** `mousedown` calls `preventDefault` (no focus, no click) and marks the button (`pressed`). The action runs after `mouseup`, at least 120 ms after the press, and only if the finger moved less than 30 px. A swipe that starts on a button scrolls and presses nothing. Kindle WebKit 534 crashed (SIGSEGV) when a tapped `<button>` got focus and the page then changed or disabled it; running the action after the event has ended avoids that.
+4. **Never `disabled`.** `AK.setActive(el, false)` makes a button dashed, and it ignores taps. `tests/run.sh` checks that the scripts do not set `disabled`.
+5. **ES5 only.** No `let`, `const`, arrow functions, template strings or classes. `tests/run.sh` checks this and parses the files with `node`.
+6. **Characters the Kindle font has.** Checked on a Paperwhite 4: → × „ “ … · ✓ exist; U+22EE (⋮) does not.
+
+Use only `AK.bindPress` for taps, never own `click`, `mousedown` or `touchstart` handlers on buttons.
+
+### Loading screen
+
+Until the first answer of the server, an app with `name` or `icon` in `AK.init` shows a loading screen instead of a connection error: the app icon, the app name, and three dots below. The dots grow one after the other like a spinner. On e-ink this is one class change every 600 ms (`ldots step0` to `step3`), no animation.
+
+The screen is a normal block, and the class `ak-busy` on `<body>` hides everything else. A fixed overlay shown while the page loads was not painted by WebKit 534 on the Kindle (the page showed through).
+
+The app reports each answer:
+
+```js
+AK.init({ appId: APP_ID, name: t("title"), icon: "icons/app.png", lostAfter: 10000,
+          onLost: function () { status = null; render(); } });
+
+function poll() {
+    AK.api("status", function (data) {
+        if (data && data.ok) { AK.online(); status = data; render(); schedule(15000); }
+        else if (AK.offline()) { status = null; render(); schedule(15000); }   // show the error
+        else { schedule(1000); }                                          // still loading: try again soon
+    });
+}
+```
+
+- `AK.online()` hides the loading screen.
+- `AK.offline()` returns `false` while the loading screen shows and `lostAfter` (default 10 s) has not passed: the app tries again and shows no error. It returns `true` after `lostAfter` without any answer, or at once when the server stops answering after it had answered.
+- `onLost` runs when `lostAfter` passes while still loading, also when a request hangs and never returns.
+
+The icon is a copy of the PNG in the `# Icon:` line of the library entry (scriptlet), decoded into `app/waf/icons/app.png`:
+
+```sh
+sed -n 's/^# Icon: data:image\/png;base64,//p' package/scriptlets/kdev-app.sh | base64 -d >package/app/waf/icons/app.png
+```
+
+`tests/run.sh` checks that both are the same image.
 
 ### Styles (`appkit.css`)
 
-Classes: `card`, `state-line`, `dot`, `details`, `primary`, `small`, `seg` (`first`, `last`, `sel`), `inactive`, `pressed`, `rows` with `label`, `sub`, `ctl`, `note`, `job`, `foot`, `flag`, `lang`, `overlay`, `dialog`, `dtitle`, `dhint`, `dline`, `lrow`, `dbuttons`, `textin`, `hidden`. Black on white, no animation, tap targets at least 100 px high.
+Classes: `card`, `state-line`, `dot`, `details`, `primary`, `small`, `seg` (`first`, `last`, `sel`), `inactive`, `pressed`, `rows` with `label`, `sub`, `ctl`, `note`, `job`, `foot`, `flag`, `lang`, `overlay`, `dialog`, `dtitle`, `dhint`, `dline`, `dtext`, `lrow`, `dbuttons`, `textin`, `link`, `hidden`; loading screen: `ak-busy` (on `body`), `loading`, `lbox`, `licon`, `ltitle`, `ldots`, `ldot`, `step0` to `step3`. Black on white, no animation, tap targets at least 100 px high.
 
 ## Texts
 
 One file per language in `i18n/`, `KEY=text`, `#` for comments. `_name` and `_flag` name the language and its flag (`appkit/web/flags/FLAG.svg`). Keys without prefix are messages of the scripts (`msg KEY`); keys with `app.` are texts of the page (`AK.t("KEY")`). English is the fallback. `tests/check-i18n.sh` checks that every language has every English key with the same placeholders, and that every key used in the scripts and in `app.js` exists. Use only literal keys in `t("…")`, so the check sees them.
 
-The Kindle font has no glyph for some characters. Checked on a Paperwhite 4: → × „ “ … · ✓ exist; U+22EE (⋮) does not.
+The Kindle font has no glyph for some characters, see [Touch rules](#touch-rules-required).
 
 ## Test hooks
 
 - `KT_ROOT` and `KT_STUBS`: see the configuration. `tests/run.sh` builds a fake Kindle with stand-ins for `lipc-set-prop`, `lipc-get-prop`, `sqlite3`, `tcpsvd`, `pidof` and `ip`.
-- `AK_AUTOTEST=id1,id2` for `launch.sh app`: the page presses these elements one after the other, 4 seconds after loading and then every 3 seconds. Only `A-Z a-z 0-9 , -` are accepted. Dialog buttons and segmented buttons have ids for this.
+- `AK_AUTOTEST=id1,id2` for `launch.sh app`: the page taps these elements one after the other (`mousedown` and `mouseup`), 4 seconds after loading and then every 3 seconds. `scroll-N` scrolls the page to N px instead, to see the lower part of a long page in a screenshot. Only `A-Z a-z 0-9 , -` are accepted. Dialog buttons and segmented buttons have ids for this.
+- `tests/kit-web.js` runs `appkit.js` in `node` with a small stand-in for the page and a virtual clock: taps, swipes, the wheel tick, text fields, dialogs and the loading screen. `tests/run.sh` calls it when `node` is installed.
 
 Synthetic touch events written to `/dev/input/event*` do not reach the page on a Paperwhite 4 with firmware 5.18.1 (the framework holds the touch screen), so on-device UI tests use `AK_AUTOTEST`.
 
@@ -237,5 +282,5 @@ kindle-tailscale does not use the kit yet. The kit keeps its function names (`sy
 1. Copy `package/appkit/` into the package.
 2. In `lib.sh`: set `AK_APP=kindle-tailscale`, `AK_WAF_ID=io.github.rorar.kindletailscale`, `AK_DEFAULTS`, map `DATA_DIR`, `RUN_DIR` and `SETTINGS_FILE` to the `AK_*` names, source `appkit.sh`, move the app-specific part of `valid_setting` into `app_valid_setting`, and delete the functions that the kit now provides.
 3. Move the actions of `app/server.sh` into `app/api.sh` as `app_route`.
-4. In the page: `KTS_SESSION` becomes `AK_SESSION`, `KTS_I18N` becomes `AK_I18N`; use `AK.bindPress`, `AK.api`, `AK.t` and the dialogs of the kit; load `appkit.css` and `appkit.js`.
+4. In the page: `KTS_SESSION` becomes `AK_SESSION`, `KTS_I18N` becomes `AK_I18N`; use `AK.bindPress`, `AK.api`, `AK.t` and the dialogs of the kit; load `appkit.css` and `appkit.js`. Delete the own `bindTouch` and `bindPress`: the kit has the same touch handling. Pass `name` and `icon` to `AK.init` and call `AK.online()` / `AK.offline()` for the loading screen.
 5. `KTS_AUTOTEST` becomes `AK_AUTOTEST`; `KTS_WATCH_WAIT` becomes `AK_WATCH_WAIT`.

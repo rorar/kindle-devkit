@@ -7,6 +7,9 @@
     var APP_ID = "io.github.rorar.kindledevkit";
     var PRESETS = ["15m", "1h", "4h", "8h", "24h", "inf"];
     var GUARD = ["off", "10", "15", "20", "30"];
+    var LIGHT = ["keep", "off", "4", "8", "12"];
+    var DIM_AFTER = ["off", "1", "5", "15"];
+    var DIM_LEVEL = ["0", "2", "4"];
     var status = null, lastJson = "", gotAt = 0;
     var note = "", noteUntil = 0;
     var custom = { v: 30, unit: "m" };
@@ -61,9 +64,53 @@
 
     // ---------------------------------------------------------- render
 
+    // withValue(list, v) adds v to a list of options if it is not in it
+    // (a value set in settings.txt).
+    function withValue(list, v) {
+        var out = list.slice(0), i;
+        for (i = 0; i < list.length; i++) { if (list[i] === v) { return out; } }
+        out.push(v);
+        return out;
+    }
+
+    function lightLine(s) {
+        if (s.light === null) { return ""; }
+        if (s.light_dimmed) { return t("lightDimmed", s.light); }
+        var text = s.light === 0 ? t("lightOff") : t("lightLine", s.light, s.light_max);
+        if (s.light_user !== null && s.light_user !== s.light) { text += " · " + t("lightBack", s.light_user); }
+        return text;
+    }
+
+    function renderLight(s) {
+        var i, opts = [], list;
+        AK.setText("l-light", t("light"));
+        AK.setText("s-light", t("lightSub"));
+        list = withValue(LIGHT, s.light_awake);
+        for (i = 0; i < list.length; i++) {
+            opts.push([list[i], list[i] === "keep" ? t("lightKeep") : (list[i] === "off" ? t("off") : list[i])]);
+        }
+        AK.segmented("c-light", s.light_awake, opts, function (v) { api("set?k=light_awake&v=" + v); });
+
+        AK.setText("l-dim", t("dim"));
+        AK.setText("s-dim", s.touch_detect ? t("dimSub") : t("dimSubTimer"));
+        opts = [];
+        for (i = 0; i < DIM_AFTER.length; i++) {
+            opts.push([DIM_AFTER[i], DIM_AFTER[i] === "off" ? t("off") : minutesText(DIM_AFTER[i])]);
+        }
+        AK.segmented("c-dim", s.light_dim_after, opts, function (v) { api("set?k=light_dim_after&v=" + v); });
+
+        AK.show("r-diml", s.light_dim_after !== "off");
+        AK.setText("l-diml", t("dimLevel"));
+        opts = [];
+        list = withValue(DIM_LEVEL, s.light_dim);
+        for (i = 0; i < list.length; i++) { opts.push([list[i], list[i] === "0" ? t("off") : list[i]]); }
+        AK.segmented("c-diml", s.light_dim, opts, function (v) { api("set?k=light_dim&v=" + v); });
+    }
+
     function render() {
         var s = status, i, lines = [];
         AK.chrome(t("title"));
+        AK.setText("b-info", t("info"));
         if (!s) {
             AK.setText("state-text", t("lost"));
             AK.setIcon("dot", "off");
@@ -93,6 +140,7 @@
         lines.push(s.battery_min === "off" ? t("guardOffLine") : t("guardLine", s.battery_min));
         lines.push(s.wifi_ip ? t("wifi", s.wifi_ip) : t("wifiNone"));
         lines.push(s.ssh ? t("sshOn", s.ssh_port) : t("sshOff"));
+        if (lightLine(s)) { lines.push(lightLine(s)); }
         var html = "";
         for (i = 0; i < lines.length; i++) { html += "<div>" + esc(lines[i]) + "</div>"; }
         AK.setHtml("details", html);
@@ -131,6 +179,8 @@
             api("set?k=battery_min&v=" + v);
         });
 
+        renderLight(s);
+
         AK.setText("l-lang", t("lang"));
         AK.langButton("c-lang", s.lang, s.lang_setting, t("langAuto"), openLang);
         AK.setText("foot", "kindle-devkit " + s.package);
@@ -140,9 +190,23 @@
 
     function took(data) {
         if (data && data.ok && data.awake !== undefined) {
+            AK.online();
             status = data;
             gotAt = nowMs();
             lastJson = JSON.stringify(data);
+            render();
+        }
+        schedule(status && status.awake ? 15000 : 30000);
+    }
+
+    // lost() runs when the server did not answer. The kit shows its loading
+    // screen for the first seconds; the error shows only after that, or at
+    // once if the server had answered before.
+    function lost() {
+        if (!AK.offline()) { schedule(1000); return; }
+        if (lastJson !== "lost") {
+            lastJson = "lost";
+            status = null;
             render();
         }
         schedule(status && status.awake ? 15000 : 30000);
@@ -155,9 +219,8 @@
             if (code === 409 && data && data.error === "battery") {
                 flash(t("errBattery", status ? status.battery_min : "?"));
             } else if (!data) {
-                status = null;
-                lastJson = "lost";
-                render();
+                lost();
+                return;
             } else {
                 flash(t("errFailed"));
             }
@@ -167,18 +230,7 @@
 
     function poll() {
         AK.api("status", function (data) {
-            if (data && data.ok) {
-                gotAt = nowMs();
-                var json = JSON.stringify(data);
-                status = data;
-                if (json !== lastJson) { lastJson = json; }
-                render();
-            } else if (lastJson !== "lost") {
-                lastJson = "lost";
-                status = null;
-                render();
-            }
-            schedule(status && status.awake ? 15000 : 30000);
+            if (data && data.ok) { took(data); } else { lost(); }
         });
     }
 
@@ -303,6 +355,17 @@
         draw();
     }
 
+    // About: unofficial tool, trademarks, license, version.
+    function openInfo() {
+        var html = '<div class="dtitle">' + esc(t("infoTitle")) + "</div>" +
+            '<div class="dtext">' + esc(t("infoUnofficial")) + "</div>" +
+            '<div class="dtext">' + esc(t("infoTrademarks")) + "</div>" +
+            '<div class="dtext">' + esc(t("infoLicense", status ? status.package : "")) + "</div>" +
+            '<div class="dtext">' + esc(t("infoThirdParty")) + "</div>" +
+            AK.button("close", esc(t("close")), "cancel", "d-close");
+        AK.dialog(html, function () { AK.closeDialog(); });
+    }
+
     // ---------------------------------------------------------- controls
 
     function bindPreset(p) {
@@ -312,8 +375,11 @@
     AK.bindPress("b-off", function () { api("awake-off"); });
     AK.bindPress("b-custom", openCustom);
     AK.bindPress("b-until", openUntil);
+    AK.bindPress("b-info", openInfo);
 
-    AK.init({ appId: APP_ID, onShow: function () { render(); schedule(0); } });
+    AK.init({ appId: APP_ID, name: t("title"), icon: "icons/app.png", lostAfter: 10000,
+              onShow: function () { render(); schedule(0); },
+              onLost: function () { lastJson = "lost"; status = null; render(); } });
     render();
     poll();
 }());

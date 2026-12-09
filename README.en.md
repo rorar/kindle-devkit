@@ -4,14 +4,14 @@
 
 Development helper for a jailbroken Kindle. The app "Kindle Devkit" keeps the Kindle awake, so Wi-Fi and SSH stay reachable while you develop, and shows battery, Wi-Fi address and SSH at a glance. With `kdev` you control the Kindle from your computer.
 
-This project is not made by Amazon. It is meant for developers, not for everyday use: an awake Kindle uses much more battery.
+"Kindle Devkit" is an unofficial developer helper, not an official Kindle or Amazon development kit, and not made, endorsed or supported by Amazon (see [Legal](#legal)). It is meant for developers, not for everyday use: an awake Kindle uses much more battery.
 
 ## Parts
 
 | Part | Where | Purpose |
 | --- | --- | --- |
 | KPM package `kindle-devkit` | `package/` | keep-awake mode on the Kindle: no screen saver, no sleep |
-| App "Kindle Devkit" | library | status and control of the keep-awake mode, battery guard, language |
+| App "Kindle Devkit" | library | status and control of the keep-awake mode, battery guard, light, language |
 | Quick actions | library | **Dev: keep awake on (4 h)** and **Dev: keep awake off** |
 | `kdev` | `host/kdev` | control over SSH from your computer: keep-awake, status, screenshot, copy files, install KPM packages, rescan the library, logs |
 | App kit | `package/appkit/` | shared part for Kindle apps, see [docs/appkit.md](docs/appkit.md) |
@@ -26,7 +26,12 @@ Open the entry **Kindle Devkit** in the library.
 - **Until a time …:** choose hour and minute (in steps of 5 minutes). The Kindle's time counts, the same as in its title bar. If the time has passed today, it means tomorrow; the dialog shows "today" or "tomorrow".
 - **Turn off:** ends keep-awake, the Kindle saves power again.
 - **Battery guard:** Off, 10, 15, 20 or 30 %. Below this level every mode ends, also "Infinite", but only when no charger is connected. If the battery is already too low, the Kindle refuses the mode. Default: 15 %.
+- **Light while awake:** "Unchanged", "Off" or a level (4, 8, 12; 1 to 24 in the settings file). Applied when keep-awake starts; a change during keep-awake applies at once. When keep-awake ends, the level from before comes back. See [Light](#light).
+- **Dim when not touched:** Off, 1, 5 or 15 min. After this time without a touch, the light goes to the level **Dim to** (default: off); the next touch brings it back.
 - **Language:** German or English, by default like the Kindle.
+- **Info** (at the foot): unofficial note, trademarks, MIT license and version.
+
+When the app opens, it shows the app icon with three growing dots until the Kindle sends the first status. "No connection" shows only when no answer came within 10 seconds, or when the server stops answering later. The page follows the finger when you swipe; a button acts only when the finger lifts, and only if the finger did not swipe.
 
 Keep-awake runs on without the app, also after you close it. "Infinite" ends only with **Turn off**, the battery guard or a restart of the Kindle. Every restart ends keep-awake.
 
@@ -61,12 +66,15 @@ kdev app                    # open the app on the Kindle
 kdev screenshot             # screen as PNG
 kdev wait                   # wait until the Kindle answers
 kdev awake off              # save power again
+kdev light 5                # light at level 5 (0 to 24, or off)
+kdev light restore          # light as before kindle-devkit changed it
+kdev light status           # light, saved level, dim settings
 kdev help                   # all commands
 ```
 
-`kdev status` prints one `name=value` line per fact, for example `awake=on`, `awake_mode=timed` or `infinite`, `awake_left_min=95` or `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. After a mode ended it shows `awake_ended=time`, `battery` or `off`.
+`kdev status` prints one `name=value` line per fact, for example `awake=on`, `awake_mode=timed` or `infinite`, `awake_left_min=95` or `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. After a mode ended it shows `awake_ended=time`, `battery` or `off`. For the light: `light=15`, `light_max=24`, `light_user=15` (the saved level, only when kindle-devkit changed the light), `light_dimmed=true` or `false`, `light_awake`, `light_dim_after`, `light_dim` and `touch_detect=true` (the Kindle reports touches).
 
-On the Kindle itself the same works with `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off` and `status`.
+On the Kindle itself the same works with `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status` and `status`.
 
 ## Settings
 
@@ -76,6 +84,9 @@ The app changes the settings itself. You can also edit `/mnt/us/kindle-devkit/se
 | --- | --- | --- |
 | `lang` | `auto`, `de`, `en` | `auto` (like the Kindle) |
 | `battery_min` | `off`, `10`, `15`, `20`, `30` | `15` |
+| `light_awake` | `keep` (unchanged), `off`, `1` to `24` | `keep` |
+| `light_dim_after` | `off`, `1`, `5`, `15` (minutes) | `off` |
+| `light_dim` | `0` (off) to `24` | `0` |
 
 Invalid values count as the default. Uninstalling keeps the file.
 
@@ -87,9 +98,19 @@ Invalid values count as the default. Uninstalling keeps the file.
 | `/mnt/us/kindle-devkit/settings.txt` | settings |
 | `/mnt/us/documents/kdev-*.sh` | the library entries |
 | `/var/local/mesquite/kindle-devkit/` and an entry in `/var/local/appreg.db` | the app page and its registration with the Kindle (as for every Kindle web app) |
-| `/tmp/kindle-devkit/` | keep-awake mode, log, app session; gone after every restart |
+| `/tmp/kindle-devkit/` | keep-awake mode, saved light level, log, app session; gone after every restart |
 
-The package writes nothing to the root file system and nothing to `/etc`. Uninstalling ends keep-awake and removes the app and the library entries.
+The package writes nothing to the root file system and nothing to `/etc`. Uninstalling ends keep-awake, brings the light back to the level from before, and removes the app and the library entries.
+
+## Light
+
+An awake Kindle keeps its light on the whole time. To spare it, keep-awake can turn the light off, set a level, or dim it after some minutes without a touch.
+
+- The light is the property `flIntensity` of the Kindle service `powerd`: 0 (off) to `flMaxIntensity` (24 on a Paperwhite 4). Below it is `/sys/class/backlight/bl/brightness` (0 to 2047).
+- Before kindle-devkit changes the light for the first time, it saves the level in `/tmp/kindle-devkit/light.user`. **Turn off**, the end of the time, the battery guard and uninstalling bring this level back.
+- If you set the light yourself in the Kindle menu during keep-awake, your level counts: it stays at the end too.
+- kindle-devkit sees touches by the counter of the touch screen controller in `/proc/interrupts` (`gt9xx-ts` on a Paperwhite 4). The counter grows only with touches. While the light is dimmed, the watcher reads it every second, otherwise every 10 seconds; this costs almost no CPU time. The Kindle interface holds the input devices themselves, hence this way.
+- If kindle-devkit finds no such counter (`touch_detect=false`), dimming is a plain timer from the start of keep-awake. Then opening the app brings the light back, as do `kdev light restore` and **Turn off**.
 
 ## Security
 
@@ -118,18 +139,25 @@ Running programs such as Tailscale keep running.
 - "Until a time" uses the Kindle's clock. If the Kindle is set to another time zone than your computer, the times differ. A daylight saving change during the night can move the end by one hour.
 - `kdev screenshot` needs `python3` with Pillow and an 8-bit framebuffer, as on the Paperwhite 4.
 - Keep-awake uses the property `preventScreenSaver` of the Kindle service `powerd`. Tested on a Paperwhite 4 with firmware 5.18.1.
+- The touch that brings back a dimmed light also acts on the screen, for example on a button of the app.
+- Touch detection is checked only on a Paperwhite 4. Other Kindle models have other touch controllers; their names are guesses (`cyttsp`, `zforce`, `elan`, `goodix`).
 
 ## Tests
 
 ```sh
 sh tests/run.sh             # device logic, app server, session, texts; also runs on the Kindle
 sh tests/check-i18n.sh      # language files complete
+node tests/kit-web.js package/appkit/web/appkit.js   # touch and loading screen of the kit
 shellcheck host/kdev tools/build.sh
 shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/scriptlets/*.sh tests/*.sh
 ```
 
-`tests/run.sh` checks the JavaScript files with `node` if it is installed.
+`tests/run.sh` checks the JavaScript files with `node` if it is installed, and then also runs `tests/kit-web.js`.
 
-## License
+## Legal
 
-MIT, see [LICENSE](LICENSE).
+"Kindle Devkit" is an unofficial developer helper. It is not an official Kindle or Amazon development kit, and it is not made, endorsed, or supported by Amazon.
+
+"Kindle" and "Amazon" are trademarks of Amazon.com, Inc. or its affiliates. Other names and trademarks belong to their owners. The names are used only to say which device the tool works with.
+
+kindle-devkit is published under the MIT license, see [LICENSE](LICENSE). [NOTICE.md](NOTICE.md) has this notice in English and German, [THIRD_PARTY.md](THIRD_PARTY.md) lists the parts of third parties with author, license and source. All three files are also in the package on the Kindle (`kmc/kpm/packages/kindle-devkit/`).

@@ -11,6 +11,11 @@
 #   awake-on until HH:MM     keep awake until HH:MM in the Kindle's time
 #                            (today, or tomorrow if the time has passed)
 #   awake-off                normal power saving again
+#   light LEVEL              set the frontlight to LEVEL (0-24, or off); the
+#                            level before is kept for "light restore"
+#   light restore            back to the level from before kindle-devkit
+#                            changed the light
+#   light status             frontlight state as name=value lines
 #   status                   one name=value line per fact, for people and
 #                            scripts
 #
@@ -19,6 +24,8 @@
 #
 # The battery guard (setting battery_min, default 15 %) ends every mode
 # when the battery falls below the threshold and no charger is connected.
+# The frontlight settings (light_awake, light_dim_after, light_dim) apply
+# while a mode runs; when it ends, the user's level comes back.
 # Nothing is written outside /tmp and the package and data folders; a
 # restart of the Kindle ends the mode.
 
@@ -49,11 +56,16 @@ do_awake_on() {
         msg battery_too_low "${_b% *}" "$(get battery_min)"
         return 3
     fi
+    _was_on=false
+    awake_on && _was_on=true
     mkdir -p "$RUN"
     echo "$_until" >"$UNTIL"
     echo "$_label" >"$LABEL"
     rm -f "$ENDED"
     prevent 1
+    # The light of the mode is set when a mode starts, not when it is
+    # extended: the user may have changed it since.
+    [ "$_was_on" = true ] || light_apply
     start_watcher
     log "awake on: $_label ($_until)"
     case "$_label" in
@@ -68,6 +80,7 @@ do_awake_off() {
     [ -f "$UNTIL" ] && { mkdir -p "$RUN"; echo off >"$ENDED"; }
     rm -f "$UNTIL" "$LABEL"
     prevent 0
+    light_restore end >/dev/null
     log "awake off"
     msg awake_off
 }
@@ -118,29 +131,100 @@ do_status() {
         echo "ssh=off"
     fi
     echo "wifi_address=$(wifi_address)"
+    light_lines
+}
+
+do_light() {
+    case "${1:-status}" in
+        status) light_lines ;;
+        restore)
+            if _l=$(light_restore force); then msg light_restored "$_l"; else msg light_nothing_to_restore; fi ;;
+        off) light_to 0 && msg light_set 0 ;;
+        *)
+            light_level "$1" || { msg bad_light "$1"; return 2; }
+            light_to "$1" || { msg light_failed; return 1; }
+            msg light_set "$1" ;;
+    esac
 }
 
 # do_watch keeps the mode alive and ends it at the deadline or when the
-# battery guard fires.
+# battery guard fires. It also dims the light after light_dim_after minutes
+# without a touch and brings it back on the next touch.
+#
+# Every KDEV_WATCH_INTERVAL seconds (30) it checks deadline, battery and
+# settings. With dimming on, it looks at the touch counter every 10 s, and
+# every second while the light is dimmed (shell builtins only). Without a
+# touch counter, dimming is a plain timer from the start of the mode or the
+# last opening of the app.
 do_watch() {
     echo $$ >"$PIDF"
     _why=""
+    _interval=${KDEV_WATCH_INTERVAL:-30}
+    _minute=${KDEV_MINUTE:-60}
+    _since=$_interval   # seconds since the last full check
+    _idle=0             # seconds without a touch
+    _dim_after=""       # seconds; empty: dimming is off
+    _dim_level=0
+    _dimmed=0           # 0 no, 1 nothing to dim (light already low), 2 dimmed
+    [ -f "$LIGHT_DIMMED" ] && _dimmed=2
+    touch_read
+    _touch=$TOUCH_LINE
     while :; do
-        _until=$(cat "$UNTIL" 2>/dev/null)
-        [ -n "$_until" ] || break
-        if [ "$_until" != inf ] && [ "$(now)" -ge "$_until" ]; then
-            _why="time"
-            break
+        [ -f "$UNTIL" ] || break
+        if [ "$_since" -ge "$_interval" ]; then
+            _since=0
+            _until=$(cat "$UNTIL" 2>/dev/null)
+            [ -n "$_until" ] || break
+            if [ "$_until" != inf ] && [ "$(now)" -ge "$_until" ]; then
+                _why="time"
+                break
+            fi
+            _b=$(battery)
+            if battery_low "$_b"; then
+                _why="battery"
+                log "battery ${_b% *} %"
+                break
+            fi
+            # Other programs (for example the reader) can reset the property.
+            prevent 1
+            _da=$(get light_dim_after)
+            if [ "$_da" = off ]; then _dim_after=""; else _dim_after=$((_da * _minute)); fi
+            _dim_level=$(get light_dim)
+            [ "$_dimmed" = 2 ] || light_sync
+            if [ -z "$_dim_after" ] && [ "$_dimmed" != 0 ]; then
+                light_undim
+                _dimmed=0
+                _idle=0
+            fi
         fi
-        _b=$(battery)
-        if battery_low "$_b"; then
-            _why="battery"
-            log "battery ${_b% *} %"
-            break
+        _step=$_interval
+        if [ -n "$_dim_after" ]; then
+            if touch_read && [ "$TOUCH_LINE" != "$_touch" ]; then
+                _touch=$TOUCH_LINE
+                _idle=0
+                [ "$_dimmed" = 2 ] && light_undim
+                _dimmed=0
+            fi
+            # The app or the command line brought the light back.
+            if [ "$_dimmed" = 2 ] && [ ! -f "$LIGHT_DIMMED" ]; then
+                _dimmed=0
+                _idle=0
+            fi
+            if [ "$_dimmed" = 0 ] && [ "$_idle" -ge "$_dim_after" ]; then
+                if light_dim "$_dim_level"; then _dimmed=2; else _dimmed=1; fi
+            fi
+            case "$_dimmed" in
+                2) _step=1 ;;
+                1) _step=10 ;;
+                *) _step=$((_dim_after - _idle))
+                   [ "$_step" -gt 10 ] && _step=10
+                   [ "$_step" -lt 1 ] && _step=1 ;;
+            esac
+            [ "$_step" -gt "$_interval" ] && _step=$_interval
         fi
-        # Other programs (for example the reader) can reset the property.
-        prevent 1
-        sleep "${KDEV_WATCH_INTERVAL:-30}"
+        sleep "$_step"
+        _since=$((_since + _step))
+        _idle=$((_idle + _step))
     done
     # Only the current watcher ends the mode (awake-off may have started a
     # new one in between).
@@ -151,15 +235,20 @@ do_watch() {
     fi
     rm -f "$UNTIL" "$LABEL" "$PIDF"
     prevent 0
+    light_restore end >/dev/null
 }
 
 case "${1:-}" in
-    app) app_open || { msg could_not_install_the_app; exit 1; } ;;
+    app)
+        # Opening the app counts as a touch: a dimmed light comes back.
+        light_undim
+        app_open || { msg could_not_install_the_app; exit 1; } ;;
     app-watch) app_watch "${2:-}" "${3:-}" ;;
     awake-on) shift; do_awake_on "$@" ;;
     awake-off) do_awake_off ;;
     awake-pause) do_awake_pause ;;
     awake-resume) do_awake_resume ;;
+    light) shift; do_light "$@" ;;
     status) do_status ;;
     watch) do_watch ;;
     *) msg usage; exit 2 ;;
