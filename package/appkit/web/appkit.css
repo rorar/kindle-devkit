@@ -86,3 +86,20 @@ table.ldots td { width: 64px; height: 64px; text-align: center; vertical-align: 
 .dtext { font-size: 28px; line-height: 38px; margin: 0 0 14px 0; }
 button.link { border: none; background: #fff; font-size: 26px; text-decoration: underline; height: 80px;
               padding: 0 20px; }
+
+/* quick actions: one check row per action (AK.quickDialog) */
+button.lrow.check { height: 96px; margin-bottom: 8px; }
+.box { display: inline-block; width: 52px; height: 52px; border: 4px solid #000; margin-right: 22px;
+       vertical-align: middle; }
+.box.on { background: #000; box-shadow: inset 0 0 0 8px #fff; }
+button.lrow.ok.inactive { background: #fff; color: #666; }
+
+/* scroll box: fixed height, scrolled by the kit with the finger. No
+   overflow: auto, WebKit 534 would scroll it 40 px per wheel tick. */
+.ak-scroll { overflow: hidden; }
+
+/* folder picker (AK.folderPicker) */
+.fpath { font-size: 28px; word-wrap: break-word; }
+button.lrow.fup { text-align: center; }
+.flist { border-top: 2px solid #000; border-bottom: 2px solid #000; padding-top: 12px; margin-bottom: 12px; }
+button.lrow.fdir { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

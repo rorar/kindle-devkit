@@ -36,6 +36,8 @@ var AK = (function () {
     // Buttons run on mouseup, and only if the finger moved less than
     // TAP_SLOP: a swipe that starts on a button scrolls and presses nothing.
     // A dialog or the loading screen covers the page; the page below stays.
+    // A box with the class "ak-scroll" (fixed height, overflow hidden)
+    // scrolls the same way when the finger starts in it, also in a dialog.
     // Text fields keep the normal mouse behaviour (caret, keyboard).
     var TAP_SLOP = 30;      // px. A press that moves further is no tap.
     var PRESS_MS = 120;     // a pressed button stays black at least this long
@@ -56,6 +58,25 @@ var AK = (function () {
         if (y !== window.pageYOffset) { window.scrollTo(0, y); }
     }
 
+    // scrollBox(node) finds the "ak-scroll" box around node, or null.
+    function scrollBox(n) {
+        while (n && typeof n.className === "string") {
+            if (hasClass(n, "ak-scroll")) { return n; }
+            n = n.parentNode;
+        }
+        return null;
+    }
+
+    // moveTo scrolls what the finger moves: its scroll box, else the page.
+    function moveTo(t, y) {
+        if (t.box) {
+            y = Math.max(0, Math.round(y));
+            if (y !== t.box.scrollTop) { t.box.scrollTop = y; }
+        } else {
+            scrollPage(y);
+        }
+    }
+
     // follow moves the page to y, but not for every move of the finger: the
     // touch screen sends about 50 moves a second, and each scroll draws the
     // page again. The single CPU core cannot draw that fast, and the page
@@ -65,11 +86,11 @@ var AK = (function () {
         t.want = y;
         if (n - t.drawn >= SCROLL_MS) {
             t.drawn = n;
-            scrollPage(y);
+            moveTo(t, y);
         } else if (!t.timer) {
             t.timer = setTimeout(function () {
                 t.timer = null;
-                if (touch === t) { t.drawn = now(); scrollPage(t.want); }
+                if (touch === t) { t.drawn = now(); moveTo(t, t.want); }
             }, SCROLL_MS);
         }
     }
@@ -85,8 +106,9 @@ var AK = (function () {
             if (touch) { unpress(touch); }
             touch = null;
             if (isField(ev.target)) { return; }
-            touch = { x: ev.screenX, y: ev.screenY, top: window.pageYOffset, time: now(),
-                      moved: false, swipe: 0, after: 0, el: null, fn: null, want: 0, drawn: 0, timer: null };
+            var box = scrollBox(ev.target);
+            touch = { x: ev.screenX, y: ev.screenY, top: box ? box.scrollTop : window.pageYOffset, time: now(),
+                      moved: false, swipe: 0, after: 0, el: null, fn: null, want: 0, drawn: 0, timer: null, box: box };
         }, true);
 
         document.addEventListener("mousemove", function (ev) {
@@ -108,9 +130,9 @@ var AK = (function () {
             if (!t) { return; }
             if (t.swipe && !t.after) {
                 // A swipe, but the driver sent no moves after it: one step.
-                scrollPage(t.top + t.swipe * Math.round(window.innerHeight * SWIPE_PART));
+                moveTo(t, t.top + t.swipe * Math.round((t.box ? t.box.clientHeight : window.innerHeight) * SWIPE_PART));
             } else if (t.moved) {
-                scrollPage(t.top + t.y - ev.screenY);
+                moveTo(t, t.top + t.y - ev.screenY);
             } else if (t.fn && !t.swipe) {
                 setTimeout(function () {
                     var fn = t.fn, el = t.el;
@@ -193,16 +215,22 @@ var AK = (function () {
     }
     function setLang(code) { if (code && I18N[code]) { current = code; } }
 
-    // t(key, args...) prints the text of prefix+key in the language in use,
-    // else in English, else the key.
-    function t(key) {
-        var c = I18N[lang()] || {}, e = I18N.en || {}, k = cfg.prefix + key;
+    // lookup(fullKey, key, args) prints the text of fullKey in the language
+    // in use, else in English, else key; args fill {1}, {2} ...
+    function lookup(k, key, args) {
+        var c = I18N[lang()] || {}, e = I18N.en || {};
         var text = c[k] !== undefined ? c[k] : (e[k] !== undefined ? e[k] : key);
-        if (arguments.length < 2) { return text; }
-        var args = [text], i;
-        for (i = 1; i < arguments.length; i++) { args.push(arguments[i]); }
-        return fmt.apply(null, args);
+        if (args.length < 2) { return text; }
+        var list = [text], i;
+        for (i = 1; i < args.length; i++) { list.push(args[i]); }
+        return fmt.apply(null, list);
     }
+
+    // t(key, args...) prints the text of prefix+key (the app's texts).
+    function t(key) { return lookup(cfg.prefix + key, key, arguments); }
+
+    // kt(key, args...) prints the text of kit.key (appkit/i18n).
+    function kt(key) { return lookup("kit." + key, key, arguments); }
 
     function langName(code) { return (I18N[code] && I18N[code]._name) || code; }
     function flagImg(code) {
@@ -240,6 +268,17 @@ var AK = (function () {
         x.open("GET", "http://127.0.0.1:" + session.port + "/api/" + path + sep +
                "t=" + session.token + "&n=" + new Date().getTime(), true);
         x.send(null);
+    }
+
+    // hex(text) encodes text as UTF-8 bytes in hex digits, for values that
+    // the server refuses in plain form, such as paths (param_hex).
+    function hex(text) {
+        var s = unescape(encodeURIComponent(String(text))), out = "", i, c;
+        for (i = 0; i < s.length; i++) {
+            c = s.charCodeAt(i);
+            out += (c < 16 ? "0" : "") + c.toString(16);
+        }
+        return out;
     }
 
     // ------------------------------------------------------------ chrome
@@ -352,6 +391,106 @@ var AK = (function () {
         if (setHtml(cell, '<button type="button" id="ak-lang" class="small lang">' + html + "</button>")) {
             bindPress($("ak-lang"), onPress);
         }
+    }
+
+    // quickDialog(list, labels, selected, onSave, o) lets the user switch
+    // quick actions on and off: one checkbox row per name in list, labels
+    // {name: text}, selected the names that are on. Save calls
+    // onSave(names that are on, in the order of list); Cancel closes.
+    // o (optional): {title, hint, save, cancel} replaces the kit texts.
+    // Ids: ak-quick-NAME, ak-quick-ok, ak-quick-cancel.
+    function quickDialog(list, labels, selected, onSave, o) {
+        var chosen = {}, i;
+        o = o || {};
+        for (i = 0; selected && i < selected.length; i++) { chosen[selected[i]] = true; }
+        function label(n) { return labels && labels[n] !== undefined ? labels[n] : n; }
+        function draw() {
+            var html = '<div class="dtitle">' + esc(o.title || kt("quickTitle")) + "</div>" +
+                '<div class="dhint">' + esc(o.hint || kt("quickHint")) + "</div>", j, on;
+            for (j = 0; j < list.length; j++) {
+                on = !!chosen[list[j]];
+                html += button("q:" + list[j], '<span class="box' + (on ? " on" : "") + '"></span><span class="lname">' +
+                    esc(label(list[j])) + "</span>", "check" + (on ? " sel" : ""), "ak-quick-" + list[j]);
+            }
+            html += buttonPair(button("#cancel", esc(o.cancel || kt("cancel")), "cancel", "ak-quick-cancel"),
+                               button("#ok", esc(o.save || kt("save")), "ok", "ak-quick-ok"));
+            dialog(html, function (a) {
+                var pick = [], k;
+                if (a === "#cancel") { closeDialog(); return; }
+                if (a === "#ok") {
+                    for (k = 0; k < list.length; k++) { if (chosen[list[k]]) { pick.push(list[k]); } }
+                    closeDialog();
+                    onSave(pick);
+                    return;
+                }
+                if (a && a.indexOf("q:") === 0) {
+                    chosen[a.substring(2)] = !chosen[a.substring(2)];
+                    draw();
+                }
+            });
+        }
+        draw();
+    }
+
+    // folderPicker(start, onPick, o) lets the user choose a folder below
+    // /mnt/us: the path, "one level up", a list of the subfolders (tap one
+    // to open it; the list scrolls with the finger), Cancel and "Choose
+    // this folder", which calls onPick(path). It asks the app server
+    // "dirs?p=HEX" (reply_dirs in server.sh); a start folder that cannot be
+    // read falls back to /mnt/us. o (optional): {action, title} replaces
+    // the action name "dirs" and the title.
+    // Ids: ak-folder-up, ak-folder-N (N = row), ak-folder-ok, ak-folder-cancel.
+    function folderPicker(start, onPick, o) {
+        var cur = null, closed = false, error = false, seq = 0;
+        o = o || {};
+        function close() { closed = true; closeDialog(); }
+        function listHeight() { return Math.max(240, (window.innerHeight || 1200) - 600); }
+        function draw() {
+            var html = '<div class="dtitle">' + esc(o.title || kt("folderTitle")) + "</div>", rows = "", i;
+            if (cur) {
+                html += '<div class="dline fpath">' + esc(cur.path) + "</div>" +
+                    button("#up", esc(kt("folderUp")), "fup" + (cur.parent ? "" : " inactive"), "ak-folder-up");
+                for (i = 0; i < cur.dirs.length; i++) {
+                    rows += button("d:" + i, esc(cur.dirs[i]), "fdir", "ak-folder-" + i);
+                }
+                if (!cur.dirs.length) { rows = '<div class="dhint">' + esc(kt("folderEmpty")) + "</div>"; }
+                html += '<div id="ak-folder-list" class="ak-scroll flist" style="height:' + listHeight() + 'px">' + rows + "</div>";
+                if (cur.more) { html += '<div class="dhint">' + esc(kt("folderMore", cur.dirs.length)) + "</div>"; }
+            }
+            if (error) { html += '<div class="dline">' + esc(kt("folderError")) + "</div>"; }
+            else if (!cur) { html += '<div class="dline">' + esc(kt("loading")) + "</div>"; }
+            html += buttonPair(button("#cancel", esc(kt("cancel")), "cancel", "ak-folder-cancel"),
+                               button("#ok", esc(kt("folderChoose")), "ok" + (cur ? "" : " inactive"), "ak-folder-ok"));
+            dialog(html, function (a) {
+                if (a === "#cancel") { close(); return; }
+                if (!cur) { return; }
+                if (a === "#ok") { close(); onPick(cur.path); return; }
+                if (a === "#up") { if (cur.parent) { load(cur.parent); } return; }
+                if (a && a.indexOf("d:") === 0) {
+                    load(cur.path + "/" + cur.dirs[parseInt(a.substring(2), 10)]);
+                }
+            });
+        }
+        // load(path) asks for the subfolders of path ("" for /mnt/us). Only
+        // the answer to the last request counts.
+        function load(path) {
+            var mine = ++seq;
+            api((o.action || "dirs") + (path ? "?p=" + hex(path) : ""), function (data) {
+                if (closed || mine !== seq) { return; }
+                if (data && data.ok && data.dirs) {
+                    cur = data;
+                    error = false;
+                } else if (!cur && path) {
+                    load("");
+                    return;
+                } else {
+                    error = true;
+                }
+                draw();
+            });
+        }
+        draw();
+        load(start || "");
     }
 
     // ------------------------------------------------------------ timers
@@ -490,11 +629,12 @@ var AK = (function () {
         session: session, init: init, $: $, bindPress: bindPress, setActive: setActive, show: show,
         setText: setText, setHtml: setHtml, esc: esc, fmt: fmt, hasClass: hasClass,
         addClass: addClass, removeClass: removeClass,
-        t: t, lang: lang, setLang: setLang, langName: langName, flagImg: flagImg,
+        t: t, kt: kt, lang: lang, setLang: setLang, langName: langName, flagImg: flagImg,
         languages: languages, systemLangCode: systemLangCode,
-        api: api, chrome: chrome, segmented: segmented, iconImg: iconImg, setIcon: setIcon,
+        api: api, hex: hex, chrome: chrome, segmented: segmented, iconImg: iconImg, setIcon: setIcon,
         dialog: dialog, closeDialog: closeDialog, dialogOpen: dialogOpen, button: button,
         buttonPair: buttonPair, langDialog: langDialog, langButton: langButton,
+        quickDialog: quickDialog, folderPicker: folderPicker,
         schedule: schedule, press: press,
         loading: loading, online: online, offline: offline, isLoading: isLoading,
         TAP_SLOP: TAP_SLOP
