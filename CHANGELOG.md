@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- App kit: autostart. `ak_autostart_on RUN_ACTION` writes the upstart job `/etc/upstart/<app>.conf` (`start on framework_ready`, no `respawn`, runs `launch.sh RUN_ACTION` detached). It does nothing if the kill switch `/mnt/us/<app>/NO_AUTOSTART` exists or the package is gone. The root file system is writable only for the write; a trap sets it back to read-only also on exit, HUP, INT and TERM. The job is read back and removed again if it is not exactly the text. Also `ak_autostart_off`, `ak_autostart_enabled`, `ak_autostart_allowed`, `ak_remove_upstart_job`, `ak_autostart_job_text`, `mntroot_rw`, `mntroot_ro`. For kindle-tailscale's values the job is byte for byte the job that kindle-tailscale writes today (test fixture `tests/fixtures/kts-autostart.conf`).
+- App kit: quick actions. `AK_QUICK_ACTIONS`, the setting `quick_actions` (`on`, `off` or a comma list, checked by the kit), `ak_quick_selected`, `ak_quick_valid`, and `install_scriptlets PREFIX LIST`: the app entry `PREFIXapp.sh` always, the chosen quick actions, the others removed with their `.sdr` folders. In the page `AK.quickDialog(list, labels, selected, onSave)`, a checkbox list.
+- App kit: folder picker. `ak_list_dirs PATH` lists the subfolders below `/mnt/us` as JSON (no `..`, no hidden folders, no symbolic links out of `/mnt/us`, at most 200, sorted). The server helper `reply_dirs` answers it for an app with one line `dirs) reply_dirs ;;`. In the page `AK.folderPicker(start, onPick)`: path, one level up, a list that scrolls with the finger, choose this folder.
+- App kit: hex parameters. `param_hex NAME` in the server and `hex_decode HEX` read values that `param` refuses, such as paths; refused are odd length, non-hex digits, more than 512 bytes and control characters (NUL, new line). `AK.hex(text)` encodes UTF-8 text in the page.
+- App kit: scroll boxes. A box with the class `ak-scroll` scrolls with the finger like the page, also inside a dialog.
+- App kit: own texts in `package/appkit/i18n/` (keys `kit.*`, English and German), merged into the page texts of every app; `AK.kt(key)`. A key in the app's file wins.
+- App kit: icons `icons/edit.svg` (pencil) and `icons/reset.svg` (circular arrow).
+- `tools/make-icon.py`: portrait library tile (477 x 729, symbol on top, app name in DejaVu Serif Bold below, like the Jobman entry) and square app icon (240 x 240) from one SVG or PNG symbol; writes the `# Icon:` line of a scriptlet. Greyscale with the 16 e-ink grey levels, byte-identical on every run.
+- Tests: autostart with a `mntroot` stand-in (read-only until `mntroot rw`; failed write, damaged write, TERM during the write, the job script itself), quick actions, `hex_decode` and `param_hex` edge cases, `ak_list_dirs` and `reply_dirs` (paths outside `/mnt/us`, `..`, links, hidden folders, the limit), the kit texts, `make-icon.py` determinism; in `tests/kit-web.js` the quick dialog, the folder picker, scroll boxes and `AK.hex`. `tests/check-i18n.sh` checks the kit texts.
+
+### Changed
+
+- `install_scriptlets PREFIX` without a list works as before.
+- `docs/appkit.md`: sections Autostart, Quick actions, Icon, Folder picker, Hex parameters; the kit texts; the steps for kindle-tailscale.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

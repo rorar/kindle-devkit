@@ -2,7 +2,7 @@
 
 The app kit is the shared part of a Kindle app: a KPM package with a page that mesquite shows (a WAF app), and a small HTTP server on `127.0.0.1` that runs only while the page is in front. kindle-devkit uses it for the app "Kindle Devkit". It is written so that other packages, for example kindle-tailscale, can copy the folder `package/appkit/` unchanged and keep only their own actions, texts and page.
 
-The kit grew out of the app of kindle-tailscale: server rules, session watcher, registry entry, language files and the touch handling are the same, with names that do not depend on one app. Every app built on the kit gets the [touch rules](#touch-rules-required) and the [loading screen](#loading-screen) without own code.
+The kit grew out of the app of kindle-tailscale: server rules, session watcher, registry entry, language files and the touch handling are the same, with names that do not depend on one app. Every app built on the kit gets the [touch rules](#touch-rules-required), the [loading screen](#loading-screen), an [autostart](#autostart), [quick actions](#quick-actions), a [folder picker](#folder-picker), [hex parameters](#hex-parameters) and a generated [icon](#icon) without own code.
 
 ## Files
 
@@ -13,7 +13,10 @@ The kit grew out of the app of kindle-tailscale: server rules, session watcher, 
 | `appkit/web/appkit.js` | in the page | global `AK`: touch and buttons, loading screen, dialogs, server calls, texts, chrome |
 | `appkit/web/appkit.css` | in the page | base e-ink styles |
 | `appkit/web/icons/state-*.svg` | in the page | status icons `ok`, `off`, `wait`, `login` |
+| `appkit/web/icons/edit.svg`, `reset.svg` | in the page | action icons: pencil (edit) and circular arrow (reset) |
 | `appkit/web/flags/*.svg` | in the page | flags for the language button (`de`, `gb`, `none`) |
+| `appkit/i18n/en.txt`, `de.txt` | merged into the page texts | texts of the kit (keys `kit.*`), see [Texts](#texts) |
+| `tools/make-icon.py` | on the build machine | library tile and app icon from one symbol, see [Icon](#icon) |
 
 ## How an app uses the kit
 
@@ -94,10 +97,17 @@ Set before sourcing. Only `AK_APP` and `AK_WAF_ID` are required.
 | `AK_WAF_SRC` | `$PKG_DIR/app/waf` | page files of the app |
 | `AK_APP_MAX_SECONDS` | `1800` | the server stops after this time even if the app stays in front |
 | `I18N_DIR` | `$PKG_DIR/i18n` | language files |
+| `AK_KIT_I18N_DIR` | `$PKG_DIR/appkit/i18n` | language files of the kit |
+| `AK_QUICK_ACTIONS` | empty | names of the [quick actions](#quick-actions), e.g. `start stop status` |
+| `AK_QUICK_SETTING` | `quick_actions` | setting that holds the chosen quick actions |
+| `AK_AUTOSTART_NOTE` | `# Written by the app $AK_APP. Emergency stop: create the file` | comment lines in the middle of the [autostart](#autostart) job |
+| `AK_UPSTART_JOB` | `/etc/upstart/$AK_APP.conf` | the autostart job |
+| `AK_NO_AUTOSTART` | `$AK_DATA_DIR/NO_AUTOSTART` | kill switch of the autostart |
+| `AK_US_ROOT` | `/mnt/us` | the only folder tree that `ak_list_dirs` shows |
 | `KT_ROOT` | empty | prefix of all absolute paths; tests set a temporary folder |
 | `KT_STUBS` | empty | folder with stand-in programs for `sys` (tests) |
 
-Test and development variables: `AK_AUTOTEST` (see [Test hooks](#test-hooks)), `AK_WATCH_WAIT` (seconds the watcher waits for the app to come to the front, default 20), `AK_APPREG_WAIT` (pause between registry retries, default 1).
+Test and development variables: `AK_AUTOTEST` (see [Test hooks](#test-hooks)), `AK_WATCH_WAIT` (seconds the watcher waits for the app to come to the front, default 20), `AK_APPREG_WAIT` (pause between registry retries, default 1), `AK_LIST_MAX` (most folders `ak_list_dirs` lists, default 200).
 
 ### Functions
 
@@ -112,9 +122,9 @@ Test and development variables: `AK_AUTOTEST` (see [Test hooks](#test-hooks)), `
 | `system_lang` | Kindle language from `/var/local/system/locale`, e.g. `de_DE` |
 | `resolve_lang CODE` | best language file: `de_AT`, else `de`, else `en` |
 | `lang` | language in use (setting `lang`, `auto` follows the Kindle) |
-| `msg KEY ARGS` | prints the text of KEY with `{1}`, `{2}` replaced; falls back to English, then to KEY |
+| `msg KEY ARGS` | prints the text of KEY with `{1}`, `{2}` replaced; a key the app lacks comes from the kit's language file; falls back to English, then to KEY |
 | `languages` | one line per language file: code, flag, name |
-| `write_i18n_js` | all language files as `var AK_I18N = {...}` |
+| `write_i18n_js` | all language files as `var AK_I18N = {...}`; the kit texts first, a key of the app wins |
 | `setting NAME DEFAULT` | raw value from the settings file (never sourced; BOM and CR removed) |
 | `valid_setting NAME VALUE` | `lang` is checked by the kit, everything else by `app_valid_setting`; names without a default are refused |
 | `default_of NAME` | default from `AK_DEFAULTS` |
@@ -133,10 +143,22 @@ Test and development variables: `AK_AUTOTEST` (see [Test hooks](#test-hooks)), `
 | `app_open` | opens the app: see [Session](#session) |
 | `app_watch SERVER_PID PORT` | stops the server of one session when the app leaves the screen |
 | `stop_app_server` | stops the server and removes `session.js` |
-| `install_scriptlets PREFIX` | copies `scriptlets/PREFIX*.sh` to `/mnt/us/documents` |
+| `install_scriptlets PREFIX [LIST]` | without LIST: copies `scriptlets/PREFIX*.sh` to `/mnt/us/documents`. With LIST: `PREFIXapp.sh` and the chosen quick actions, removes the others, see [Quick actions](#quick-actions) |
 | `remove_scriptlets PREFIX` | removes them and their `.sdr` folders |
+| `ak_is_quick NAME` | 0 if NAME is one of `AK_QUICK_ACTIONS` |
+| `ak_quick_valid VALUE` | 0 for `on`, `off` or a comma list of quick actions; `valid_setting` uses it for `AK_QUICK_SETTING` |
+| `ak_quick_selected` | the chosen quick actions, one per line |
+| `mntroot_rw`, `mntroot_ro` | root file system writable / read-only (`mntroot`, else `mount -o remount`) |
+| `ak_autostart_job_text RUN_ACTION` | prints the upstart job |
+| `ak_autostart_on RUN_ACTION` | writes the job, checks it and rolls back; 0 ok, 1 failed, 2 bad action, see [Autostart](#autostart) |
+| `ak_autostart_off` | removes the job; without a job the root file system stays untouched |
+| `ak_autostart_enabled` | 0 if the job exists |
+| `ak_autostart_allowed` | 1 if the kill switch `NO_AUTOSTART` exists |
+| `ak_remove_upstart_job` | removes the job (root file system rw only if there is one) |
+| `hex_decode HEX` | text of a hex string; 1 and no output for bad input, see [Hex parameters](#hex-parameters) |
+| `ak_list_dirs PATH` | subfolders of PATH below `/mnt/us` as JSON, see [Folder picker](#folder-picker) |
 
-The kit uses the message key `setting_is_invalid_using_default` (placeholders `{1}` name, `{2}` default); the app's language files must contain it.
+The kit uses the message key `setting_is_invalid_using_default` (placeholders `{1}` name, `{2}` default); the app's language files must contain it. All other kit texts are in `appkit/i18n`.
 
 ### Session
 
@@ -171,6 +193,8 @@ Functions for `app_route`:
 | `reply STATUS JSON` | answers and ends the request |
 | `fail STATUS ERROR` | answers `{"ok":false,"error":ERROR}` and ends the request |
 | `param NAME` | value of NAME from the query, or nothing if missing or if it has other characters than `A-Z a-z 0-9 . _ , -` |
+| `param_hex NAME` | text of a hex-encoded parameter, for paths and other text; 1 and no output if missing or invalid, see [Hex parameters](#hex-parameters) |
+| `reply_dirs` | answers the subfolders of `p` (hex, default `/mnt/us`) for `AK.folderPicker`, or 400 `path` |
 | `set_from_query KEY…` | stores `k`=`v` if `k` is one of KEY and `v` is valid; 400 `key` / `value` otherwise |
 | `start_job ACTION [ARG]` | runs `launch.sh ACTION ARG` in the background, answers 202, or 409 `busy` while a job runs |
 | `job_running` | 0 while the job runs |
@@ -193,9 +217,11 @@ The page loads, in this order: `session.js`, `i18n.js`, `appkit.js`, the app's s
 | `AK.setText(el, text)`, `AK.setHtml(el, html)` | change the page only when the content changed (each change costs an e-ink refresh) |
 | `AK.esc(text)`, `AK.fmt(text, a1, …)` | HTML escaping; `{1}`, `{2}` placeholders |
 | `AK.t(key, a1, …)` | text of `prefix + key` in the language in use, else English, else the key |
+| `AK.kt(key, a1, …)` | the same for the kit texts `kit.key` |
 | `AK.lang()`, `AK.setLang(code)` | language in use; the app sets it from its status (`lang`) |
 | `AK.langName(code)`, `AK.flagImg(code)`, `AK.languages()`, `AK.systemLangCode(sys)` | language helpers |
 | `AK.api(path, done)` | `GET /api/PATH` with token; `done(data, httpStatus)`, data `null` if not JSON |
+| `AK.hex(text)` | text as UTF-8 bytes in hex digits, for `param_hex` |
 | `AK.chrome(title)` | title bar with close button |
 | `AK.segmented(cell, value, options, onPick)` | row of buttons; ids `CELLID-VALUE` |
 | `AK.iconImg(name)`, `AK.setIcon(el, name)` | `icons/state-NAME.svg`; the app may add own icons |
@@ -204,6 +230,8 @@ The page loads, in this order: `session.js`, `i18n.js`, `appkit.js`, the app's s
 | `AK.button(action, label, cls, id)`, `AK.buttonPair(left, right)` | dialog buttons (`cls`: `ok`, `cancel`, `danger`, `sel`) |
 | `AK.langDialog({setting, systemLang, title, autoLabel, cancel, onPick})` | language choice with "automatic" first |
 | `AK.langButton(cell, code, setting, autoLabel, onPress)` | button that shows the language in use (id `ak-lang`) |
+| `AK.quickDialog(list, labels, selected, onSave, o)` | checkbox list of the quick actions, see [Quick actions](#quick-actions) |
+| `AK.folderPicker(start, onPick, o)` | folder choice below `/mnt/us`, see [Folder picker](#folder-picker) |
 | `AK.schedule(name, fn, ms)` | one timer per name; a new call replaces the old one |
 | `AK.press(id)` | sends `mousedown` and `mouseup` to an element, like a tap |
 
@@ -216,11 +244,12 @@ These rules come from crashes and slow scrolling on a Kindle Paperwhite 4 (firmw
    - Between `mousedown` and `mouseup` the page follows the finger with `window.scrollTo`, at most every 100 ms (the touch screen sends about 50 moves a second; the single CPU core cannot redraw that fast).
    - The wheel tick of a swipe is cancelled (`preventDefault`). If only the tick arrives and no moves after it, the page moves 75 % of a screen in the direction of the swipe.
    - An open dialog or the loading screen blocks page scroll; the page below stays where it is.
+   - A box with the class `ak-scroll` (fixed height, `overflow: hidden`) scrolls the same way, by `scrollTop`, when the finger starts in it, also inside a dialog. A wheel tick without moves moves it 75 % of its height. The folder picker uses it. Never `overflow: auto`: WebKit would scroll it 40 px per tick.
    - Text fields (`input`, `textarea`, `select`) keep the normal mouse behaviour: caret, selection, keyboard.
 3. **Buttons act on `mouseup` (`bindPress`).** `mousedown` calls `preventDefault` (no focus, no click) and marks the button (`pressed`). The action runs after `mouseup`, at least 120 ms after the press, and only if the finger moved less than 30 px. A swipe that starts on a button scrolls and presses nothing. Kindle WebKit 534 crashed (SIGSEGV) when a tapped `<button>` got focus and the page then changed or disabled it; running the action after the event has ended avoids that.
 4. **Never `disabled`.** `AK.setActive(el, false)` makes a button dashed, and it ignores taps. `tests/run.sh` checks that the scripts do not set `disabled`.
 5. **ES5 only.** No `let`, `const`, arrow functions, template strings or classes. `tests/run.sh` checks this and parses the files with `node`.
-6. **Characters the Kindle font has.** Checked on a Paperwhite 4: → × „ “ … · ✓ exist; U+22EE (⋮) does not.
+6. **Characters the Kindle font has.** Checked on a Paperwhite 4: → × „ “ … · ✓ exist; U+22EE (⋮) and U+270E (✎) do not. Use an SVG instead, for example `icons/edit.svg` and `icons/reset.svg` of the kit.
 
 Use only `AK.bindPress` for taps, never own `click`, `mousedown` or `touchstart` handlers on buttons.
 
@@ -249,21 +278,133 @@ function poll() {
 - `AK.offline()` returns `false` while the loading screen shows and `lostAfter` (default 10 s) has not passed: the app tries again and shows no error. It returns `true` after `lostAfter` without any answer, or at once when the server stops answering after it had answered.
 - `onLost` runs when `lostAfter` passes while still loading, also when a request hangs and never returns.
 
-The icon is a copy of the PNG in the `# Icon:` line of the library entry (scriptlet), decoded into `app/waf/icons/app.png`:
-
-```sh
-sed -n 's/^# Icon: data:image\/png;base64,//p' package/scriptlets/kdev-app.sh | base64 -d >package/app/waf/icons/app.png
-```
-
-`tests/run.sh` checks that both are the same image.
+The icon `app/waf/icons/app.png` is 240 x 240 px. kindle-devkit 0.4.0 uses the same image as in the `# Icon:` line of the library entry, and `tests/run.sh` checks that both are the same image. [`tools/make-icon.py`](#icon) makes both from one symbol: the square icon without text for the loading screen, and a portrait tile with the name for the library.
 
 ### Styles (`appkit.css`)
 
-Classes: `card`, `state-line`, `dot`, `details`, `primary`, `small`, `seg` (`first`, `last`, `sel`), `inactive`, `pressed`, `rows` with `label`, `sub`, `ctl`, `note`, `job`, `foot`, `flag`, `lang`, `overlay`, `dialog`, `dtitle`, `dhint`, `dline`, `dtext`, `lrow`, `dbuttons`, `textin`, `link`, `hidden`; loading screen: `ak-busy` (on `body`), `loading`, `lbox`, `licon`, `ltitle`, `ldots`, `ldot`, `step0` to `step3`. Black on white, no animation, tap targets at least 100 px high.
+Classes: `card`, `state-line`, `dot`, `details`, `primary`, `small`, `seg` (`first`, `last`, `sel`), `inactive`, `pressed`, `rows` with `label`, `sub`, `ctl`, `note`, `job`, `foot`, `flag`, `lang`, `overlay`, `dialog`, `dtitle`, `dhint`, `dline`, `dtext`, `lrow`, `dbuttons`, `textin`, `link`, `hidden`; loading screen: `ak-busy` (on `body`), `loading`, `lbox`, `licon`, `ltitle`, `ldots`, `ldot`, `step0` to `step3`; quick actions: `lrow check`, `box` (`on`); scroll box: `ak-scroll`; folder picker: `fpath`, `fup`, `flist`, `fdir`. Black on white, no animation, tap targets at least 100 px high.
+
+## Autostart
+
+An app can start an action once at every boot of the Kindle. The kit writes an upstart job `/etc/upstart/AK_APP.conf` on the root file system:
+
+```
+# kindle-example autostart.
+# Written by the app kindle-example. Emergency stop: create the file
+# /mnt/us/kindle-example/NO_AUTOSTART over USB.
+start on framework_ready
+
+script
+    [ -e /mnt/us/kindle-example/NO_AUTOSTART ] && exit 0
+    L=/mnt/us/kmc/kpm/packages/kindle-example/launch.sh
+    [ -f "$L" ] || exit 0
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh "$L" boot-run </dev/null >/dev/null 2>&1 &
+    else
+        sh "$L" boot-run </dev/null >/dev/null 2>&1 &
+    fi
+end script
+```
+
+- `start on framework_ready`, no `respawn`: the action runs once, after the Kindle framework is up. It runs detached, so a slow action does not hold up the boot.
+- The job does nothing if the kill switch `NO_AUTOSTART` exists in the data folder (create it over USB, also when the Kindle no longer starts the app), or if the package is gone (the job outlives a removal that did not clean up).
+- `ak_autostart_on RUN_ACTION` makes the root file system writable (`mntroot rw`) only for the write and sets it back to read-only at once. A trap sets it back also when the script exits or gets HUP, INT or TERM; the trap replaces EXIT, HUP, INT and TERM traps of the caller. Then it reads the job back. If the job is not exactly the text, it removes the job again and returns 1. A job with the same text stays as it is, without touching the root file system. RUN_ACTION must be `a-z 0-9 -` (else 2).
+- `ak_autostart_off` and `ak_remove_upstart_job` touch the root file system only if there is a job. Call `ak_remove_upstart_job` in the full uninstall (not in `uninstall.sh upgrade`, so the autostart survives an upgrade).
+- `AK_AUTOSTART_NOTE` replaces the middle comment lines. The kit writes, for kindle-tailscale's values, byte for byte the job that kindle-tailscale writes today (`tests/fixtures/kts-autostart.conf`, checked by `tests/run.sh`), so the jobs on the Kindles stay valid when it moves to the kit.
+
+`launch.sh` of the app:
+
+```sh
+case "$1" in
+    autostart-on) ak_autostart_on boot-run ;;
+    autostart-off) ak_autostart_off ;;
+    boot-run) ak_autostart_allowed || exit 0; ... ;;
+esac
+```
+
+## Quick actions
+
+Quick actions are single library entries next to the app entry, one scriptlet each: `scriptlets/PREFIXNAME.sh`; `scriptlets/PREFIXapp.sh` is the app entry and always stays. The app names them and keeps the choice in a setting:
+
+```sh
+AK_QUICK_ACTIONS="start stop status"
+AK_DEFAULTS="lang=auto quick_actions=off"     # on = all, off = none, or start,status
+```
+
+The kit checks the setting (`ak_quick_valid`, through `valid_setting`); `app_valid_setting` does not need to. After a change, and in `install.sh`:
+
+```sh
+install_scriptlets kx- "$(ak_quick_selected)"
+rescan_library
+```
+
+This copies `kx-app.sh` and the chosen `kx-NAME.sh`, and removes the other `kx-*.sh` and their `.sdr` folders from `/mnt/us/documents`. `install_scriptlets kx-` without a list copies all, as before.
+
+In the page:
+
+```js
+AK.quickDialog(["start", "stop", "status"], { start: t("qa.start"), stop: t("qa.stop"), status: t("qa.status") },
+               status.quick_actions.split(","), function (list) {
+    AK.api("set?k=quick_actions&v=" + (list.length ? list.join(",") : "off"), took);
+});
+```
+
+One row per action with a checkbox; a tap switches it, **Save** calls `onSave(list)` with the chosen names in the order of `list`, **Cancel** closes. An optional fifth argument `{title, hint, save, cancel}` replaces the kit texts. Ids for `AK_AUTOTEST`: `ak-quick-NAME`, `ak-quick-ok`, `ak-quick-cancel`.
+
+## Icon
+
+`tools/make-icon.py` makes the two pictures of an app from one symbol source in the repository (SVG, or PNG):
+
+```sh
+python3 tools/make-icon.py --symbol tools/icons/example.svg --name "Example" \
+    --scriptlet package/scriptlets/kx-app.sh --tile tile.png --square package/app/waf/icons/app.png
+```
+
+- **Tile** (`--tile`, and with `--scriptlet` the `# Icon: data:image/png;base64,…` line of the library entry): portrait, 477 x 729 px, like the entry of Jobman. The symbol in a 340 px box at the top, the name centered below in a serif font, one line as large as fits (up to 92 px), or two lines if one line would be smaller than 66 px. A name that does not fit is an error. The line in the scriptlet is replaced, or added after the header comments.
+- **Square** (`--square`): 240 x 240 px, the symbol only, for the loading screen.
+
+Both are greyscale PNGs (mode `L`) on white, snapped to the 16 grey levels of the e-ink screen, without time stamp, text or size chunks. The same input with the same tool versions gives byte-identical files (`tests/run.sh` checks this). A tile with a simple line symbol is about 6 KB, about 9 KB in the scriptlet; the tool warns above 60 KB, because the Kindle reads the scriptlet header.
+
+Requirements on the build machine: Python 3 with Pillow; for SVG sources `rsvg-convert` (librsvg), which draws the symbol at the final size so the lines stay sharp. PNG sources are scaled with Pillow. The font is DejaVu Serif Bold of the system (else Liberation Serif Bold, or `--font FILE`); it is not part of the repository, see `THIRD_PARTY.md`.
+
+## Folder picker
+
+`AK.folderPicker(start, onPick, o)` lets the user choose a folder on the USB storage: the path, **One level up**, the subfolders (a tap opens one; the list scrolls with the finger in an `ak-scroll` box), **Cancel** and **Choose this folder**, which calls `onPick(path)`. Ids: `ak-folder-up`, `ak-folder-N` (row N), `ak-folder-ok`, `ak-folder-cancel`. A start folder that cannot be read falls back to `/mnt/us`. `o` (optional): `{action, title}`.
+
+The page asks the app server `dirs?p=HEX`. The app offers it with one line in `app_route`:
+
+```sh
+app_route() {
+    case "$1" in
+        dirs) reply_dirs ;;
+        ...
+    esac
+}
+```
+
+`reply_dirs` decodes `p` with `param_hex` and answers with `ak_list_dirs PATH`:
+
+```json
+{"ok":true,"path":"/mnt/us/documents","parent":"/mnt/us","dirs":["Books","Comics"],"more":false}
+```
+
+`ak_list_dirs` shows only folders below `/mnt/us`, also after resolving symbolic links. It refuses (400 `path`) other paths, `.` and `..` parts, hidden parts (starting with `.`), `//`, control characters and paths over 512 bytes. It lists folders only, without hidden ones, symbolic links and names with control characters, sorted by bytes, at most 200 (`"more":true` if there are more). `parent` is `null` at `/mnt/us`. The chosen path still needs a check by the app before use (for example: still a folder).
+
+## Hex parameters
+
+`param` refuses every value with other characters than `A-Z a-z 0-9 . _ , -`, so no value reaches a shell command with `/`, spaces or quotes. For paths and other text, the page sends the value as hex digits of its UTF-8 bytes, `AK.hex("/mnt/us/Bücher")` = `2f6d6e742f75732f42c3bc63686572`, and the app reads it with `param_hex NAME`:
+
+```sh
+_dir=$(param_hex d) || fail "400 Bad Request" "value"
+```
+
+`param_hex` (and `hex_decode` in `appkit.sh`) return 1 and print nothing for: an odd number of digits, other characters than `0-9 a-f A-F`, more than 512 bytes, and control characters (bytes `00`-`1f` and `7f`: no NUL, no new line). Bytes from `80` up pass, so UTF-8 names work. The decoded text is still unchecked text: validate it like every parameter.
 
 ## Texts
 
 One file per language in `i18n/`, `KEY=text`, `#` for comments. `_name` and `_flag` name the language and its flag (`appkit/web/flags/FLAG.svg`). Keys without prefix are messages of the scripts (`msg KEY`); keys with `app.` are texts of the page (`AK.t("KEY")`). English is the fallback. `tests/check-i18n.sh` checks that every language has every English key with the same placeholders, and that every key used in the scripts and in `app.js` exists. Use only literal keys in `t("…")`, so the check sees them.
+
+The kit brings its own texts in `appkit/i18n/LANG.txt`, keys `kit.*` (`kit.cancel`, `kit.save`, `kit.loading`, `kit.quickTitle`, `kit.quickHint`, `kit.folderTitle`, `kit.folderUp`, `kit.folderChoose`, `kit.folderEmpty`, `kit.folderMore`, `kit.folderError`). `write_i18n_js` merges them into each language of the app; the page reads them with `AK.kt("KEY")`. A key with the same name in the app's own file wins, so an app can change a kit text. A language that the kit lacks gets the English kit texts. `tests/check-i18n.sh` checks the kit files the same way and also that each app language has a kit file and that every `kt("…")` in `appkit.js` exists.
 
 The Kindle font has no glyph for some characters, see [Touch rules](#touch-rules-required).
 
@@ -280,7 +421,13 @@ Synthetic touch events written to `/dev/input/event*` do not reach the page on a
 kindle-tailscale does not use the kit yet. The kit keeps its function names (`sys`, `msg`, `get`, `set_setting`, `json_str`, `register_waf`, …), so the steps are:
 
 1. Copy `package/appkit/` into the package.
-2. In `lib.sh`: set `AK_APP=kindle-tailscale`, `AK_WAF_ID=io.github.rorar.kindletailscale`, `AK_DEFAULTS`, map `DATA_DIR`, `RUN_DIR` and `SETTINGS_FILE` to the `AK_*` names, source `appkit.sh`, move the app-specific part of `valid_setting` into `app_valid_setting`, and delete the functions that the kit now provides.
+2. In `lib.sh`: set `AK_APP=kindle-tailscale`, `AK_WAF_ID=io.github.rorar.kindletailscale`, `AK_DEFAULTS`, map `DATA_DIR`, `RUN_DIR` and `SETTINGS_FILE` to the `AK_*` names, source `appkit.sh`, move the app-specific part of `valid_setting` into `app_valid_setting`, and delete the functions that the kit now provides (`mntroot_rw`, `mntroot_ro`, `hex_decode`, `remove_upstart_job` → `ak_remove_upstart_job`, `quick_selected` → `ak_quick_selected`, `install_scriptlets` → `install_scriptlets kts- "$(ak_quick_selected)"`, `is_quick_action` and the `quick_actions` check → `AK_QUICK_ACTIONS`).
+   - Autostart: `autostart_job_text` and the writing part of `do_autostart_on` become `ak_autostart_on autostart-run` with
+     ```sh
+     AK_AUTOSTART_NOTE='# Written by the scriptlet "Tailscale Autostart on". Remove it with
+     # "Tailscale Autostart off". Emergency stop: create the file'
+     ```
+     The kit then writes byte for byte the job of today; existing jobs stay valid and are not rewritten. `do_autostart_run` starts with `ak_autostart_allowed || exit 0`.
 3. Move the actions of `app/server.sh` into `app/api.sh` as `app_route`.
 4. In the page: `KTS_SESSION` becomes `AK_SESSION`, `KTS_I18N` becomes `AK_I18N`; use `AK.bindPress`, `AK.api`, `AK.t` and the dialogs of the kit; load `appkit.css` and `appkit.js`. Delete the own `bindTouch` and `bindPress`: the kit has the same touch handling. Pass `name` and `icon` to `AK.init` and call `AK.online()` / `AK.offline()` for the loading screen.
 5. `KTS_AUTOTEST` becomes `AK_AUTOTEST`; `KTS_WATCH_WAIT` becomes `AK_WATCH_WAIT`.
