@@ -95,6 +95,23 @@ The package writes nothing to the root file system and nothing to `/etc`. Uninst
 
 The small server of the app listens only on `127.0.0.1` and only while the app is in front. Every session has a random port and a random token. The server accepts only `GET`, checks `Host`, refuses requests with `Origin` (pages in the Kindle browser always send one), and knows only a fixed list of actions with checked values. Details: [docs/appkit.md](docs/appkit.md).
 
+## When the user interface hangs
+
+If the Kindle shows an app without a title bar, or no home screen, the interface service (`lab126_gui`, `framework`) has often stopped, for example after the X server crashed. A restart of the Kindle is not needed.
+
+1. Check the state:
+   ```sh
+   kdev checkup
+   ```
+   Each line starts with `ok` or `FAIL`. On a `FAIL`, the command ends with code 1.
+2. Start the user interface again:
+   ```sh
+   kdev ui-restart
+   ```
+   The command checks before and after. If everything runs, it does nothing. `--force` restarts the interface anyway.
+
+Running programs such as Tailscale keep running.
+
 ## Limits
 
 - A sleeping Kindle has no Wi-Fi. `kdev` cannot wake it. Turn keep-awake on while the Kindle is awake.

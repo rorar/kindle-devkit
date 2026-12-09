@@ -95,6 +95,23 @@ Das Paket schreibt nichts ins Root-Dateisystem und nichts nach `/etc`. Beim Dein
 
 Der kleine Server der App lauscht nur auf `127.0.0.1` und nur, solange die App vorne ist. Jede Sitzung hat einen zufälligen Port und ein zufälliges Token. Der Server nimmt nur `GET` an, prüft `Host`, lehnt Anfragen mit `Origin` ab (Webseiten im Kindle-Browser schicken immer einen) und kennt nur eine feste Liste von Aktionen mit geprüften Werten. Einzelheiten: [docs/appkit.md](docs/appkit.md).
 
+## Wenn die Oberfläche hängt
+
+Zeigt der Kindle eine App ohne Titelleiste oder keinen Startbildschirm, ist oft der Dienst für die Oberfläche (`lab126_gui`, `framework`) beendet, etwa nach einem Absturz des X-Servers. Ein Neustart des Kindle ist dann nicht nötig.
+
+1. Prüfe den Zustand:
+   ```sh
+   kdev checkup
+   ```
+   Jede Zeile beginnt mit `ok` oder `FAIL`. Bei einem `FAIL` endet der Befehl mit Code 1.
+2. Starte die Oberfläche wieder:
+   ```sh
+   kdev ui-restart
+   ```
+   Der Befehl prüft vorher und nachher. Läuft alles, tut er nichts. `--force` startet die Oberfläche trotzdem neu.
+
+Laufende Programme wie Tailscale laufen dabei weiter.
+
 ## Grenzen
 
 - Ein Kindle im Ruhezustand hat kein WLAN. `kdev` kann ihn nicht aufwecken. Schalte den Wach-Modus ein, solange der Kindle wach ist.

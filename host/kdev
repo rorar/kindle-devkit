@@ -86,6 +86,8 @@ Development
   kdev rescan              make the library index new files
   kdev home                show the home screen
   kdev crashes             count app crashes (exit code 139) since boot
+  kdev checkup             health of the user interface (exit code 1 on a problem)
+  kdev ui-restart [--force]  start the user interface again if it is down, then check
   kdev log [N]             last N lines of the system log (default 40)
 EOF
 }
@@ -188,6 +190,60 @@ cmd_kpm_install() {
        $KPM update >/dev/null 2>&1; $KPM -y install $id 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -n 4"
 }
 
+# Remote shell snippet: one line per check, "ok NAME detail" or
+# "FAIL NAME detail". Read-only. Expanded on the Kindle, not here.
+# shellcheck disable=SC2016
+CHECKUP_SH='
+chk() { if [ "$2" = 0 ]; then echo "ok   $1 $3"; else echo "FAIL $1 $3"; fi; }
+for j in x lab126_gui framework; do
+    st=$(initctl status "$j" 2>/dev/null)
+    case "$st" in *start/running*) chk "job:$j" 0 "running" ;; *) chk "job:$j" 1 "${st:-unknown}" ;; esac
+done
+app=$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)
+[ -n "$app" ]; chk "app" $? "${app:-none}"
+lipc-probe com.lab126.chromebar >/dev/null 2>&1; chk "chromebar" $? ""
+pidof cvm >/dev/null; chk "cvm" $? ""
+pidof tailscaled >/dev/null && chk "tailscaled" 0 "running" || echo "info tailscaled not running"
+ps=$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null); echo "info prevent_screen_saver=$ps"
+c=$(grep -c "exitcode=139" /var/log/messages 2>/dev/null); echo "info app_crashes_since_log_rotation=${c:-0}"
+x=$(grep -c "segfault\|Segmentation" /var/log/Xorg.0.log 2>/dev/null); echo "info xorg_segfault_lines=${x:-0}"
+'
+
+# cmd_checkup: health of the Kindle user interface. Exit code 1 on a FAIL.
+cmd_checkup() {
+    local out
+    out=$(k "$CHECKUP_SH")
+    echo "$out"
+    ! grep -q '^FAIL' <<<"$out"
+}
+
+# cmd_ui_restart: start the Kindle user interface again (upstart job
+# lab126_gui, which starts framework) if it is not running, wait and check.
+# Use it when the screen shows an app without title bar, or no home screen.
+# Running apps are not stopped; the Kindle does not reboot.
+cmd_ui_restart() {
+    echo "== checkup before"
+    if cmd_checkup && [[ ${1:-} != --force ]]; then
+        echo "The user interface runs. Nothing to do (use --force to restart anyway)."
+        return 0
+    fi
+    echo "== starting lab126_gui"
+    if [[ ${1:-} == --force ]]; then
+        k 'restart lab126_gui 2>&1 || start lab126_gui 2>&1' | tail -n 2
+    else
+        k 'start lab126_gui 2>&1' | tail -n 2
+    fi
+    local t=0
+    until grep -q start/running <<<"$(k 'initctl status framework' 2>/dev/null)"; do
+        (( t >= 120 )) && { echo "framework did not start within 120 s"; break; }
+        sleep 5
+        t=$((t + 5))
+    done
+    sleep 15
+    echo "== checkup after"
+    cmd_checkup
+}
+
 cmd_install_devkit() {
     local here
     here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -212,6 +268,8 @@ case "${1:-help}" in
     rescan) k 'lipc-set-prop com.lab126.scanner doFullScan 1' ;;
     home) k 'lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home' ;;
     crashes) k 'grep -c "exitcode=139" /var/log/messages || true' ;;
+    checkup) cmd_checkup ;;
+    ui-restart) shift; cmd_ui_restart "$@" ;;
     log) shift; k "tail -n ${1:-40} /var/log/messages" ;;
     *) die "unknown command $1 (kdev help)" ;;
 esac
