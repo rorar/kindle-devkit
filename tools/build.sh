@@ -45,6 +45,7 @@ for f in ./manifest.json ./install.sh ./uninstall.sh ./launch.sh ./lib.sh ./sett
     ./appkit/appkit.sh ./appkit/server.sh ./appkit/web/appkit.js ./appkit/web/appkit.css \
     ./app/api.sh ./app/waf/index.html ./app/waf/app.js ./app/waf/config.xml \
     ./app/waf/icons/app.png ./i18n/en.txt ./i18n/de.txt ./scriptlets/kdev-app.sh \
+    ./appkit/i18n/en.txt ./appkit/i18n/de.txt ./appkit/web/icons/edit.svg ./appkit/web/icons/reset.svg \
     ./LICENSE ./NOTICE.md ./THIRD_PARTY.md; do
     tar -tzf "$DIST/$NAME" | grep -qx "$f" || { echo "error: $f missing" >&2; exit 1; }
 done

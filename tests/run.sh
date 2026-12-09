@@ -564,6 +564,30 @@ check "reply_dirs without p lists /mnt/us" 'kbody "/api/dirs?$T" | grep -q "^{\"
 check "reply_dirs refuses paths outside /mnt/us and .." '[ "$(kcode "/api/dirs?p=2f657463&$T")" = 400 ] && [ "$(kcode "/api/dirs?p=2f6d6e742f75732f2e2e&$T")" = 400 ] && [ "$(kcode "/api/dirs?p=zz&$T")" = 400 ]'
 unset AK_TOKEN AK_PORT
 
+# ---------------------------------------------------------------- kit: icons
+
+svg_plain() { grep -q "^<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"56\" height=\"56\" viewBox=\"0 0 56 56\">" "$1" && ! grep -qi "<script\|href=\|<image\|<text" "$1"; }
+check "the kit icons edit and reset are plain SVG" 'svg_plain "$REPO/package/appkit/web/icons/edit.svg" && svg_plain "$REPO/package/appkit/web/icons/reset.svg"'
+if command -v python3 >/dev/null 2>&1 && python3 -I -c "import PIL" 2>/dev/null && command -v rsvg-convert >/dev/null 2>&1; then
+    MI=$R/icon
+    mkdir -p "$MI/1" "$MI/2"
+    printf '#!/bin/sh\n# Name: Test App\n# Author: test\n# Icon: data:image/png;base64,AAAA\n\necho hi\n' >"$MI/s.sh"
+    cp "$MI/s.sh" "$MI/s2.sh"
+    for n in 1 2; do
+        python3 -I "$REPO/tools/make-icon.py" --symbol "$REPO/package/appkit/web/icons/edit.svg" --name "Test App" \
+            --tile "$MI/$n/tile.png" --square "$MI/$n/app.png" --scriptlet "$MI/s$([ $n = 2 ] && echo 2).sh" >/dev/null 2>&1
+    done
+    check "make-icon.py gives byte-identical files on two runs" 'cmp -s "$MI/1/tile.png" "$MI/2/tile.png" && cmp -s "$MI/1/app.png" "$MI/2/app.png" && cmp -s "$MI/s.sh" "$MI/s2.sh"'
+    check "make-icon.py makes a 477 x 729 tile and a 240 x 240 app icon in grey" 'python3 -I -c "
+import sys
+from PIL import Image
+a = Image.open(sys.argv[1]); b = Image.open(sys.argv[2])
+sys.exit(0 if a.size == (477, 729) and b.size == (240, 240) and a.mode == \"L\" and b.mode == \"L\" else 1)" "$MI/1/tile.png" "$MI/1/app.png"'
+    check "make-icon.py writes the tile into the Icon line and keeps the rest" '[ "$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$MI/s.sh")" = "$(base64 <"$MI/1/tile.png" | tr -d "\n")" ] && [ "$(grep -vc "^# Icon:" "$MI/s.sh")" = 5 ] && grep -qx "echo hi" "$MI/s.sh"'
+    check "the Icon line stays below 60 KB" '[ "$(grep "^# Icon:" "$MI/s.sh" | wc -c)" -lt 61440 ]'
+    check "the PNG files carry no time or text chunks" '[ -s "$MI/1/tile.png" ] && [ -s "$MI/1/app.png" ] && ! grep -q "tIME\|tEXt\|iTXt\|zTXt\|pHYs" "$MI/1/tile.png" "$MI/1/app.png"'
+fi
+
 # ---------------------------------------------------------------- install
 
 setup install
