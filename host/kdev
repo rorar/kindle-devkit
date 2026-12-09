@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2029  # commands are built on purpose on this side
+# kdev - control a jailbroken Kindle from a development computer.
+#
+# Configuration: ~/.config/kindle-devkit/config (shell syntax), or the same
+# names as environment variables:
+#   KINDLE_HOST      address of the Kindle in the LAN, e.g. 192.0.2.17 (required)
+#   KINDLE_TS_HOST   optional second address, e.g. the tailnet name
+#   KINDLE_USER      default root
+#   KINDLE_KEY       SSH key, default ~/.ssh/id_ed25519
+#
+# Run "kdev help" for the commands.
+
+set -euo pipefail
+
+CONF=${KDEV_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/kindle-devkit/config}
+# shellcheck source=/dev/null
+[[ -f $CONF ]] && . "$CONF"
+KINDLE_USER=${KINDLE_USER:-root}
+KINDLE_KEY=${KINDLE_KEY:-$HOME/.ssh/id_ed25519}
+RUNTIME=${XDG_RUNTIME_DIR:-/tmp}
+CTL=$RUNTIME/kdev-%C
+KNOWN=${XDG_STATE_HOME:-$HOME/.local/state}/kindle-devkit/known_hosts
+KPM=/var/local/kmc/bin/kpm
+AUTH_KEYS=/mnt/us/jobman/ssh/etc/dropbear/authorized_keys
+
+die() { echo "kdev: $*" >&2; exit 1; }
+
+host() {
+    local h=${KDEV_HOST_OVERRIDE:-}
+    [[ -n $h ]] && { echo "$h"; return; }
+    [[ -n ${KINDLE_HOST:-} ]] || die "KINDLE_HOST is not set. Run: kdev config"
+    if [[ -n ${KINDLE_TS_HOST:-} ]] && ! timeout 3 bash -c ">/dev/tcp/$KINDLE_HOST/22" 2>/dev/null; then
+        echo "$KINDLE_TS_HOST"
+    else
+        echo "$KINDLE_HOST"
+    fi
+}
+
+ssh_opts() {
+    mkdir -p "$(dirname "$KNOWN")"
+    printf '%s\n' -o "UserKnownHostsFile=$KNOWN" -o StrictHostKeyChecking=accept-new \
+        -o ControlMaster=auto -o "ControlPath=$CTL" -o ControlPersist=10m \
+        -o ConnectTimeout=8 -o ServerAliveInterval=15 -o LogLevel=ERROR
+    [[ -f $KINDLE_KEY ]] && printf '%s\n' -i "$KINDLE_KEY"
+}
+
+k() {
+    # k CMD: run a shell command on the Kindle
+    local opts
+    mapfile -t opts < <(ssh_opts)
+    ssh "${opts[@]}" "$KINDLE_USER@$(host)" "$@"
+}
+
+cmd_help() {
+    cat <<'EOF'
+kdev - control a jailbroken Kindle from this computer
+
+Connection
+  kdev config              create the config file and show it
+  kdev setup-key           allow SSH login with your key (asks for the password once)
+  kdev ssh [CMD]           open a shell, or run CMD
+  kdev wait [SECONDS]      wait until the Kindle answers (default 300)
+  kdev status              awake mode, battery, power state, uptime, address
+
+Keep awake (needs the kindle-devkit package on the Kindle)
+  kdev awake on [30m|4h]   no screen saver, Wi-Fi and SSH stay up (default 4h)
+  kdev awake off           normal power saving
+  kdev install-devkit      build and install the kindle-devkit package
+
+Development
+  kdev screenshot [FILE]   save the screen as PNG (default kindle-<time>.png)
+  kdev push SRC DEST       copy a file or folder to the Kindle
+  kdev kpm-install DIR ID  install package ID from a KPM repository folder DIR
+  kdev launch ID ACTION    kpm launch ID ACTION
+  kdev rescan              make the library index new files
+  kdev home                show the home screen
+  kdev crashes             count app crashes (exit code 139) since boot
+  kdev log [N]             last N lines of the system log (default 40)
+EOF
+}
+
+cmd_config() {
+    if [[ ! -f $CONF ]]; then
+        mkdir -p "$(dirname "$CONF")"
+        cat >"$CONF" <<'EOF'
+# kindle-devkit configuration (shell syntax)
+KINDLE_HOST=192.0.2.17          # LAN address of the Kindle (Kindle: Settings > Wi-Fi)
+#KINDLE_TS_HOST=kindle          # optional: tailnet name, used when the LAN address fails
+#KINDLE_USER=root
+#KINDLE_KEY=$HOME/.ssh/id_ed25519
+EOF
+        echo "Created $CONF. Set KINDLE_HOST there."
+    fi
+    cat "$CONF"
+}
+
+cmd_setup_key() {
+    local pub=${KINDLE_KEY}.pub
+    [[ -f $pub ]] || die "no public key $pub (create one: ssh-keygen -t ed25519)"
+    echo "The Kindle asks once for the SSH password (Jobman default: kindle)."
+    local opts
+    mapfile -t opts < <(ssh_opts)
+    ssh "${opts[@]}" -o ControlMaster=no -o ControlPath=none -o PubkeyAuthentication=no \
+        "$KINDLE_USER@$(host)" \
+        "mkdir -p \"\$(dirname $AUTH_KEYS)\"; touch $AUTH_KEYS; grep -qxF '$(cat "$pub")' $AUTH_KEYS || echo '$(cat "$pub")' >> $AUTH_KEYS; echo key installed" <&0
+    k true && echo "Key login works."
+}
+
+cmd_wait() {
+    local limit=${1:-300} t=0
+    until timeout 3 bash -c ">/dev/tcp/$(host)/22" 2>/dev/null; do
+        (( t >= limit )) && die "no answer after ${limit}s"
+        sleep 3
+        t=$((t + 3))
+    done
+    echo "Kindle answers after ${t}s."
+}
+
+cmd_status() {
+    k "if [ -x $KPM ] && [ -d /mnt/us/kmc/kpm/packages/kindle-devkit ]; then $KPM launch kindle-devkit status 2>/dev/null; else echo 'awake=unknown (kindle-devkit not installed)'; fi
+       echo \"uptime=\$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)s\"
+       echo \"address=\$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \\([0-9.]*\\).*/\\1/p')\""
+}
+
+cmd_awake() {
+    case "${1:-}" in
+        on) k "$KPM launch kindle-devkit awake-on ${2:-4h} 2>/dev/null" ;;
+        off) k "$KPM launch kindle-devkit awake-off 2>/dev/null" ;;
+        *) die "usage: kdev awake on [30m|4h] | off" ;;
+    esac
+}
+
+cmd_screenshot() {
+    local out=${1:-kindle-$(date +%Y%m%d-%H%M%S).png} geo
+    geo=$(k 'cat /sys/class/graphics/fb0/virtual_size /sys/class/graphics/fb0/stride /sys/class/graphics/fb0/bits_per_pixel; head -n 1 /sys/class/graphics/fb0/modes' | tr '\n' ' ')
+    # shellcheck disable=SC2086
+    set -- $geo
+    local vw=${1%,*} stride=$2 bpp=$3 mode=${4:-}
+    local w=$vw h
+    [[ $mode =~ ([0-9]+)x([0-9]+) ]] && { w=${BASH_REMATCH[1]}; h=${BASH_REMATCH[2]}; }
+    [[ $bpp == 8 ]] || die "only 8-bit framebuffers are supported (this one: $bpp)"
+    k "head -c $((stride * h)) /dev/fb0" |
+        python3 -I -c '
+import sys
+from PIL import Image
+stride, w, h, out = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+raw = sys.stdin.buffer.read()
+Image.frombytes("L", (stride, h), raw[:stride * h]).crop((0, 0, w, h)).save(out)
+' "$stride" "$w" "$h" "$out"
+    echo "$out"
+}
+
+cmd_push() {
+    [[ $# -eq 2 ]] || die "usage: kdev push SRC DEST"
+    local src=$1 dest=$2
+    tar -C "$(dirname "$src")" -cf - "$(basename "$src")" | k "mkdir -p '$dest' && tar -xf - -C '$dest'"
+    echo "copied $src to $dest/$(basename "$src")"
+}
+
+cmd_kpm_install() {
+    [[ $# -eq 2 ]] || die "usage: kdev kpm-install REPO_DIR PACKAGE_ID"
+    local dir=$1 id=$2 name
+    [[ -f $dir/manifest.v2.json ]] || die "$dir has no manifest.v2.json"
+    name=$id-repo
+    tar -C "$dir" -cf - . | k "rm -rf /mnt/us/documents/$name && mkdir -p /mnt/us/documents/$name && tar -xf - -C /mnt/us/documents/$name"
+    k "$KPM list-repo 2>&1 | grep -q 'file:///mnt/us/documents/$name/manifest.v2.json' || $KPM add-repo file:///mnt/us/documents/$name/manifest.v2.json >/dev/null 2>&1
+       $KPM update >/dev/null 2>&1; $KPM -y install $id 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -n 4"
+}
+
+cmd_install_devkit() {
+    local here
+    here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+    sh "$here/tools/build.sh" >/dev/null
+    cmd_kpm_install "$here/dist/repo" kindle-devkit
+}
+
+case "${1:-help}" in
+    help|-h|--help) cmd_help ;;
+    config) cmd_config ;;
+    setup-key) cmd_setup_key ;;
+    ssh) shift; k "$@" ;;
+    wait) shift; cmd_wait "$@" ;;
+    status) cmd_status ;;
+    awake) shift; cmd_awake "$@" ;;
+    screenshot) shift; cmd_screenshot "$@" ;;
+    push) shift; cmd_push "$@" ;;
+    kpm-install) shift; cmd_kpm_install "$@" ;;
+    install-devkit) cmd_install_devkit ;;
+    launch) shift; [[ $# -ge 2 ]] || die "usage: kdev launch ID ACTION"; k "$KPM launch $* 2>/dev/null" ;;
+    rescan) k 'lipc-set-prop com.lab126.scanner doFullScan 1' ;;
+    home) k 'lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home' ;;
+    crashes) k 'grep -c "exitcode=139" /var/log/messages || true' ;;
+    log) shift; k "tail -n ${1:-40} /var/log/messages" ;;
+    *) die "unknown command $1 (kdev help)" ;;
+esac

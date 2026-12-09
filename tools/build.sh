@@ -1,0 +1,68 @@
+#!/bin/sh
+# tools/build.sh - build the KPM package and a KPM repository.
+#
+# Output in dist/:
+#   kindle-devkit_<version>.kpkg   gzip tar of package/, owner 0/0
+#   repo/manifest.v2.json             KPM repository with a relative URL
+#   repo/kindle-devkit_<version>.kpkg
+#
+# The archive is packed with numeric owner 0/0, so no user name of the build
+# machine ends up in it.
+
+set -eu
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+DIST=$REPO/dist
+PKG=$REPO/package
+
+VERSION=$(python3 -I -c 'import json,sys; print(".".join(str(x) for x in json.load(open(sys.argv[1]))["version"]))' "$PKG/manifest.json")
+NAME=kindle-devkit_$VERSION.kpkg
+
+rm -rf "$DIST"
+mkdir -p "$DIST/repo"
+
+# Pack. The file list is sorted and the times are fixed, so two builds of
+# the same tree give the same archive.
+tar --sort=name --owner=0 --group=0 --numeric-owner \
+    --mtime='2026-01-01 00:00:00Z' --mode='u+rwX,go+rX,go-w' \
+    -C "$PKG" -cf - . | gzip -n -9 >"$DIST/$NAME"
+
+# Check the archive: owner 0/0 only, and the hooks are present.
+if tar -tvzf "$DIST/$NAME" | awk '{print $2}' | grep -qv '^0/0$'; then
+    echo "error: archive has an owner other than 0/0" >&2
+    exit 1
+fi
+for f in ./manifest.json ./install.sh ./uninstall.sh ./launch.sh; do
+    tar -tzf "$DIST/$NAME" | grep -qx "$f" || { echo "error: $f missing" >&2; exit 1; }
+done
+
+cp "$DIST/$NAME" "$DIST/repo/$NAME"
+
+# Repository manifest, format of KPM manifest_version 2.
+python3 -I - "$PKG/manifest.json" "$NAME" "$DIST/repo/manifest.v2.json" <<'EOF'
+import json, sys
+pkg = json.load(open(sys.argv[1]))
+repo = {
+    "manifest_version": 2,
+    "id": "kindle-devkit-repo",
+    "name": "kindle-devkit",
+    "description": "Repository for the kindle-devkit package",
+    "packages": {
+        pkg["id"]: {
+            "name": pkg["name"],
+            "author": pkg["author"],
+            "description": pkg["description"],
+            "artifacts": [{
+                "url": sys.argv[2],
+                "version": pkg["version"],
+                "dependencies": pkg.get("dependencies", []),
+                "supported_platforms": pkg["supported_platforms"],
+            }],
+        }
+    },
+}
+json.dump(repo, open(sys.argv[3], "w"), indent=2)
+EOF
+
+echo "built $DIST/$NAME"
+tar -tvzf "$DIST/$NAME" | awk '{print $2, $6}'
