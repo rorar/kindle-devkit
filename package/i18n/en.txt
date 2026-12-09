@@ -5,7 +5,7 @@ _name=English
 _flag=gb
 
 # Messages of the scripts
-usage=usage: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | status
+usage=usage: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | status
 bad_duration=Bad duration: {1} (examples: 30m, 4h, inf, until 18:00)
 bad_time=Bad time of day: {1} (example: until 18:00)
 battery_too_low=Battery {1} % is below the battery guard of {2} %, and no charger is connected.
@@ -23,6 +23,13 @@ light_set=Light is at {1}. "light restore" brings back the level from before.
 light_restored=Light is back at {1}.
 light_nothing_to_restore=kindle-devkit did not change the light; nothing to restore.
 light_failed=Could not set the light (powerd has no flIntensity).
+
+bad_power=Unknown power action: {1} (ui, refresh, reboot or poweroff)
+power_busy=Another power action is already pending.
+power_ui=The user interface restarts in {1} s. Apps close; keep-awake, SSH and Tailscale keep running. The home screen takes about two minutes.
+power_refresh=The screen refreshes in {1} s.
+power_reboot=Keep-awake ends and the Kindle restarts in {1} s. SSH and Wi-Fi go away; switch SSH on again in Jobman afterwards.
+power_poweroff=Keep-awake ends and the Kindle shuts down in {1} s. SSH and Wi-Fi go away; press the power button to start it again.
 
 # App
 app.title=Kindle Devkit
@@ -96,3 +103,31 @@ app.infoTrademarks=“Kindle” and “Amazon” are trademarks of Amazon.com, I
 app.infoLicense=kindle-devkit {1} · MIT license · © 2026 rorar
 app.infoThirdParty=Third-party parts and licenses: NOTICE.md and THIRD_PARTY.md in the package folder kmc/kpm/packages/kindle-devkit on the USB storage.
 app.close=Close
+app.statusHead=Status
+app.powerTitle=Power
+app.powerUi=Restart user interface
+app.powerUiSub=Apps close. Keep-awake and Tailscale keep running.
+app.powerRefresh=Refresh screen
+app.powerRefreshSub=One black flash clears leftovers of old pictures.
+app.powerReboot=Restart
+app.powerRebootSub=Restarts the Kindle.
+app.powerOff=Shut down
+app.powerOffSub=Turns the Kindle off completely.
+app.uiTitle=Restart the user interface?
+app.uiText=This app and all other apps close. The home screen takes about two minutes to come back; until then the old picture stays on the screen.
+app.uiKeeps=Keep-awake, Wi-Fi, SSH and Tailscale keep running.
+app.uiButton=Restart
+app.rebootTitle=Restart the Kindle?
+app.offTitle=Shut down the Kindle?
+app.pwNet=SSH and Wi-Fi go away.
+app.pwAwake=Keep-awake ends; the light goes back to the level from before.
+app.pwJobman=After the start, switch SSH on again in Jobman on the Kindle. Nothing starts it by itself.
+app.pwPowerButton=To start the Kindle again, press its power button.
+app.rebootButton=Restart
+app.offConfirm=Shut down
+app.doingUi=The user interface restarts …
+app.doingReboot=The Kindle restarts …
+app.doingOff=The Kindle shuts down …
+app.doingHint=This starts in a few seconds.
+app.doingUiHint=This takes about two minutes. Until then this picture stays on the screen.
+app.errBusy=Another power action is already running.

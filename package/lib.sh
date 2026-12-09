@@ -32,6 +32,15 @@ LIGHT_USER=$RUN/light.user     # level the user had before kindle-devkit changed
 LIGHT_SET=$RUN/light.set       # level kindle-devkit set last
 LIGHT_DIMMED=$RUN/light.dimmed # while dimmed: the level before dimming
 TOUCH_FILE=$KT_ROOT/proc/interrupts
+# Power actions (launch.sh power): the pending action and the files of the
+# Kindle that the actions read.
+POWER_PID=$RUN/power.pid
+# Written by the Kindle's upstart job "shutdown" as soon as a reboot or
+# shutdown begins (/etc/upstart/shutdown.conf).
+SHUTDOWN_FLAG=$KT_ROOT/tmp/shutdown_in_progress
+# FBInk of KMC (KPM) and of libkh; either can refresh the screen.
+FBINK_PATHS="$KT_ROOT/var/local/kmc/bin/fbink $KT_ROOT/mnt/us/libkh/bin/fbink"
+FB_MODES=$KT_ROOT/sys/class/graphics/fb0/modes
 
 # light_level VALUE returns 0 for a whole number from 0 to 24.
 light_level() {
@@ -131,6 +140,13 @@ watcher_running() {
     [ "$_p" = starting ] && return 0
     case "$_p" in ""|*[!0-9]*) return 1 ;; esac
     kill -0 "$_p" 2>/dev/null
+}
+
+# power_pending returns 0 while a power action waits or runs.
+power_pending() {
+    _pp=$(cat "$POWER_PID" 2>/dev/null)
+    case "$_pp" in ""|*[!0-9]*) return 1 ;; esac
+    kill -0 "$_pp" 2>/dev/null
 }
 
 awake_on() {

@@ -12,6 +12,10 @@
 #   light?v=LEVEL          frontlight 0-24, or "restore"
 #   set?k=KEY&v=VALUE      KEY: lang, battery_min, light_awake,
 #                          light_dim_after, light_dim
+#   power?v=ACTION         ui, refresh, reboot or poweroff (launch.sh power).
+#                          Answers 202 at once; the action runs detached
+#                          after 1-3 s, so this answer goes out first.
+#                          409 busy while another power action is pending.
 
 PKG_DIR=${PKG_DIR:?}
 # shellcheck source=package/lib.sh
@@ -112,5 +116,15 @@ app_route() {
                 light_dim_after) [ "$(param v)" = off ] && light_undim ;;
             esac
             reply "200 OK" "$(status_json)" ;;
+        power)
+            _v=$(param v)
+            case "$_v" in ui|refresh|reboot|poweroff) ;; *) fail "400 Bad Request" "value" ;; esac
+            sh "$AK_LAUNCH" power "$_v" >/dev/null 2>&1
+            case $? in
+                0) log "app: power $_v"
+                   reply "202 Accepted" "{\"ok\":true,\"power\":$(json_str "$_v")}" ;;
+                4) fail "409 Conflict" "busy" ;;
+                *) fail "500 Internal Server Error" "power" ;;
+            esac ;;
     esac
 }

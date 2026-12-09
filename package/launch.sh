@@ -16,11 +16,22 @@
 #   light restore            back to the level from before kindle-devkit
 #                            changed the light
 #   light status             frontlight state as name=value lines
+#   power ui                 restart the user interface (lab126_gui; start it
+#                            if it is down). Apps close; keep-awake and other
+#                            programs such as Tailscale keep running.
+#   power refresh            full e-ink refresh of the screen (one flash)
+#   power reboot             end keep-awake, restore the light, restart the
+#                            Kindle
+#   power poweroff           end keep-awake, restore the light, shut the
+#                            Kindle down
+#                            Power actions run detached after a short delay
+#                            (1 s for refresh, else 3 s), so the caller (the
+#                            app, an SSH session) gets its answer first.
 #   status                   one name=value line per fact, for people and
 #                            scripts
 #
 # Internal: watch (the watcher), awake-pause and awake-resume (upgrade),
-# app-watch (the app session watcher).
+# app-watch (the app session watcher), power-run (a delayed power action).
 #
 # The battery guard (setting battery_min, default 15 %) ends every mode
 # when the battery falls below the threshold and no charger is connected.
@@ -147,6 +158,112 @@ do_light() {
     esac
 }
 
+# ---------------------------------------------------------------- power
+#
+# Commands, as found on a Paperwhite 4 with firmware 5.18.1:
+#   ui        upstart: "initctl restart lab126_gui", or "start" if it is
+#             down (the same as "kdev ui-restart").
+#   refresh   FBInk "-f -s": a flashing full-screen refresh of what is on
+#             the screen, without drawing anything. Without FBInk: eips -f.
+#   reboot    the powerd property deviceRestart, as the Kindle's own update
+#             job (ota-update.conf) does; powerd then runs "reboot". If no
+#             shutdown has begun after KDEV_POWER_WAIT seconds, plain
+#             "reboot". Both go through upstart's job "shutdown", which
+#             shows the Kindle's shutdown screen, stops the services and
+#             syncs the file systems.
+#   poweroff  "poweroff" without -f: upstart runs "shutdown -h -P now", the
+#             same job "shutdown" ends with "poweroff -f", like the
+#             Kindle's own shutdown on a critical battery.
+
+# do_power ACTION starts a power action, detached and delayed.
+# Exit codes: 2 unknown action, 4 another power action is pending.
+do_power() {
+    case "${1:-}" in
+        ui|refresh|reboot|poweroff) ;;
+        *) msg bad_power "${1:-}"; return 2 ;;
+    esac
+    if power_pending; then
+        msg power_busy
+        return 4
+    fi
+    _delay=${KDEV_POWER_DELAY:-3}
+    [ "$1" = refresh ] && _delay=${KDEV_REFRESH_DELAY:-1}
+    mkdir -p "$RUN"
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh "$AK_LAUNCH" power-run "$1" "$_delay" </dev/null >/dev/null 2>&1 &
+    else
+        sh "$AK_LAUNCH" power-run "$1" "$_delay" </dev/null >/dev/null 2>&1 &
+    fi
+    echo $! >"$POWER_PID"
+    log "power $1 in ${_delay}s"
+    case "$1" in
+        ui) msg power_ui "$_delay" ;;
+        refresh) msg power_refresh "$_delay" ;;
+        reboot) msg power_reboot "$_delay" ;;
+        poweroff) msg power_poweroff "$_delay" ;;
+    esac
+}
+
+# do_power_run ACTION DELAY: the detached part of do_power.
+do_power_run() {
+    # do_power wrote the PID of the background job; with a forking setsid
+    # that is not this process, so write our own.
+    echo $$ >"$POWER_PID"
+    _pd=${2:-3}
+    case "$_pd" in ""|*[!0-9]*) _pd=3 ;; esac
+    sleep "$_pd"
+    case "$1" in
+        ui) power_ui ;;
+        refresh) power_refresh ;;
+        reboot|poweroff) power_down "$1" ;;
+    esac
+    _prc=$?
+    rm -f "$POWER_PID"
+    return $_prc
+}
+
+power_ui() {
+    log "power ui: restarting lab126_gui"
+    sys initctl restart lab126_gui >/dev/null 2>&1 || sys initctl start lab126_gui >/dev/null 2>&1
+}
+
+# power_refresh flashes the whole screen once with its current content.
+power_refresh() {
+    for _fb in $FBINK_PATHS; do
+        [ -x "$_fb" ] || continue
+        "$_fb" -q -f -s >/dev/null 2>&1 && { log "power refresh: $_fb"; return 0; }
+    done
+    # eips needs the size: /sys/class/graphics/fb0/modes is "U:1072x1448p-0".
+    _wh=$(sed -n '1s/^[^:]*:\([0-9]*\)x\([0-9]*\).*/w=\1,h=\2/p' "$FB_MODES" 2>/dev/null)
+    [ -n "$_wh" ] || { log "power refresh: no fbink and no screen size"; return 1; }
+    log "power refresh: eips $_wh"
+    sys eips -s "$_wh" -f >/dev/null 2>&1
+}
+
+# power_down reboot|poweroff ends keep-awake like awake-off (the light comes
+# back to the user's level), then restarts or shuts down the Kindle.
+power_down() {
+    log "power $1: ending keep-awake"
+    do_awake_off >/dev/null
+    sync
+    if [ "$1" = poweroff ]; then
+        log "power poweroff"
+        sys poweroff >/dev/null 2>&1 || { log "power poweroff failed"; return 1; }
+        return 0
+    fi
+    log "power reboot: powerd deviceRestart"
+    sys lipc-set-prop com.lab126.powerd deviceRestart 1 >/dev/null 2>&1
+    _pw=0
+    while [ "$_pw" -lt "${KDEV_POWER_WAIT:-30}" ]; do
+        [ -e "$SHUTDOWN_FLAG" ] && return 0
+        sleep 1
+        _pw=$((_pw + 1))
+    done
+    [ -e "$SHUTDOWN_FLAG" ] && return 0
+    log "power reboot: no shutdown after ${_pw}s, running reboot"
+    sys reboot >/dev/null 2>&1 || { log "power reboot failed"; return 1; }
+}
+
 # do_watch keeps the mode alive and ends it at the deadline or when the
 # battery guard fires. It also dims the light after light_dim_after minutes
 # without a touch and brings it back on the next touch.
@@ -249,6 +366,8 @@ case "${1:-}" in
     awake-pause) do_awake_pause ;;
     awake-resume) do_awake_resume ;;
     light) shift; do_light "$@" ;;
+    power) do_power "${2:-}" ;;
+    power-run) do_power_run "${2:-}" "${3:-}" ;;
     status) do_status ;;
     watch) do_watch ;;
     *) msg usage; exit 2 ;;

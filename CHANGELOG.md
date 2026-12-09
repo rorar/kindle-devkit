@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.4.0] - 2026-12-09
+
+### Added
+
+- App: power button (power symbol, top right of the page, 100 x 100 px) with the menu "Power": **Restart user interface**, **Refresh screen**, **Restart**, **Shut down**, **Cancel**. Restart user interface, Restart and Shut down ask once more and name what happens: apps close (user interface); SSH and Wi-Fi go away, keep-awake ends and the light comes back, SSH must be switched on again in Jobman after the start, the power button starts a Kindle that was shut down. The confirm button sits below all rows of the menu.
+- `launch.sh power ui|refresh|reboot|poweroff`. The action runs detached (`setsid`) after 3 s (refresh: 1 s), so the caller gets its answer first; a second action while one is pending is refused (exit code 4). Reboot and poweroff end keep-awake like `awake-off` first, which brings the light back to the user's level.
+  - `ui`: `initctl restart lab126_gui`, or `start` if it is down.
+  - `refresh`: `fbink -q -f -s` (FBInk of KMC, else of libkh), else `eips -s w=W,h=H -f`.
+  - `reboot`: the powerd property `deviceRestart`, as the Kindle's update job does; plain `reboot` if no shutdown has begun after 30 s.
+  - `poweroff`: `poweroff` without `-f`, so upstart's job `shutdown` stops the services and syncs before it powers off.
+- App server action `power?v=ui|refresh|reboot|poweroff`: answers 202 at once, 400 for any other value, 409 `busy` while a power action is pending.
+- `kdev power ui|refresh|reboot|poweroff [-y]`. Reboot and poweroff ask "Really …? [y/N]" unless `-y` is given; `ui` works like `ui-restart` and asks before it restarts a running user interface. `kdev help` lists the commands.
+- Tests: launch and server validation of the power actions, the detached and delayed run with stand-ins for `reboot`, `poweroff`, `initctl`, `fbink` and `eips`, keep-awake end and light restore before the restart, the fallback to `reboot`, and the argument check and question of `kdev power`.
+
+### Changed
+
+- The app page has a header row: "Status" and the power button.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

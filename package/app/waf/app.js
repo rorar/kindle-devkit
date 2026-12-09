@@ -110,6 +110,7 @@
     function render() {
         var s = status, i, lines = [];
         AK.chrome(t("title"));
+        AK.setText("h-status", t("statusHead"));
         AK.setText("b-info", t("info"));
         if (!s) {
             AK.setText("state-text", t("lost"));
@@ -366,6 +367,82 @@
         AK.dialog(html, function () { AK.closeDialog(); });
     }
 
+    // ---------------------------------------------------------- power
+
+    // Power menu (button top right): restart the user interface, refresh
+    // the screen, restart or shut down the Kindle. Element ids d-pw-* are
+    // for AK_AUTOTEST.
+    function powerRow(a, label, sub) {
+        return AK.button(a, esc(label) + '<span class="psub">' + esc(sub) + "</span>", "prow", "d-pw-" + a);
+    }
+
+    function openPower() {
+        var html = '<div class="dtitle">' + esc(t("powerTitle")) + "</div>" +
+            powerRow("ui", t("powerUi"), t("powerUiSub")) +
+            powerRow("refresh", t("powerRefresh"), t("powerRefreshSub")) +
+            powerRow("reboot", t("powerReboot"), t("powerRebootSub")) +
+            powerRow("poweroff", t("powerOff"), t("powerOffSub")) +
+            AK.button("cancel", esc(t("cancel")), "cancel", "d-pw-cancel");
+        AK.dialog(html, function (a) {
+            if (a === "cancel") { AK.closeDialog(); return; }
+            if (a === "refresh") {
+                // The server waits a second, so the screen shows the page
+                // again (without the menu) when it flashes.
+                AK.closeDialog();
+                power("refresh");
+                return;
+            }
+            confirmPower(a);
+        });
+    }
+
+    // confirmPower(a) names what happens and asks once more. The text block
+    // has a fixed least height: the buttons sit below all rows of the menu,
+    // never where the finger tapped a moment ago.
+    function confirmPower(a) {
+        var lines, title, ok, html, i;
+        if (a === "ui") {
+            title = t("uiTitle");
+            ok = t("uiButton");
+            lines = [t("uiText"), t("uiKeeps")];
+        } else {
+            title = a === "reboot" ? t("rebootTitle") : t("offTitle");
+            ok = a === "reboot" ? t("rebootButton") : t("offConfirm");
+            lines = [t("pwNet"), t("pwAwake"), t("pwJobman")];
+            if (a === "poweroff") { lines.push(t("pwPowerButton")); }
+        }
+        html = '<div class="dtitle">' + esc(title) + '</div><div class="ptext">';
+        for (i = 0; i < lines.length; i++) { html += '<div class="dtext">' + esc(lines[i]) + "</div>"; }
+        html += "</div>" + AK.buttonPair(AK.button("no", esc(t("cancel")), "cancel", "d-pw-no"),
+                                         AK.button("yes", esc(ok), "danger", "d-pw-yes"));
+        AK.dialog(html, function (b) {
+            if (b === "yes") { power(a); } else { AK.closeDialog(); }
+        });
+    }
+
+    function doingText(a) {
+        if (a === "ui") { return t("doingUi"); }
+        if (a === "reboot") { return t("doingReboot"); }
+        return t("doingOff");
+    }
+
+    // power(a) asks the server for the action. It answers at once and runs
+    // the action a few seconds later.
+    function power(a) {
+        AK.api("power?v=" + a, function (data, code) {
+            if (data && data.ok) {
+                if (a === "refresh") { return; }
+                AK.dialog('<div class="dtitle">' + esc(doingText(a)) + "</div>" +
+                          '<div class="dtext">' + esc(a === "ui" ? t("doingUiHint") : t("doingHint")) + "</div>" +
+                          AK.button("close", esc(t("close")), "cancel", "d-pw-close"),
+                          function () { AK.closeDialog(); });
+                return;
+            }
+            AK.closeDialog();
+            flash(code === 409 ? t("errBusy") : t("errFailed"));
+        });
+    }
+
     // ---------------------------------------------------------- controls
 
     function bindPreset(p) {
@@ -376,6 +453,7 @@
     AK.bindPress("b-custom", openCustom);
     AK.bindPress("b-until", openUntil);
     AK.bindPress("b-info", openInfo);
+    AK.bindPress("b-power", openPower);
 
     AK.init({ appId: APP_ID, name: t("title"), icon: "icons/app.png", lostAfter: 10000,
               onShow: function () { render(); schedule(0); },

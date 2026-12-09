@@ -5,7 +5,7 @@ _name=Deutsch
 _flag=de
 
 # Messages of the scripts
-usage=Aufruf: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | status
+usage=Aufruf: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | status
 bad_duration=Ungültige Dauer: {1} (Beispiele: 30m, 4h, inf, until 18:00)
 bad_time=Ungültige Uhrzeit: {1} (Beispiel: until 18:00)
 battery_too_low=Akku {1} % liegt unter dem Akku-Schutz von {2} %, und kein Ladegerät ist angeschlossen.
@@ -23,6 +23,13 @@ light_set=Das Licht steht auf {1}. „light restore“ stellt die Helligkeit von
 light_restored=Das Licht steht wieder auf {1}.
 light_nothing_to_restore=kindle-devkit hat das Licht nicht verändert; nichts wiederherzustellen.
 light_failed=Das Licht ließ sich nicht einstellen (powerd kennt flIntensity nicht).
+
+bad_power=Unbekannte Aktion: {1} (ui, refresh, reboot oder poweroff)
+power_busy=Eine andere Aktion wartet schon.
+power_ui=Die Oberfläche startet in {1} s neu. Apps schließen sich; Wach-Modus, SSH und Tailscale laufen weiter. Der Startbildschirm braucht etwa zwei Minuten.
+power_refresh=Der Bildschirm wird in {1} s aufgefrischt.
+power_reboot=Der Wach-Modus endet, und der Kindle startet in {1} s neu. SSH und WLAN sind weg; schalte SSH danach in Jobman wieder ein.
+power_poweroff=Der Wach-Modus endet, und der Kindle schaltet sich in {1} s aus. SSH und WLAN sind weg; zum Einschalten den Ein-/Aus-Knopf drücken.
 
 # App
 app.title=Kindle Devkit
@@ -96,3 +103,31 @@ app.infoTrademarks=„Kindle“ und „Amazon“ sind Marken von Amazon.com, Inc
 app.infoLicense=kindle-devkit {1} · MIT-Lizenz · © 2026 rorar
 app.infoThirdParty=Teile Dritter und Lizenzen: NOTICE.md und THIRD_PARTY.md im Paketordner kmc/kpm/packages/kindle-devkit im USB-Speicher.
 app.close=Schließen
+app.statusHead=Status
+app.powerTitle=Ein/Aus
+app.powerUi=Oberfläche neu starten
+app.powerUiSub=Apps schließen sich. Wach-Modus und Tailscale laufen weiter.
+app.powerRefresh=Bildschirm auffrischen
+app.powerRefreshSub=Ein schwarzes Blinken entfernt Reste alter Bilder.
+app.powerReboot=Neustart
+app.powerRebootSub=Startet den Kindle neu.
+app.powerOff=Ausschalten
+app.powerOffSub=Schaltet den Kindle ganz aus.
+app.uiTitle=Oberfläche neu starten?
+app.uiText=Diese App und alle anderen Apps schließen sich. Der Startbildschirm braucht etwa zwei Minuten; bis dahin bleibt das alte Bild stehen.
+app.uiKeeps=Wach-Modus, WLAN, SSH und Tailscale laufen weiter.
+app.uiButton=Neu starten
+app.rebootTitle=Kindle neu starten?
+app.offTitle=Kindle ausschalten?
+app.pwNet=SSH und WLAN sind weg.
+app.pwAwake=Der Wach-Modus endet; das Licht kommt auf die Stufe von vorher zurück.
+app.pwJobman=Nach dem Start musst du SSH in Jobman auf dem Kindle wieder einschalten. Von selbst startet es nicht.
+app.pwPowerButton=Zum Einschalten drückst du den Ein-/Aus-Knopf des Kindle.
+app.rebootButton=Neu starten
+app.offConfirm=Ausschalten
+app.doingUi=Die Oberfläche startet neu …
+app.doingReboot=Der Kindle startet neu …
+app.doingOff=Der Kindle schaltet sich aus …
+app.doingHint=Das beginnt in wenigen Sekunden.
+app.doingUiHint=Das dauert etwa zwei Minuten. Bis dahin bleibt dieses Bild stehen.
+app.errBusy=Eine andere Aktion läuft schon.

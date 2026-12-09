@@ -11,9 +11,9 @@ Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ 
 | Teil | Wo | Aufgabe |
 | --- | --- | --- |
 | KPM-Paket `kindle-devkit` | `package/` | Wach-Modus auf dem Kindle: kein Bildschirmschoner, kein Ruhezustand |
-| App „Kindle Devkit“ | Bibliothek | Status und Bedienung des Wach-Modus, Akku-Schutz, Licht, Sprache |
+| App „Kindle Devkit“ | Bibliothek | Status und Bedienung des Wach-Modus, Akku-Schutz, Licht, Sprache, Ein/Aus-Menü |
 | Quick Actions | Bibliothek | **Dev: keep awake on (4 h)** und **Dev: keep awake off** |
-| `kdev` | `host/kdev` | Steuerung vom Computer per SSH: Wach-Modus, Status, Screenshot, Dateien kopieren, KPM-Pakete installieren, Bibliothek neu einlesen, Logs |
+| `kdev` | `host/kdev` | Steuerung vom Computer per SSH: Wach-Modus, Status, Ein/Aus, Screenshot, Dateien kopieren, KPM-Pakete installieren, Bibliothek neu einlesen, Logs |
 | App-Baukasten | `package/appkit/` | gemeinsamer Teil für Kindle-Apps, siehe [docs/appkit.md](docs/appkit.md) |
 
 ## Die App „Kindle Devkit“
@@ -30,10 +30,36 @@ Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ 
 - **Dimmen ohne Berührung:** Aus, 1, 5 oder 15 min. Nach dieser Zeit ohne Berührung geht das Licht auf die Stufe **Dimmen auf** (Standard: aus); die nächste Berührung holt es zurück.
 - **Sprache:** Deutsch oder Englisch, Standard wie der Kindle.
 - **Über** (unten): inoffizieller Hinweis, Marken, MIT-Lizenz und Version.
+- **Ein/Aus** (Knopf mit dem Ein/Aus-Symbol oben rechts): siehe [Ein/Aus](#einaus).
 
 Beim Öffnen zeigt die App das App-Symbol mit drei wachsenden Punkten, bis der Kindle den ersten Status liefert. „Keine Verbindung“ erscheint erst, wenn nach 10 Sekunden keine Antwort kam oder der Server später nicht mehr antwortet. Die Seite folgt beim Wischen dem Finger; ein Knopf löst erst beim Loslassen aus und nur, wenn der Finger nicht gewischt hat.
 
 Der Wach-Modus läuft unabhängig von der App weiter, auch wenn du sie schließt. „Unendlich“ endet nur durch **Ausschalten**, den Akku-Schutz oder einen Neustart des Kindle. Jeder Neustart beendet den Wach-Modus.
+
+### Ein/Aus
+
+Der Knopf oben rechts öffnet das Menü **Ein/Aus**:
+
+- **Oberfläche neu starten:** startet die Kindle-Oberfläche (`lab126_gui`) neu, wie `kdev ui-restart --force`. Alle Apps schließen sich; Wach-Modus, WLAN, SSH und Tailscale laufen weiter. Der Startbildschirm braucht etwa zwei Minuten, bis dahin bleibt das alte Bild stehen.
+- **Bildschirm auffrischen:** ein volles Auffrischen des E-Ink-Bildschirms (einmal schwarz blinken) mit FBInk von KMC (`/var/local/kmc/bin/fbink -f -s`), sonst mit `eips`. Es entfernt Reste alter Bilder; der Inhalt bleibt.
+- **Neustart:** startet den Kindle neu.
+- **Ausschalten:** schaltet den Kindle ganz aus. Zum Einschalten den Ein-/Aus-Knopf drücken.
+- **Abbrechen.**
+
+**Oberfläche neu starten**, **Neustart** und **Ausschalten** fragen noch einmal nach und nennen die Folgen. Der Knopf zum Bestätigen liegt unter allen Zeilen des Menüs, nie dort, wo du gerade getippt hast. Vor Neustart und Ausschalten beendet kindle-devkit den Wach-Modus wie **Ausschalten** des Wach-Modus und stellt das Licht auf die Stufe von vorher zurück. Die Aktion beginnt 3 Sekunden nach der Antwort an die App (Bildschirm auffrischen: 1 Sekunde).
+
+Danach sind SSH und WLAN weg. Jobman startet seinen SSH-Server nicht von selbst: Nach jedem Start musst du SSH in Jobman auf dem Kindle wieder einschalten. Der Systemdienst `sshd` des Kindle startet keinen SSH-Server, weil sein Programm `/usr/local/sbin/dropbear` fehlt.
+
+So macht es der Kindle (Paperwhite 4, Firmware 5.18.1):
+
+| Aktion | Befehl |
+| --- | --- |
+| Oberfläche | `initctl restart lab126_gui`, oder `start`, wenn sie nicht läuft |
+| Auffrischen | `fbink -q -f -s` (FBInk von KMC oder libkh); ohne FBInk `eips -s w=…,h=… -f` |
+| Neustart | die powerd-Eigenschaft `deviceRestart` (so startet das Update-Programm des Kindle neu, `ota-update.conf`); hat nach 30 Sekunden kein Herunterfahren begonnen, `reboot` |
+| Ausschalten | `poweroff` ohne `-f`: upstart führt `shutdown -h -P now` aus |
+
+Neustart und Ausschalten laufen damit über den upstart-Job `shutdown` des Kindle: Er zeigt das Bild zum Herunterfahren, beendet die Dienste, schreibt die Dateisysteme fertig und endet mit `reboot -f` oder `poweroff -f` (wie beim Abschalten mit leerem Akku).
 
 ## Einrichten
 
@@ -69,12 +95,16 @@ kdev awake off              # wieder Energie sparen
 kdev light 5                # Licht auf Stufe 5 (0 bis 24, oder off)
 kdev light restore          # Licht wie vor der Änderung durch kindle-devkit
 kdev light status           # Licht, gemerkte Stufe, Dimm-Einstellungen
+kdev power refresh         # Bildschirm einmal voll auffrischen
+kdev power ui              # Oberfläche neu starten (fragt, wenn sie läuft)
+kdev power reboot          # Kindle neu starten (fragt „Really? [y/N]“)
+kdev power poweroff -y     # Kindle ausschalten, ohne zu fragen
 kdev help                   # alle Befehle
 ```
 
 `kdev status` gibt eine Zeile `name=wert` pro Angabe aus, zum Beispiel `awake=on`, `awake_mode=timed` oder `infinite`, `awake_left_min=95` oder `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. Nach dem Ende eines Wach-Modus steht dort `awake_ended=time`, `battery` oder `off`. Zum Licht: `light=15`, `light_max=24`, `light_user=15` (die gemerkte Stufe, nur wenn kindle-devkit das Licht verändert hat), `light_dimmed=true` oder `false`, `light_awake`, `light_dim_after`, `light_dim` und `touch_detect=true` (der Kindle meldet Berührungen).
 
-Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status` und `status`.
+Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff` und `status`.
 
 ## Einstellungen
 
@@ -129,7 +159,7 @@ Zeigt der Kindle eine App ohne Titelleiste oder keinen Startbildschirm, ist oft 
    ```sh
    kdev ui-restart
    ```
-   Der Befehl prüft vorher und nachher. Läuft alles, tut er nichts. `--force` startet die Oberfläche trotzdem neu.
+   Der Befehl prüft vorher und nachher. Läuft alles, tut er nichts. `--force` startet die Oberfläche trotzdem neu. `kdev power ui` macht dasselbe über das Paket und fragt, bevor es eine laufende Oberfläche neu startet.
 
 Laufende Programme wie Tailscale laufen dabei weiter.
 
@@ -140,6 +170,7 @@ Laufende Programme wie Tailscale laufen dabei weiter.
 - `kdev screenshot` braucht `python3` mit Pillow und einen Framebuffer mit 8 Bit, wie beim Paperwhite 4.
 - Der Wach-Modus nutzt die Eigenschaft `preventScreenSaver` des Kindle-Dienstes `powerd`. Getestet auf einem Paperwhite 4 mit Firmware 5.18.1.
 - Die Berührung, die gedimmtes Licht zurückholt, wirkt auch auf dem Bildschirm, zum Beispiel auf einen Knopf der App.
+- **Neustart** und **Ausschalten** sind am Code des Kindle (upstart, powerd) und mit Stand-ins in den Tests geprüft, aber nicht auf dem Gerät ausgelöst worden. **Oberfläche neu starten** und **Bildschirm auffrischen** sind auf einem Paperwhite 4 geprüft.
 - Die Erkennung von Berührungen ist nur auf dem Paperwhite 4 geprüft. Andere Kindle-Modelle haben andere Touch-Controller; ihre Namen sind geraten (`cyttsp`, `zforce`, `elan`, `goodix`).
 
 ## Tests

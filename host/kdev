@@ -85,6 +85,18 @@ Frontlight (needs the kindle-devkit package on the Kindle)
   The app sets the light while keep-awake runs, dims it after some minutes
   without a touch, and brings back the level from before when the mode ends.
 
+Power (needs the kindle-devkit package on the Kindle; also in the app, button
+top right)
+  kdev power ui [-y]       restart the user interface like "ui-restart": start
+                           it if it is down; if it runs, ask first (-y: don't
+                           ask). Apps close; keep-awake, SSH and Tailscale stay.
+  kdev power refresh       full e-ink refresh of the screen (one flash)
+  kdev power reboot [-y]   end keep-awake, restore the light, restart the Kindle.
+                           Asks "Really? [y/N]" unless -y is given. SSH and
+                           Wi-Fi go away; switch SSH on again in Jobman after.
+  kdev power poweroff [-y] the same, but shut the Kindle down; the power button
+                           starts it again
+
 Development
   kdev screenshot [FILE]   save the screen as PNG (default kindle-<time>.png)
   kdev push SRC DEST       copy a file or folder to the Kindle
@@ -261,6 +273,56 @@ cmd_ui_restart() {
     cmd_checkup
 }
 
+# confirm QUESTION: asks on the terminal; fails unless the answer is y or yes.
+confirm() {
+    local answer=""
+    read -r -p "$1 [y/N] " answer || true
+    [[ $answer =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Not confirmed. Nothing done." >&2; return 1; }
+}
+
+# ui_wait_check SECONDS: wait SECONDS, then until framework runs (at most
+# 120 s), give the home screen 15 s, then check.
+ui_wait_check() {
+    local t=0
+    sleep "$1"
+    until grep -q start/running <<<"$(k 'initctl status framework' 2>/dev/null)"; do
+        (( t >= 120 )) && { echo "framework did not start within 120 s"; break; }
+        sleep 5
+        t=$((t + 5))
+    done
+    sleep 15
+    echo "== checkup after"
+    cmd_checkup
+}
+
+# cmd_power ui|refresh|reboot|poweroff [-y]: the power actions of
+# "launch.sh power". The Kindle answers first and acts a few seconds later.
+cmd_power() {
+    local usage="usage: kdev power ui|refresh|reboot|poweroff [-y]" action="" yes=0 a
+    for a in "$@"; do
+        case $a in
+            -y|--yes) yes=1 ;;
+            ui|refresh|reboot|poweroff) [[ -z $action ]] || die "$usage"; action=$a ;;
+            *) die "$usage" ;;
+        esac
+    done
+    [[ -n $action ]] || die "$usage"
+    case $action in
+        reboot)
+            (( yes )) || confirm "Really restart the Kindle? Keep-awake ends, SSH and Wi-Fi go away, and SSH must be switched on again in Jobman afterwards." || exit 1 ;;
+        poweroff)
+            (( yes )) || confirm "Really shut the Kindle down? Keep-awake ends, SSH and Wi-Fi go away; only the power button starts it again." || exit 1 ;;
+        ui)
+            echo "== checkup before"
+            if cmd_checkup && (( ! yes )); then
+                confirm "The user interface runs. Restart it anyway? Apps close; keep-awake, SSH and Tailscale keep running." || exit 1
+            fi ;;
+    esac
+    k "$KPM launch kindle-devkit power $action 2>/dev/null"
+    [[ $action == ui ]] && ui_wait_check 8
+    return 0
+}
+
 cmd_install_devkit() {
     local here
     here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -277,6 +339,7 @@ case "${1:-help}" in
     status) cmd_status ;;
     awake) shift; cmd_awake "$@" ;;
     light) shift; cmd_light "$@" ;;
+    power) shift; cmd_power "$@" ;;
     screenshot) shift; cmd_screenshot "$@" ;;
     push) shift; cmd_push "$@" ;;
     kpm-install) shift; cmd_kpm_install "$@" ;;

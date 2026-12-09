@@ -35,6 +35,8 @@ setup() {
 echo "lipc-set-prop $*" >>"$STATE/calls"
 [ "$2" = preventScreenSaver ] && echo "$3" >"$STATE/prevent"
 [ "$2" = flIntensity ] && echo "$3" >"$STATE/fl"
+# A Kindle whose powerd restarts: upstart's shutdown job writes this flag.
+[ "$2" = deviceRestart ] && [ -f "$STATE/restart_works" ] && echo shutdown >"$KT_ROOT/tmp/shutdown_in_progress"
 exit 0
 EOS
     cat >"$R/stubs/lipc-get-prop" <<'EOS'
@@ -343,7 +345,7 @@ WAF=$R/var/local/mesquite/kindle-devkit
 check "install.sh ends with 0" '[ "$rc" = 0 ]'
 check "install copies the app entry and the quick actions" '[ -f "$R/mnt/us/documents/kdev-app.sh" ] && [ -f "$R/mnt/us/documents/kdev-awake-on.sh" ] && [ -f "$R/mnt/us/documents/kdev-awake-off.sh" ]'
 check "install creates the settings file" 'grep -qx "battery_min=15" "$R/mnt/us/kindle-devkit/settings.txt"'
-check "install puts page, kit and texts into the WAF folder" '[ -f "$WAF/index.html" ] && [ -f "$WAF/appkit.js" ] && [ -f "$WAF/icons/state-inf.svg" ] && [ -f "$WAF/icons/state-ok.svg" ] && grep -q "var AK_I18N" "$WAF/i18n.js"'
+check "install puts page, kit and texts into the WAF folder" '[ -f "$WAF/index.html" ] && [ -f "$WAF/appkit.js" ] && [ -f "$WAF/icons/state-inf.svg" ] && [ -f "$WAF/icons/power.svg" ] && [ -f "$WAF/icons/state-ok.svg" ] && grep -q "var AK_I18N" "$WAF/i18n.js"'
 check "install registers the app with its own id" 'tr "\n" " " <"$STATE/calls" | grep -q "sqlite3 [^ ]*/var/local/appreg.db PRAGMA busy_timeout=3000;.*VALUES(.io.github.rorar.kindledevkit.,.command.,./usr/bin/mesquite -l io.github.rorar.kindledevkit -c file:///var/local/mesquite/kindle-devkit/.)"'
 check "install asks the library to rescan" 'grep -q "lipc-set-prop com.lab126.scanner doFullScan 1" "$STATE/calls"'
 if command -v node >/dev/null 2>&1; then
@@ -397,7 +399,7 @@ body() { req "$@" | tail -n 1; }
 T="t=$AK_TOKEN"
 check "status with token answers 200" '[ "$(code "/api/status?$T")" = 200 ]'
 body "/api/status?$T" >"$R/status.json"
-check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.3.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
+check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.4.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
 if command -v python3 >/dev/null 2>&1; then
     check "status parses as JSON" 'python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" "$R/status.json"'
 fi
@@ -480,6 +482,123 @@ check "job_fields shows the result" 'AK_API=$R/api-jobs.sh body "/api/jobs?$T" |
 check "the test API does not know the app actions" '[ "$(AK_API=$R/api-jobs.sh code "/api/status?$T")" = 404 ]'
 unset AK_TOKEN AK_PORT AK_API
 
+# ---------------------------------------------------------------- power
+
+setup power
+# Stand-ins: reboot, poweroff, initctl and eips only write down their call.
+for c in reboot poweroff initctl eips; do
+    printf '#!/bin/sh\necho "%s $*" >>"$STATE/calls"\n' "$c" >"$R/stubs/$c"
+done
+mkdir -p "$R/var/local/kmc/bin" "$R/mnt/us/kindle-devkit"
+printf '#!/bin/sh\necho "fbink $*" >>"$STATE/calls"\n' >"$R/var/local/kmc/bin/fbink"
+chmod 755 "$R/stubs/"* "$R/var/local/kmc/bin/fbink"
+export KDEV_POWER_DELAY=2 KDEV_REFRESH_DELAY=1 KDEV_POWER_WAIT=2
+# power_wait waits until the pending power action has finished.
+power_wait() { _n=0; while lib power_pending && [ "$_n" -lt 20 ]; do sleep 1; _n=$((_n + 1)); done; }
+# line_of TEXT: line number of the first call that contains TEXT (or 9999).
+line_of() { _l=$(grep -n "$1" "$STATE/calls" | head -n 1 | cut -d: -f1); echo "${_l:-9999}"; }
+sid_of() { awk '{print $6}' "/proc/$1/stat" 2>/dev/null; }
+pw_fl_is() { [ "$(cat "$STATE/fl" 2>/dev/null || echo 15)" = "$1" ]; }
+
+check "power with an unknown action is refused" '[ "$($L power bogus >"$R/out"; echo $?)" = 2 ] && grep -q "Unknown power action" "$R/out"'
+check "power without an action is refused" '[ "$($L power >/dev/null; echo $?)" = 2 ]'
+check "power with shell characters is refused" '[ "$($L power "reboot;id" >/dev/null; echo $?)" = 2 ] && [ "$($L power REBOOT >/dev/null; echo $?)" = 2 ]'
+check "refused power actions run nothing" '[ ! -f "$STATE/calls" ] || ! grep -q "reboot\|poweroff\|initctl\|deviceRestart" "$STATE/calls"'
+
+# reboot: keep-awake ends and the light comes back first
+echo 15 >"$STATE/fl"
+echo "light_awake=off" >"$SETTINGS"
+$L awake-on inf >/dev/null
+: >"$STATE/calls"
+$L power reboot >"$R/out"
+rc=$?
+PW_PID=$(cat "$RUNDIR/power.pid" 2>/dev/null)
+check "power reboot answers at once" '[ "$rc" = 0 ] && grep -q "restarts in 2 s" "$R/out"'
+check "power reboot waits before it acts" '! grep -q "deviceRestart\|^reboot" "$STATE/calls" && prevent_is 1 && pw_fl_is 0'
+check "a second power action while one is pending is refused" '[ "$($L power poweroff >"$R/out"; echo $?)" = 4 ] && grep -q "already pending" "$R/out"'
+if [ -r "/proc/$$/stat" ]; then
+    check "the power action runs detached in its own session" '[ -n "$(sid_of "$PW_PID")" ] && [ "$(sid_of "$PW_PID")" != "$(sid_of $$)" ]'
+fi
+power_wait
+check "power reboot ends keep-awake" 'prevent_is 0 && $L status | grep -qx "awake=off" && [ ! -f "$RUNDIR/watch.pid" ]'
+check "power reboot brings back the light" 'pw_fl_is 15 && [ ! -f "$RUNDIR/light.user" ]'
+check "power reboot asks powerd to restart the Kindle" 'grep -q "lipc-set-prop com.lab126.powerd deviceRestart 1" "$STATE/calls"'
+check "keep-awake ends and the light comes back before the restart" '[ "$(line_of "preventScreenSaver 0")" -lt "$(line_of deviceRestart)" ] && [ "$(line_of "flIntensity 15")" -lt "$(line_of deviceRestart)" ]'
+check "without a shutdown after the wait, plain reboot follows" '[ "$(line_of deviceRestart)" -lt "$(line_of "^reboot")" ] && ! grep -q "^poweroff" "$STATE/calls"'
+check "the finished power action leaves no pending state" '[ ! -f "$RUNDIR/power.pid" ]'
+
+touch "$STATE/restart_works"
+: >"$STATE/calls"
+$L power reboot >/dev/null
+power_wait
+check "when powerd starts the shutdown, no second reboot follows" 'grep -q deviceRestart "$STATE/calls" && ! grep -q "^reboot" "$STATE/calls"'
+rm -f "$STATE/restart_works" "$R/tmp/shutdown_in_progress"
+
+# poweroff
+echo 15 >"$STATE/fl"
+$L awake-on 1h >/dev/null
+: >"$STATE/calls"
+$L power poweroff >"$R/out"
+check "power poweroff answers at once" 'grep -q "shuts down in 2 s" "$R/out" && ! grep -q "^poweroff" "$STATE/calls" && prevent_is 1'
+power_wait
+check "power poweroff ends keep-awake and restores the light first" 'prevent_is 0 && pw_fl_is 15 && [ "$(line_of "preventScreenSaver 0")" -lt "$(line_of "^poweroff")" ] && [ "$(line_of "flIntensity 15")" -lt "$(line_of "^poweroff")" ]'
+check "power poweroff runs poweroff, not reboot" 'grep -q "^poweroff" "$STATE/calls" && ! grep -q "^reboot\|deviceRestart" "$STATE/calls"'
+
+# user interface and screen: keep-awake stays
+rm -f "$SETTINGS"
+$L awake-on inf >/dev/null
+: >"$STATE/calls"
+$L power ui >"$R/out"
+power_wait
+check "power ui restarts lab126_gui" 'grep -q "restarts in 2 s" "$R/out" && grep -qx "initctl restart lab126_gui" "$STATE/calls"'
+check "power ui keeps keep-awake running" 'prevent_is 1 && $L status | grep -qx "awake=on" && ! grep -q "^reboot\|^poweroff\|deviceRestart" "$STATE/calls"'
+: >"$STATE/calls"
+$L power refresh >"$R/out"
+power_wait
+check "power refresh flashes the screen with fbink" 'grep -q "refreshes in 1 s" "$R/out" && grep -qx "fbink -q -f -s" "$STATE/calls"'
+check "power refresh keeps keep-awake running" 'prevent_is 1 && $L status | grep -qx "awake=on"'
+rm -f "$R/var/local/kmc/bin/fbink"
+mkdir -p "$R/sys/class/graphics/fb0"
+echo "U:1072x1448p-0" >"$R/sys/class/graphics/fb0/modes"
+: >"$STATE/calls"
+$L power refresh >/dev/null
+power_wait
+check "without fbink, power refresh uses eips with the screen size" 'grep -qx "eips -s w=1072,h=1448 -f" "$STATE/calls"'
+$L awake-off >/dev/null
+
+# the app server
+export AK_TOKEN=0123456789abcdef AK_PORT=45000 AK_API="$PKG_DIR/app/api.sh"
+SERVER=$PKG_DIR/appkit/server.sh
+T="t=$AK_TOKEN"
+: >"$STATE/calls"
+check "power with an unknown value is refused" '[ "$(code "/api/power?v=bogus&$T")" = 400 ] && [ "$(code "/api/power?v=REBOOT&$T")" = 400 ] && [ "$(code "/api/power?v=halt&$T")" = 400 ]'
+check "power without a value is refused" '[ "$(code "/api/power?$T")" = 400 ] && [ "$(code "/api/power?v=&$T")" = 400 ]'
+check "power with shell characters is refused" '[ "$(code "/api/power?v=reboot;id&$T")" = 400 ] && [ "$(code "/api/power?v=\$(reboot)&$T")" = 400 ]'
+check "power without the token is refused" '[ "$(code "/api/power?v=reboot")" = 403 ] && [ "$(code "/api/power?v=reboot" "Origin: http://evil.example")" = 403 ]'
+check "refused power requests run nothing" '[ ! -f "$RUNDIR/power.pid" ] && ! grep -q "reboot\|poweroff\|deviceRestart" "$STATE/calls"'
+$L awake-on inf >/dev/null
+: >"$STATE/calls"
+req "/api/power?v=reboot&$T" >"$R/resp"
+check "power?v=reboot answers 202 before anything happens" 'head -n 1 "$R/resp" | grep -q "^HTTP/1.0 202" && tail -n 1 "$R/resp" | grep -qx "{\"ok\":true,\"power\":\"reboot\"}" && ! grep -q "deviceRestart\|^reboot" "$STATE/calls" && prevent_is 1'
+check "a second power request while one is pending answers 409 busy" '[ "$(code "/api/power?v=poweroff&$T")" = 409 ] && body "/api/power?v=ui&$T" | grep -q "\"error\":\"busy\""'
+power_wait
+check "the reboot of the app ends keep-awake, then restarts" 'prevent_is 0 && [ "$(line_of "preventScreenSaver 0")" -lt "$(line_of deviceRestart)" ] && grep -q "^reboot" "$STATE/calls"'
+check "power?v=refresh and power?v=ui answer 202" '[ "$(code "/api/power?v=refresh&$T")" = 202 ] && power_wait && [ "$(code "/api/power?v=ui&$T")" = 202 ]'
+power_wait
+unset AK_TOKEN AK_PORT AK_API KDEV_POWER_DELAY KDEV_REFRESH_DELAY KDEV_POWER_WAIT
+
+# kdev on the computer (bash): the arguments are checked and reboot and
+# poweroff ask first, all before kdev connects to a Kindle.
+if command -v bash >/dev/null 2>&1 && env -u KINDLE_HOST true 2>/dev/null; then
+    KD="env -u KINDLE_HOST -u KINDLE_TS_HOST -u KDEV_HOST_OVERRIDE KDEV_CONFIG=$R/no-config bash $REPO/host/kdev"
+    check "kdev power refuses an unknown action" '$KD power halt 2>&1 | grep -q "usage: kdev power" && $KD power 2>&1 | grep -q "usage: kdev power" && $KD power reboot ui 2>&1 | grep -q "usage: kdev power"'
+    check "kdev power reboot stops without a yes" 'out=$(echo n | $KD power reboot 2>&1); [ $? = 1 ] && echo "$out" | grep -q "Not confirmed" && ! echo "$out" | grep -q KINDLE_HOST'
+    check "kdev power poweroff stops when nobody answers" 'out=$($KD power poweroff </dev/null 2>&1); [ $? = 1 ] && echo "$out" | grep -q "Not confirmed"'
+    check "kdev power reboot -y and a yes go on to the Kindle" '$KD power reboot -y 2>&1 | grep -q "KINDLE_HOST is not set" && echo y | $KD power poweroff 2>&1 | grep -q "KINDLE_HOST is not set"'
+    check "kdev power refresh does not ask" '$KD power refresh </dev/null 2>&1 | grep -q "KINDLE_HOST is not set"'
+    check "kdev help lists the power commands" '$KD help | grep -q "kdev power reboot \[-y\]" && $KD help | grep -q "kdev power poweroff"'
+fi
+
 # ---------------------------------------------------------------- app session
 
 setup app
@@ -532,6 +651,7 @@ fi
 check "the app icon of the page is the icon of the library entry" '[ "$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$REPO/package/scriptlets/kdev-app.sh")" = "$(base64 <"$REPO/package/app/waf/icons/app.png" | tr -d "\n")" ]'
 # ES5 only: no arrow functions, let/const, template strings or classes.
 check "the page scripts use ES5 only" '! grep -nE "=>|\blet |\bconst |\`|^\s*class " "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js"'
+check "the page has the power button with its icon, bound with bindPress" 'grep -q "<button id=\"b-power\" class=\"power\" type=\"button\"><img class=\"picon\" src=\"icons/power.svg\"" "$REPO/package/app/waf/index.html" && grep -q "AK.bindPress(\"b-power\", openPower)" "$REPO/package/app/waf/app.js"'
 check "config.xml has no kindle:gestures block" '! grep -q "<kindle:gestures" "$REPO/package/app/waf/config.xml"'
 check "buttons are never disabled" '! grep -n "disabled" "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js" | grep -v "^[^:]*:[0-9]*: *//\|never \"disabled\""'
 check "the scriptlet opens the app with kpm" 'grep -qx "/var/local/kmc/bin/kpm launch kindle-devkit app 2>/dev/null" "$REPO/package/scriptlets/kdev-app.sh"'
