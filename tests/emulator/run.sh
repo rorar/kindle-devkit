@@ -98,6 +98,7 @@ sc_env() {
     info "KPM in the guest: ${GUEST_KPM:-unknown}; scenarios install from $(dk_repo)"
     check "KPM present (jailbreak)" "test -x $KPM"
     check "/mnt/us executable (jailbreak)" 'grep " /mnt/us " /proc/mounts | grep -qv noexec'
+    vm_ssh 'grep " /mnt/us " /proc/mounts | grep -qv noexec' || fact jailbreak "incomplete: /mnt/us is noexec"
     check "sh_integration launcher present" 'test -x /var/local/kmc/bin/sh_integration_launcher'
     check "guest has no Internet (restrict=on)" '! curl -s -m 5 -o /dev/null https://github.com/'
 }

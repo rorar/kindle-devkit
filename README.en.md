@@ -240,7 +240,7 @@ Emulator tests run the package on emulated Kindles with Amazon's firmware and a 
 
 ```sh
 tests/emulator/setup.sh     # once, about 20 min
-tests/emulator/run.sh       # about 10 min, exit 0 = all passed
+tests/emulator/run.sh       # about 12 min, exit 0 = all passed
 ```
 
 Requirements, scenarios and the firmware matrix: `tests/emulator/README.md`.

@@ -238,15 +238,21 @@ def cmd_pin(args):
 # ---------------------------------------------------------------- run
 
 def package_state():
-    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=12", "HEAD"],
-                          capture_output=True, text=True, check=True).stdout.strip()
+    """What a result belongs to: the git trees of package/ and tools/ (so a
+    commit that only changes tests or docs keeps the results), plus a hash
+    of uncommitted changes there."""
+    trees = []
+    for d in ("package", "tools"):
+        trees.append(subprocess.run(["git", "-C", str(REPO), "rev-parse", f"HEAD:{d}"],
+                                    capture_output=True, text=True).stdout.strip())
+    state = hashlib.sha256(" ".join(trees).encode()).hexdigest()[:12]
     diff = subprocess.run(["git", "-C", str(REPO), "diff", "HEAD", "--", "package", "tools"],
                           capture_output=True, text=True).stdout
-    new = subprocess.run(["git", "-C", str(REPO), "ls-files", "--others", "--exclude-standard", "package"],
+    new = subprocess.run(["git", "-C", str(REPO), "ls-files", "--others", "--exclude-standard", "package", "tools"],
                          capture_output=True, text=True).stdout
     if diff or new:
-        return head + "+" + hashlib.sha256((diff + new).encode()).hexdigest()[:8]
-    return head
+        return state + "+" + hashlib.sha256((diff + new).encode()).hexdigest()[:8]
+    return state
 
 
 def done_keys(state):
@@ -321,9 +327,12 @@ def run_row(row, state, keep, lock_note):
     facts = parse_facts(run_dir / key / "facts.txt")
     if infra or not lines:
         status, detail = "ERROR", "infra: " + ("; ".join(infra) or "run.sh gave no summary")
+    elif facts.get("jailbreak", "").startswith("incomplete"):
+        # The jailbreak does not work on this firmware in the emulator.
+        status, detail = "SKIP", "no working jailbreak in the emulator (" + facts["jailbreak"] + "); " + " ".join(scen)
     else:
         status, detail = ("PASS" if rc == 0 else "FAIL"), " ".join(scen)
-    res.update(status=status, scenarios=detail if status == "ERROR" else " ".join(scen),
+    res.update(status=status, scenarios=detail if status in ("ERROR", "SKIP") else " ".join(scen),
                kernel=facts.get("kernel", ""), tun_reason=facts.get("tun_reason", ""),
                kpm=facts.get("kpm", ""), seconds=int(time.time() - t0), log=str(run_dir))
     record(res)

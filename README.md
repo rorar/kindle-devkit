@@ -240,7 +240,7 @@ Emulator-Tests führen das Paket auf emulierten Kindles mit Amazons Firmware und
 
 ```sh
 tests/emulator/setup.sh     # einmal, etwa 20 min
-tests/emulator/run.sh       # etwa 10 min, Exit 0 = alles bestanden
+tests/emulator/run.sh       # etwa 12 min, Exit 0 = alles bestanden
 ```
 
 Voraussetzungen, Szenarien und die Firmware-Matrix: `tests/emulator/README.md` (Englisch).

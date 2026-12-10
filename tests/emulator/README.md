@@ -51,7 +51,7 @@ The two default instances are Paperwhite 4 with firmware 5.18.1:
 
 | Instance | Jailbreak | KPM |
 | --- | --- | --- |
-| `pw4-5.18.1-jb260` | jb.sh 2.6.0, run over SSH in the booted system, with its own reboot | newer KPM (reads `./manifest.json`) |
+| `pw4-5.18.1-jb260` | jb.sh 2.6.0, run over SSH in the booted system (umask 022), with its own reboot | 0.2.4 (reads `./manifest.json`) |
 | `pw4-5.18.1` | the emulator's `--jbsh` (jb.sh 2.2.1), before the framework starts | 0.2.2 |
 
 The scenario `kpkg` installs the package exactly as `tools/build.sh` packs it.
@@ -78,8 +78,8 @@ kindle-devkit is plain shell, so the scenario sets `device` and `oldkernel`
 of `firmware.tsv` both run install, awake, light and uninstall.
 
 Run time on a 16-thread desktop: boot to the framework about 2 min, all
-scenarios on `pw4-5.18.1-jb260` about 5 min, the default run (both
-instances) about 10 min. `setup.sh` takes about 6 min for the tools and
+scenarios on `pw4-5.18.1-jb260` about 6 min, the default run (both
+instances) about 12 min. `setup.sh` takes about 6 min for the tools and
 3-8 min per instance plus the download.
 
 ## Firmware matrix
@@ -108,9 +108,22 @@ Colorsoft) are not pinned by default (`EMU_MAX_GUEST_MB`).
 
 ## In CI
 
-Feasible on a GitHub-hosted Linux runner: the ARM guest runs under TCG (KVM
-would not help), nothing needs root. Cache the QEMU build (about 250 MB) and
-the instances (about 1 GB per firmware row with the imported firmware and the
-disk overlay). Do not publish the firmware or images (Amazon's copyright);
-an Actions cache of a private or public repository is not a publication, but
-an artifact or release would be.
+Measured here (16 threads, 3 VMs at once): a `device` row takes 6-14 min
+(firmware import and first boot with the jailbreak 2-7 min, scenarios 4-8 min),
+the `full` set on `pw4-5.18.1-jb260` about 6 min. Cache per row: imported
+firmware 0.45-1.6 GB, base image 0.3-0.7 GB, instance overlay 50-170 MB, the
+downloaded `.bin` 0.25-1 GB (deleted with `--keep instance`). QEMU build about
+550 MB (two binaries of 105 and 130 MB are enough).
+
+A nightly GitHub Actions job is feasible for the two default instances
+(about 30 min on `ubuntu-latest`, nothing needs root or KVM; the ARM guest
+runs under TCG). The full matrix is not a good fit for one job: the 10 GB
+Actions cache holds only a handful of rows, so each run would download and
+import Amazon's packages again (about 0.35-1 GB each, 3-7 min) and stay well
+under the 6 h job limit only when split into one job per row (a job matrix
+of 50 rows is about 50 × 15 min = 12.5 runner hours per night: free for a
+public repository, about 4-5 USD per night for a private one at 0.006 USD
+per minute). A weekly matrix run, or the default instances nightly plus the
+matrix on demand, is the better trade. Never publish the firmware or the
+images (Amazon's copyright): no artifacts, no releases; downloading them in
+the job from Amazon is fine.
