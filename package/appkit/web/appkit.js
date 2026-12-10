@@ -434,11 +434,20 @@ var AK = (function () {
         draw();
     }
 
+    // A folder name has at most NAME_MAX characters (ak_valid_name in
+    // appkit.sh: the same count, and at most 4 bytes per character, 160).
+    var NAME_MAX = 40;
+
+    // nameChars(text) counts characters as people see them: a character
+    // outside the basic plane (two UTF-16 units) counts once, like the
+    // server, which counts UTF-8 characters.
+    function nameChars(v) { return String(v).replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, "_").length; }
+
     // folderNameError(name) checks a new folder name like ak_valid_name in
     // appkit.sh and returns the key of a kit text, or "" if it is valid.
     function folderNameError(v) {
         if (v === "") { return "folderNameEmpty"; }
-        if (hex(v).length > 128) { return "folderNameLong"; }
+        if (nameChars(v) > NAME_MAX) { return "folderNameLong"; }
         if (/[\/\\:*?"<>|\x00-\x1f\x7f]/.test(v) || /^[. ]/.test(v) || /[. ]$/.test(v)) { return "folderNameBad"; }
         return "";
     }
@@ -511,7 +520,8 @@ var AK = (function () {
             var isNew = ask.mode === "new";
             var html = '<div class="dtitle">' + esc(kt(isNew ? "folderNewTitle" : "folderRenameTitle")) + "</div>" +
                 '<div class="dline fpath">' + esc(cur.path) + "</div>" +
-                '<input type="text" id="ak-folder-name" class="textin" maxlength="64" value="' + esc(ask.value) + '">' +
+                '<input type="text" id="ak-folder-name" class="textin" value="' + esc(ask.value) + '">' +
+                '<div id="ak-folder-count" class="' + countClass(ask.value) + '">' + esc(countText(ask.value)) + "</div>" +
                 '<div class="dhint">' + esc(kt("folderNameHint")) + "</div>" +
                 (ask.error ? '<div class="dline">' + esc(ask.error) + "</div>" : "") +
                 buttonPair(button("#ncancel", esc(kt("cancel")), "cancel", "ak-folder-name-cancel"),
@@ -520,13 +530,41 @@ var AK = (function () {
                 if (a === "#ncancel") { ask = null; draw(); return; }
                 if (a === "#nok") { submit(); }
             });
+            // The counter follows the field: on "input" and "keyup" (the
+            // Kindle keyboard sends both into mesquite), and every 500 ms
+            // as a fallback. It changes the page only when the count changes.
+            var field = $("ak-folder-name");
+            if (field && field.addEventListener) {
+                field.addEventListener("input", count, false);
+                field.addEventListener("keyup", count, false);
+            }
+            schedule("ak-count", countTick, 500);
+        }
+        function countText(v) { return kt("folderCount", nameChars(v), NAME_MAX); }
+        function countClass(v) {
+            var n = nameChars(v);
+            return "fcount" + (n >= NAME_MAX ? " full" : "") + (n > NAME_MAX ? " over" : "");
+        }
+        // count() shows the number of characters in the name field; at the
+        // limit the counter turns black, above it the text is struck out.
+        function count() {
+            var field = $("ak-folder-name"), box = $("ak-folder-count"), v;
+            if (!ask || closed || !field || !box) { return; }
+            v = String(field.value);
+            setText(box, countText(v));
+            if (box.className !== countClass(v)) { box.className = countClass(v); }
+        }
+        function countTick() {
+            if (!ask || closed) { return; }
+            count();
+            schedule("ak-count", countTick, 500);
         }
         // submit() checks the name and asks the server; on success the
         // picker shows the new (or renamed) folder.
         function submit() {
             var input = $("ak-folder-name"), v = input ? String(input.value) : ask.value, bad = folderNameError(v), mine, act;
             ask.value = v;
-            if (bad) { ask.error = kt(bad); drawName(); return; }
+            if (bad) { ask.error = kt(bad, NAME_MAX); drawName(); return; }
             if (ask.mode === "rename" && v === baseName(cur.path)) { ask = null; draw(); return; }
             mine = ++seq;
             act = ask.mode === "new" ? (o.mkdirAction || "mkdir") : (o.renameAction || "rename");
@@ -535,7 +573,7 @@ var AK = (function () {
                 if (closed || mine !== seq || !ask) { return; }
                 if (data && data.ok && data.path) { ask = null; load(data.path); return; }
                 ask.error = kt(e === "exists" ? "folderExists" : e === "name" ? "folderNameBad" :
-                               e === "fixed" ? "folderFixed" : "folderFailed");
+                               e === "long" ? "folderNameLong" : e === "fixed" ? "folderFixed" : "folderFailed", NAME_MAX);
                 drawName();
             });
         }
@@ -713,7 +751,7 @@ var AK = (function () {
         api: api, hex: hex, chrome: chrome, segmented: segmented, iconImg: iconImg, setIcon: setIcon,
         dialog: dialog, closeDialog: closeDialog, dialogOpen: dialogOpen, button: button,
         buttonPair: buttonPair, langDialog: langDialog, langButton: langButton,
-        quickDialog: quickDialog, folderPicker: folderPicker, folderNameError: folderNameError,
+        quickDialog: quickDialog, folderPicker: folderPicker, folderNameError: folderNameError, NAME_MAX: NAME_MAX,
         schedule: schedule, press: press,
         loading: loading, online: online, offline: offline, isLoading: isLoading,
         TAP_SLOP: TAP_SLOP

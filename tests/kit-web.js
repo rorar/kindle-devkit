@@ -504,9 +504,10 @@ function page(opts) {
     p.ids["ak-folder-name"].value = "";
     p.tap("ak-folder-name-ok");
     check("edit: an empty name shows an error", p.requests.length === n && /folderNameEmpty/.test(p.ids["ak-overlay"].innerHTML));
-    p.ids["ak-folder-name"].value = new Array(23).join("\u20ac");
+    p.ids["ak-folder-name"].value = new Array(42).join("\u00fc");
     p.tap("ak-folder-name-ok");
-    check("edit: a name over 64 bytes shows an error", p.requests.length === n && /folderNameLong/.test(p.ids["ak-overlay"].innerHTML));
+    check("edit: a name over 40 characters shows an error and sends nothing", p.requests.length === n &&
+          /folderNameLong/.test(p.ids["ak-overlay"].innerHTML));
     p.ids["ak-folder-name"].value = "Hörbücher";
     p.tap("ak-folder-name-ok");
     check("edit: Create asks mkdir with folder and name in hex", url() === "mkdir?p=" + p.AK.hex("/mnt/us") + "&n=" + p.AK.hex("Hörbücher"));
@@ -552,8 +553,43 @@ function page(opts) {
     check("edit: mkdirAction replaces the action name", /^md\?/.test(url()));
     check("folderNameError follows ak_valid_name", p.AK.folderNameError("a.b") === "" && p.AK.folderNameError(" a") === "folderNameBad" &&
           p.AK.folderNameError("a.") === "folderNameBad" && p.AK.folderNameError("a|b") === "folderNameBad" &&
-          p.AK.folderNameError("a\tb") === "folderNameBad" && p.AK.folderNameError(new Array(65).join("n")) === "" &&
-          p.AK.folderNameError(new Array(66).join("n")) === "folderNameLong");
+          p.AK.folderNameError("a\tb") === "folderNameBad" && p.AK.folderNameError(new Array(41).join("n")) === "" &&
+          p.AK.folderNameError(new Array(42).join("n")) === "folderNameLong" && p.AK.folderNameError(new Array(41).join("\u00fc")) === "" &&
+          p.AK.folderNameError(new Array(41).join("\ud83d\ude00")) === "" && p.AK.NAME_MAX === 40);
+}());
+
+// ------------------------------------------------------------ folder name: character counter
+
+(function () {
+    var p = page({ session: { port: 45000, token: "abc" },
+                   i18n: { en: { "kit.folderCount": "{1} / {2} characters", "kit.folderNameLong": "Too long. Shorten it to {1} characters." } } });
+    var f, c, n;
+    function last() { return p.requests[p.requests.length - 1]; }
+    p.AK.folderPicker("/mnt/us/x", function () {}, { edit: true });
+    last().answer(200, { ok: true, path: "/mnt/us/x", parent: "/mnt/us", fixed: false, dirs: [], more: false });
+    p.tap("ak-folder-rename");
+    f = p.ids["ak-folder-name"];
+    c = p.ids["ak-folder-count"];
+    check("counter: shows the characters of the current name", c && /id="ak-folder-count" class="fcount">1 \/ 40 characters</.test(p.ids["ak-overlay"].innerHTML));
+    check("counter: the field has no maxlength (the counter and the message say it)", !/maxlength/.test(p.ids["ak-overlay"].innerHTML));
+    f.value = "Hörbücher";
+    (f.listeners.input || [])[0]();
+    check("counter: input updates it, an umlaut counts as one character", c.textContent === "9 / 40 characters" && !/full/.test(c.className));
+    f.value = new Array(41).join("\u00fc");
+    (f.listeners.keyup || [])[0]();
+    check("counter: keyup updates it too; at 40 the counter is marked", c.textContent === "40 / 40 characters" && /full/.test(c.className) && !/over/.test(c.className));
+    f.value = new Array(41).join("\u00fc") + "x";
+    p.advance(600);
+    check("counter: without an event it follows within 500 ms, above 40 marked as over", c.textContent === "41 / 40 characters" && /over/.test(c.className));
+    n = p.requests.length;
+    p.tap("ak-folder-name-ok");
+    check("counter: Save above the limit stays tappable and says how long", p.requests.length === n &&
+          /Too long\. Shorten it to 40 characters\./.test(p.ids["ak-overlay"].innerHTML) && !/inactive/.test(p.ids["ak-folder-name-ok"].className));
+    check("counter: the text of the field stays after the message", p.ids["ak-folder-name"].attrs.value === f.value);
+    p.ids["ak-folder-name"].value = "Neu";
+    p.tap("ak-folder-name-ok");
+    last().answer(400, { ok: false, error: "long" });
+    check("counter: the server answer long shows the same message", /Too long\. Shorten it to 40 characters\./.test(p.ids["ak-overlay"].innerHTML));
 }());
 
 // ------------------------------------------------------------ app page of kindle-devkit

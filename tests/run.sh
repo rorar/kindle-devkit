@@ -548,12 +548,21 @@ check "ak_list_dirs lists at most 200 folders and says there are more" '[ "$(lib
 check "AK_LIST_MAX sets the limit" '[ "$(AK_LIST_MAX=2 lib ak_list_dirs /mnt/us/documents)" = "{\"ok\":true,\"path\":\"/mnt/us/documents\",\"parent\":\"/mnt/us\",\"fixed\":true,\"dirs\":[\"a\",\"b\"],\"more\":true}" ]'
 
 # New folder and rename (ak_valid_name, ak_mkdir, ak_rename).
-for good in a "Bücher" "My Books" "a.b" "x-1_2" "$(awk 'BEGIN { for (i = 0; i < 64; i++) printf "n" }')" "$(awk 'BEGIN { for (i = 0; i < 32; i++) printf "ü" }')"; do
+for good in a "Bücher" "My Books" "a.b" "x-1_2" "$(awk 'BEGIN { for (i = 0; i < 40; i++) printf "n" }')" "$(awk 'BEGIN { for (i = 0; i < 40; i++) printf "ü" }')"; do
     check "ak_valid_name takes \"$good\"" 'lib ak_valid_name "$good"'
 done
-for bad in "" . .. .hidden "a/b" "a\\b" "a:b" "a*b" "a?b" "a\"b" "a<b" "a>b" "a|b" " a" "a " "a." "$(printf 'a\tb')" "$(printf 'a\nb')" "$(printf 'a\177b')" "$(awk 'BEGIN { for (i = 0; i < 65; i++) printf "n" }')" "$(awk 'BEGIN { for (i = 0; i < 33; i++) printf "ü" }')"; do
+for bad in "" . .. .hidden "a/b" "a\\b" "a:b" "a*b" "a?b" "a\"b" "a<b" "a>b" "a|b" " a" "a " "a." "$(printf 'a\tb')" "$(printf 'a\nb')" "$(printf 'a\177b')"; do
     check "ak_valid_name refuses \"$(printf '%s' "$bad" | tr '\n\t\177' '|||')\"" '! lib ak_valid_name "$bad"'
 done
+# The limit is 40 characters, counted like the page counts them (an
+# umlaut is one character, two bytes in UTF-8), and at most 160 bytes.
+N40=$(awk 'BEGIN { for (i = 0; i < 40; i++) printf "n" }')
+U40=$(awk 'BEGIN { for (i = 0; i < 40; i++) printf "ü" }')
+E40=$(awk 'BEGIN { for (i = 0; i < 40; i++) printf "\360\237\230\200" }')
+check "ak_name_chars counts characters, not bytes" '[ "$(lib ak_name_chars "Hörbücher")" = 9 ] && [ "$(lib ak_name_chars "$U40")" = 40 ] && [ "$(lib ak_name_chars "$E40")" = 40 ]'
+check "40 umlauts (80 bytes) and 40 four-byte characters (160 bytes) pass" 'lib ak_valid_name "$U40" && lib ak_valid_name "$E40"'
+check "41 characters are too long (2), also with umlauts" 'lib ak_valid_name "${N40}n"; [ $? = 2 ] && lib ak_valid_name "${U40}ü"; [ $? = 2 ] && lib ak_valid_name "${E40}x"; [ $? = 2 ]'
+check "ak_mkdir and ak_rename answer 6 for a name that is too long" 'lib ak_mkdir /mnt/us/music "${U40}x" >/dev/null; [ $? = 6 ] && [ ! -e "$U/music/${U40}x" ]'
 check "ak_mkdir creates a folder and prints its path" '[ "$(lib ak_mkdir /mnt/us/music Neu)" = "{\"ok\":true,\"path\":\"/mnt/us/music/Neu\"}" ] && [ -d "$U/music/Neu" ]'
 check "ak_mkdir refuses a name that exists (3), also a file or a link" 'lib ak_mkdir /mnt/us/music Neu >/dev/null; [ $? = 3 ] && lib ak_mkdir /mnt/us/documents file.txt >/dev/null; [ $? = 3 ] && lib ak_mkdir /mnt/us/documents link >/dev/null; [ $? = 3 ]'
 check "ak_mkdir refuses a bad name (2) and a bad parent (1) and creates nothing" 'lib ak_mkdir /mnt/us/music ../x >/dev/null; [ $? = 2 ] && lib ak_mkdir /mnt/us/out x >/dev/null; [ $? = 1 ] && lib ak_mkdir /etc x >/dev/null; [ $? = 1 ] && lib ak_mkdir /mnt/us/missing x >/dev/null; [ $? = 1 ] && [ ! -e "$R/etc/x" ] && [ ! -e "$U/music/x" ]'
@@ -590,10 +599,11 @@ check "param_hex refuses a new line, NUL, odd length, plain text and a missing v
 check "reply_dirs lists a folder" '[ "$(kcode "/api/dirs?p=2f6d6e742f75732f646f63756d656e7473&$T")" = 200 ] && kbody "/api/dirs?p=2f6d6e742f75732f646f63756d656e7473&$T" | grep -q "\"dirs\":\[\"a\",\"b\","'
 check "reply_dirs without p lists /mnt/us" 'kbody "/api/dirs?$T" | grep -q "^{\"ok\":true,\"path\":\"/mnt/us\",\"parent\":null"'
 check "reply_dirs refuses paths outside /mnt/us and .." '[ "$(kcode "/api/dirs?p=2f657463&$T")" = 400 ] && [ "$(kcode "/api/dirs?p=2f6d6e742f75732f2e2e&$T")" = 400 ] && [ "$(kcode "/api/dirs?p=zz&$T")" = 400 ]'
-HMU=$(printf '%s' /mnt/us/music | od -An -tx1 | tr -d ' \n')
-hx() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+HMU=$(printf '%s' /mnt/us/music | od -An -v -tx1 | tr -d ' \n')
+hx() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 check "reply_mkdir creates a folder (200 and its path)" '[ "$(kbody "/api/mkdir?p=$HMU&n=$(hx "Hörbücher")&$T")" = "{\"ok\":true,\"path\":\"/mnt/us/music/Hörbücher\"}" ] && [ -d "$U/music/Hörbücher" ]'
 check "reply_mkdir: 409 exists, 400 name, 400 path" '[ "$(kcode "/api/mkdir?p=$HMU&n=$(hx "Hörbücher")&$T")" = 409 ] && [ "$(kcode "/api/mkdir?p=$HMU&n=$(hx ..)&$T")" = 400 ] && [ "$(kbody "/api/mkdir?p=$HMU&n=$(hx .x)&$T")" = "{\"ok\":false,\"error\":\"name\"}" ] && [ "$(kbody "/api/mkdir?p=$(hx /etc)&n=$(hx x)&$T")" = "{\"ok\":false,\"error\":\"path\"}" ] && [ "$(kcode "/api/mkdir?p=$HMU&$T")" = 400 ] && [ ! -e "$R/etc/x" ]'
+check "reply_mkdir: a name of 41 characters gives 400 long, 40 umlauts work" '[ "$(kbody "/api/mkdir?p=$HMU&n=$(hx "${U40}ü")&$T")" = "{\"ok\":false,\"error\":\"long\"}" ] && [ "$(kcode "/api/mkdir?p=$HMU&n=$(hx "$U40")&$T")" = 200 ] && [ -d "$U/music/$U40" ]'
 check "reply_rename renames (200), 409 exists, 403 fixed" '[ "$(kbody "/api/rename?p=$(hx "/mnt/us/music/Hörbücher")&n=$(hx Audio)&$T")" = "{\"ok\":true,\"path\":\"/mnt/us/music/Audio\"}" ] && [ "$(kcode "/api/rename?p=$(hx /mnt/us/music/Audio)&n=$(hx Other)&$T")" = 409 ] && [ "$(kbody "/api/rename?p=$(hx /mnt/us/documents)&n=$(hx x)&$T")" = "{\"ok\":false,\"error\":\"fixed\"}" ] && [ -d "$U/documents" ]'
 unset AK_TOKEN AK_PORT
 

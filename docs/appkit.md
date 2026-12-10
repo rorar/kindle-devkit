@@ -9,7 +9,7 @@ The kit grew out of the app of kindle-tailscale: server rules, session watcher, 
 | Kit | Shipped with | Changes for an app that copies `package/appkit/` |
 | --- | --- | --- |
 | 1 | kindle-devkit 0.5.0 | first version |
-| 2 | kindle-devkit 0.6.0 | loading screen in the HTML (`<body class="ak-busy">` and the block, see [Loading screen](#loading-screen)); cancel callbacks `onCancel` of `AK.langDialog`, `AK.quickDialog`, `AK.folderPicker`; folder picker `o.edit` with **New folder** and **Rename** (`mkdir) reply_mkdir ;;`, `rename) reply_rename ;;`), `ak_mkdir`, `ak_rename`, `ak_valid_name`, `ak_resolve`, `ak_is_fixed`, `AK_FIXED_DIRS`, field `fixed` in the `dirs` answer; icon `folder-new.svg`; 13 kit texts; `make-icon.py --badge`. Nothing of kit 1 was removed or renamed. |
+| 2 | kindle-devkit 0.6.0 | loading screen in the HTML (`<body class="ak-busy">` and the block, see [Loading screen](#loading-screen)); cancel callbacks `onCancel` of `AK.langDialog`, `AK.quickDialog`, `AK.folderPicker`; folder picker `o.edit` with **New folder** and **Rename** (`mkdir) reply_mkdir ;;`, `rename) reply_rename ;;`), `ak_mkdir`, `ak_rename`, `ak_valid_name`, `ak_name_chars`, `ak_resolve`, `ak_is_fixed`, `AK_FIXED_DIRS`, `AK_NAME_MAX`, field `fixed` in the `dirs` answer; folder names up to 40 characters with a live counter (`AK.NAME_MAX`); icon `folder-new.svg`; 14 kit texts; `make-icon.py --badge`. Nothing of kit 1 was removed or renamed. |
 
 ## Files
 
@@ -167,9 +167,10 @@ Test and development variables: `AK_AUTOTEST` (see [Test hooks](#test-hooks)), `
 | `ak_list_dirs PATH` | subfolders of PATH below `/mnt/us` as JSON, see [Folder picker](#folder-picker) |
 | `ak_resolve PATH` | checks a folder below `/mnt/us` and sets `_ak_real` (on disk) and `_ak_shown` (as the page sees it); 1 if refused |
 | `ak_is_fixed PATH` | 0 for `/mnt/us` and the `AK_FIXED_DIRS` directly in it |
-| `ak_valid_name NAME` | 0 for a valid name of a new folder, see [Folder picker](#folder-picker) |
-| `ak_mkdir PARENT NAME` | creates a folder; prints `{"ok":true,"path":…}`; 1 bad parent, 2 bad name, 3 exists, 4 failed |
-| `ak_rename PATH NAME` | renames a folder in its parent; 1 bad path, 2 bad name, 3 exists, 4 failed, 5 fixed |
+| `ak_valid_name NAME` | 0 for a valid name of a new folder, 1 not allowed, 2 too long (over 40 characters), see [Folder picker](#folder-picker) |
+| `ak_name_chars TEXT` | number of UTF-8 characters |
+| `ak_mkdir PARENT NAME` | creates a folder; prints `{"ok":true,"path":…}`; 1 bad parent, 2 bad name, 3 exists, 4 failed, 6 too long |
+| `ak_rename PATH NAME` | renames a folder in its parent; 1 bad path, 2 bad name, 3 exists, 4 failed, 5 fixed, 6 too long |
 
 The kit uses the message key `setting_is_invalid_using_default` (placeholders `{1}` name, `{2}` default); the app's language files must contain it. All other kit texts are in `appkit/i18n`.
 
@@ -208,7 +209,7 @@ Functions for `app_route`:
 | `param NAME` | value of NAME from the query, or nothing if missing or if it has other characters than `A-Z a-z 0-9 . _ , -` |
 | `param_hex NAME` | text of a hex-encoded parameter, for paths and other text; 1 and no output if missing or invalid, see [Hex parameters](#hex-parameters) |
 | `reply_dirs` | answers the subfolders of `p` (hex, default `/mnt/us`) for `AK.folderPicker`, or 400 `path` |
-| `reply_mkdir`, `reply_rename` | create the folder `n` (hex) in `p` (hex), or rename the folder `p` to `n`, for **New folder** and **Rename** of `AK.folderPicker`; 400 `path` / `name`, 403 `fixed`, 409 `exists`, 500 `failed` |
+| `reply_mkdir`, `reply_rename` | create the folder `n` (hex) in `p` (hex), or rename the folder `p` to `n`, for **New folder** and **Rename** of `AK.folderPicker`; 400 `path` / `name` / `long` (more than 40 characters), 403 `fixed`, 409 `exists`, 500 `failed` |
 | `set_from_query KEY…` | stores `k`=`v` if `k` is one of KEY and `v` is valid; 400 `key` / `value` otherwise |
 | `start_job ACTION [ARG]` | runs `launch.sh ACTION ARG` in the background, answers 202, or 409 `busy` while a job runs |
 | `job_running` | 0 while the job runs |
@@ -246,7 +247,7 @@ The page loads, in this order: `session.js`, `i18n.js`, `appkit.js`, the app's s
 | `AK.langButton(cell, code, setting, autoLabel, onPress)` | button that shows the language in use (id `ak-lang`) |
 | `AK.quickDialog(list, labels, selected, onSave, o)` | checkbox list of the quick actions, see [Quick actions](#quick-actions); `o.onCancel()` runs after **Cancel** |
 | `AK.folderPicker(start, onPick, o)` | folder choice below `/mnt/us`, with `o.edit` also **New folder** and **Rename**, see [Folder picker](#folder-picker); `o.onCancel()` runs after **Cancel** |
-| `AK.folderNameError(name)` | `""` for a valid folder name, else the key of a kit text (`folderNameEmpty`, `folderNameLong`, `folderNameBad`) |
+| `AK.folderNameError(name)` | `""` for a valid folder name, else the key of a kit text (`folderNameEmpty`, `folderNameLong`, `folderNameBad`); `AK.NAME_MAX` is the limit (40 characters) |
 | `AK.schedule(name, fn, ms)` | one timer per name; a new call replaces the old one |
 | `AK.press(id)` | sends `mousedown` and `mouseup` to an element, like a tap |
 
@@ -316,7 +317,7 @@ The icon `app/waf/icons/app.png` is 240 x 240 px. Since 0.5.0, kindle-devkit mak
 
 ### Styles (`appkit.css`)
 
-Classes: `card`, `state-line`, `dot`, `details`, `primary`, `small`, `seg` (`first`, `last`, `sel`), `inactive`, `pressed`, `rows` with `label`, `sub`, `ctl`, `note`, `job`, `foot`, `flag`, `lang`, `overlay`, `dialog`, `dtitle`, `dhint`, `dline`, `dtext`, `lrow`, `dbuttons`, `textin`, `link`, `hidden`; loading screen: `ak-busy` (on `body`), `loading`, `lbox`, `licon`, `ltitle`, `ldots`, `ldot`, `step0` to `step3`; quick actions: `lrow check`, `box` (`on`); scroll box: `ak-scroll`; folder picker: `fpath`, `fup`, `flist`, `fdir`, `fedit`, `ficon`. Black on white, no animation, tap targets at least 100 px high.
+Classes: `card`, `state-line`, `dot`, `details`, `primary`, `small`, `seg` (`first`, `last`, `sel`), `inactive`, `pressed`, `rows` with `label`, `sub`, `ctl`, `note`, `job`, `foot`, `flag`, `lang`, `overlay`, `dialog`, `dtitle`, `dhint`, `dline`, `dtext`, `lrow`, `dbuttons`, `textin`, `link`, `hidden`; loading screen: `ak-busy` (on `body`), `loading`, `lbox`, `licon`, `ltitle`, `ldots`, `ldot`, `step0` to `step3`; quick actions: `lrow check`, `box` (`on`); scroll box: `ak-scroll`; folder picker: `fpath`, `fup`, `flist`, `fdir`, `fedit`, `ficon`, `fcount` (`full`, `over`). Black on white, no animation, tap targets at least 100 px high.
 
 ## Autostart
 
@@ -411,7 +412,7 @@ Requirements on the build machine: Python 3 with Pillow; for SVG sources `rsvg-c
 
 `AK.folderPicker(start, onPick, o)` lets the user choose a folder on the USB storage: the path, **One level up**, the subfolders (a tap opens one; the list scrolls with the finger in an `ak-scroll` box), **Cancel** and **Choose this folder**, which calls `onPick(path)`. Ids: `ak-folder-up`, `ak-folder-N` (row N), `ak-folder-ok`, `ak-folder-cancel`. A start folder that cannot be read falls back to `/mnt/us`. `o` (optional): `{action, title, onCancel, edit, mkdirAction, renameAction}`.
 
-With `o.edit: true` two buttons sit below the list: **New folder** (`icons/folder-new.svg`, id `ak-folder-new`) and **Rename** (`icons/edit.svg`, id `ak-folder-rename`; it renames the shown folder and is inactive at `/mnt/us` and for the folders in `AK_FIXED_DIRS`). Each opens a name dialog in the picker: the folder, a text field (`ak-folder-name`, empty for a new folder, the current name for rename), a hint, **Cancel** (`ak-folder-name-cancel`, back to the list) and **Create** / **Rename** (`ak-folder-name-ok`). The page checks the name first (`AK.folderNameError`), then asks `mkdir?p=HEX&n=HEX` or `rename?p=HEX&n=HEX`; on success the picker shows the new folder, on an error the dialog stays with its text (exists, not allowed, cannot be renamed, failed).
+With `o.edit: true` two buttons sit below the list: **New folder** (`icons/folder-new.svg`, id `ak-folder-new`) and **Rename** (`icons/edit.svg`, id `ak-folder-rename`; it renames the shown folder and is inactive at `/mnt/us` and for the folders in `AK_FIXED_DIRS`). Each opens a name dialog in the picker: the folder, a text field (`ak-folder-name`, empty for a new folder, the current name for rename), a character counter below it (`ak-folder-count`, "12 / 40 characters"; black at 40, struck out above), a hint with the characters that are not allowed, **Cancel** (`ak-folder-name-cancel`, back to the list) and **Create** / **Rename** (`ak-folder-name-ok`). The counter follows the field on `input` and `keyup` and every 500 ms (the Kindle keyboard in mesquite sends `keydown`, `keypress`, `textInput`, `input` and `keyup` per key, checked in the emulator with the stock 5.18.1 firmware). The field has no `maxlength`: **Create** / **Rename** stay tappable and say "The name is too long. Please shorten it to 40 characters." The page checks the name first (`AK.folderNameError`), then asks `mkdir?p=HEX&n=HEX` or `rename?p=HEX&n=HEX`; on success the picker shows the new folder, on an error the dialog stays with its text (exists, not allowed, cannot be renamed, failed).
 
 The page asks the app server `dirs?p=HEX`. The app offers it with one line in `app_route`:
 
@@ -444,7 +445,7 @@ For **New folder** and **Rename** (`o.edit`) the app adds two more lines:
 `reply_mkdir` and `reply_rename` call `ak_mkdir PARENT NAME` and `ak_rename PATH NAME`. Rules:
 
 - The folder (`PARENT`, `PATH`) passes the same checks as `ak_list_dirs` (`ak_resolve`): below `/mnt/us` also after resolving links, no `.`/`..`/hidden parts, no control characters, at most 512 bytes.
-- The name (`ak_valid_name`): 1 to 64 bytes, no control characters, none of `/ \ : * ? " < > |` (FAT on `/mnt/us`), no dot or space at the start or at the end (so no `.`, `..` or hidden names, and nothing FAT would cut off). UTF-8 letters pass.
+- The name (`ak_valid_name`): 1 to 40 characters (`AK_NAME_MAX`; UTF-8 characters, an umlaut counts once, the same count as `AK.NAME_MAX` in the page) and at most 160 bytes (4 bytes per character at most; FAT and the Kindle's FUSE allow 255), no control characters, none of `/ \ : * ? " < > |` (FAT on `/mnt/us`), no dot or space at the start or at the end (so no `.`, `..` or hidden names, and nothing FAT would cut off). UTF-8 letters pass.
 - Nothing is overwritten: a file, folder or link with the new name gives `exists` (409). `/mnt/us` ignores case, so a change of case only (`books` → `Books`) also gives `exists`; rename to another name first. (A detour over a temporary name failed on the Kindle's FUSE file system `fsp`.)
 - `ak_rename` refuses `/mnt/us` itself and the folders of `AK_FIXED_DIRS` directly in it (403 `fixed`), and renames only within the same parent folder.
 - Each change is logged (`folder created: …`, `folder renamed: … -> …`).
@@ -463,7 +464,7 @@ _dir=$(param_hex d) || fail "400 Bad Request" "value"
 
 One file per language in `i18n/`, `KEY=text`, `#` for comments. `_name` and `_flag` name the language and its flag (`appkit/web/flags/FLAG.svg`). Keys without prefix are messages of the scripts (`msg KEY`); keys with `app.` are texts of the page (`AK.t("KEY")`). English is the fallback. `tests/check-i18n.sh` checks that every language has every English key with the same placeholders, and that every key used in the scripts and in `app.js` exists. Use only literal keys in `t("…")`, so the check sees them.
 
-The kit brings its own texts in `appkit/i18n/LANG.txt`, keys `kit.*` (`kit.cancel`, `kit.save`, `kit.loading`, `kit.quickTitle`, `kit.quickHint`, `kit.folderTitle`, `kit.folderUp`, `kit.folderChoose`, `kit.folderEmpty`, `kit.folderMore`, `kit.folderError`; since kit 2 `kit.folderNew`, `kit.folderRename`, `kit.folderNewTitle`, `kit.folderRenameTitle`, `kit.folderCreate`, `kit.folderRenameOk`, `kit.folderNameHint`, `kit.folderNameEmpty`, `kit.folderNameBad`, `kit.folderNameLong`, `kit.folderExists`, `kit.folderFixed`, `kit.folderFailed`). `write_i18n_js` merges them into each language of the app; the page reads them with `AK.kt("KEY")`. A key with the same name in the app's own file wins, so an app can change a kit text. A language that the kit lacks gets the English kit texts. `tests/check-i18n.sh` checks the kit files the same way and also that each app language has a kit file and that every `kt("…")` in `appkit.js` exists.
+The kit brings its own texts in `appkit/i18n/LANG.txt`, keys `kit.*` (`kit.cancel`, `kit.save`, `kit.loading`, `kit.quickTitle`, `kit.quickHint`, `kit.folderTitle`, `kit.folderUp`, `kit.folderChoose`, `kit.folderEmpty`, `kit.folderMore`, `kit.folderError`; since kit 2 `kit.folderNew`, `kit.folderRename`, `kit.folderNewTitle`, `kit.folderRenameTitle`, `kit.folderCreate`, `kit.folderRenameOk`, `kit.folderNameHint`, `kit.folderCount`, `kit.folderNameEmpty`, `kit.folderNameBad`, `kit.folderNameLong`, `kit.folderExists`, `kit.folderFixed`, `kit.folderFailed`). `write_i18n_js` merges them into each language of the app; the page reads them with `AK.kt("KEY")`. A key with the same name in the app's own file wins, so an app can change a kit text. A language that the kit lacks gets the English kit texts. `tests/check-i18n.sh` checks the kit files the same way and also that each app language has a kit file and that every `kt("…")` in `appkit.js` exists.
 
 The Kindle font has no glyph for some characters, see [Touch rules](#touch-rules-required).
 

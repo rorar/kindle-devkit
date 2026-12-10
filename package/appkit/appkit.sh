@@ -774,13 +774,27 @@ ak_list_dirs() {
         END { printf "],\"more\":%s}\n", (more ? "true" : "false") }'
 }
 
-# ak_valid_name NAME returns 0 for a name of a new folder: 1 to 64 bytes,
-# no control characters, none of / \ : * ? " < > | (FAT on /mnt/us),
-# no dot or space at the start or at the end (so no ".", ".." or hidden
-# names, and nothing that FAT would cut off). UTF-8 letters pass.
+# AK_NAME_MAX: most characters of a folder name (AK.folderPicker counts
+# the same). A UTF-8 character has at most 4 bytes, so a name has at most
+# 4 * 40 = 160 bytes, well below the 255 of FAT and of the Kindle's FUSE.
+AK_NAME_MAX=40
+
+# ak_name_chars TEXT prints the number of UTF-8 characters (bytes that are
+# not continuation bytes 80-bf).
+ak_name_chars() {
+    printf '%s' "$1" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' '
+}
+
+# ak_valid_name NAME returns 0 for a name of a new folder: 1 to AK_NAME_MAX
+# (40) characters and at most 160 bytes, no control characters, none of
+# / \ : * ? " < > | (FAT on /mnt/us), no dot or space at the start or at
+# the end (so no ".", ".." or hidden names, and nothing that FAT would cut
+# off). UTF-8 letters pass. Returns 1 for a bad name, 2 for a name that is
+# too long.
 ak_valid_name() {
     [ -n "$1" ] || return 1
-    [ "$(printf '%s' "$1" | wc -c)" -le 64 ] || return 1
+    [ "$(ak_name_chars "$1")" -le "$AK_NAME_MAX" ] || return 2
+    [ "$(printf '%s' "$1" | wc -c)" -le $((AK_NAME_MAX * 4)) ] || return 2
     case "$1" in
         *["$_ak_cc"]*) return 1 ;;
         */*|*\\*|*:*|*\**|*\?*|*\"*|*\<*|*\>*|*\|*) return 1 ;;
@@ -791,11 +805,12 @@ ak_valid_name() {
 
 # ak_mkdir PARENT NAME creates the folder NAME in PARENT (checked by
 # ak_resolve) and prints its path as JSON {"ok":true,"path":"..."}.
-# Return: 1 bad PARENT, 2 bad NAME, 3 NAME exists, 4 mkdir failed.
-# Nothing is overwritten.
+# Return: 1 bad PARENT, 2 bad NAME, 3 NAME exists, 4 mkdir failed, 6 NAME
+# too long. Nothing is overwritten.
 ak_mkdir() {
     ak_resolve "$1" || return 1
-    ak_valid_name "$2" || return 2
+    ak_valid_name "$2"
+    case $? in 0) ;; 2) return 6 ;; *) return 2 ;; esac
     if [ -e "$_ak_real/$2" ] || [ -L "$_ak_real/$2" ]; then return 3; fi
     mkdir "$_ak_real/$2" 2>/dev/null || return 4
     log "folder created: $_ak_shown/$2"
@@ -805,11 +820,13 @@ ak_mkdir() {
 # ak_rename PATH NAME gives the folder PATH (checked by ak_resolve) the
 # name NAME in the same parent folder and prints the new path as JSON.
 # Return: 1 bad PATH, 2 bad NAME, 3 NAME exists, 4 rename failed,
-# 5 PATH is fixed (AK_US_ROOT or one of AK_FIXED_DIRS). Nothing is
+# 5 PATH is fixed (AK_US_ROOT or one of AK_FIXED_DIRS), 6 NAME too long.
+# Nothing is
 # overwritten. /mnt/us ignores case, so a change of case only gives 3.
 ak_rename() {
     ak_resolve "$1" || return 1
-    ak_valid_name "$2" || return 2
+    ak_valid_name "$2"
+    case $? in 0) ;; 2) return 6 ;; *) return 2 ;; esac
     ak_is_fixed "$_ak_shown" && return 5
     _ak_from=$_ak_real
     _ak_to=${_ak_real%/*}/$2

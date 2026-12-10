@@ -156,7 +156,8 @@ reply_dirs() {
 #   mkdir) reply_mkdir ;;
 #   rename) reply_rename ;;
 # p (hex) is the parent folder (mkdir) or the folder (rename), n (hex) the
-# name. They answer {"ok":true,"path":NEW_PATH}, or 400 "path" / "name",
+# name. They answer {"ok":true,"path":NEW_PATH}, or 400 "path" / "name" /
+# "long" (more than AK_NAME_MAX characters),
 # 403 "fixed" (a folder of the Kindle, see AK_FIXED_DIRS), 409 "exists",
 # 500 "failed". Nothing is overwritten; only folders below /mnt/us.
 _reply_folder_rc() {
@@ -166,6 +167,7 @@ _reply_folder_rc() {
         2) fail "400 Bad Request" "name" ;;
         3) fail "409 Conflict" "exists" ;;
         5) fail "403 Forbidden" "fixed" ;;
+        6) fail "400 Bad Request" "long" ;;
         *) fail "500 Internal Server Error" "failed" ;;
     esac
 }
