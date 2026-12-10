@@ -1268,6 +1268,7 @@ if [ -n "$BB" ] && [ -x "$BB" ]; then
     while [ ! -e "$R/piped" ] && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
     check "launch.sh app through a pipe ends while the session watcher runs (busybox ash)" '[ -e "$R/piped" ] && ps -eo args 2>/dev/null | grep -q "[l]aunch.sh app-watch"'
     kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+    # shellcheck disable=SC2009 # the PKG_DIR filter needs the full command line
     for _w in $(ps -eo pid,args 2>/dev/null | grep "[l]aunch.sh app-watch" | grep -F "$PKG_DIR" | awk "{print \$1}"); do kill "$_w" 2>/dev/null; done
 fi
 $L awake-off >/dev/null
