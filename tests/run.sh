@@ -47,7 +47,13 @@ EOS
 case "$2" in
     battStateInfo) cat "$STATE/batt" ;;
     preventScreenSaver) cat "$STATE/prevent" 2>/dev/null || echo 0 ;;
-    state) echo active ;;
+    # powerd_down: N (fails N times, then answers) or forever.
+    state) if [ -f "$STATE/powerd_down" ]; then
+               _n=$(cat "$STATE/powerd_down")
+               [ "$_n" = forever ] && exit 1
+               [ "$_n" -gt 0 ] 2>/dev/null && { echo $((_n - 1)) >"$STATE/powerd_down"; exit 1; }
+           fi
+           echo active ;;
     activeApp) cat "$STATE/active_app" 2>/dev/null ;;
     flIntensity) [ -f "$STATE/no_fl" ] && exit 1; cat "$STATE/fl" 2>/dev/null || echo 15 ;;
     flMaxIntensity) echo 24 ;;
@@ -595,8 +601,9 @@ sh "$PKG_DIR/install.sh" >"$R/out" 2>&1
 rc=$?
 WAF=$R/var/local/mesquite/kindle-devkit
 check "install.sh ends with 0" '[ "$rc" = 0 ]'
-check "install copies the app entry and the quick actions" '[ -f "$R/mnt/us/documents/kdev-app.sh" ] && [ -f "$R/mnt/us/documents/kdev-awake-on.sh" ] && [ -f "$R/mnt/us/documents/kdev-awake-off.sh" ]'
-check "install creates the settings file" 'grep -qx "battery_min=15" "$R/mnt/us/kindle-devkit/settings.txt"'
+check "a new install puts only the app entry into the library" '[ "$(ls "$R/mnt/us/documents")" = kdev-app.sh ]'
+check "install creates the settings file" 'grep -qx "battery_min=15" "$R/mnt/us/kindle-devkit/settings.txt" && grep -qx "remember=off" "$R/mnt/us/kindle-devkit/settings.txt" && grep -qx "quick_actions=off" "$R/mnt/us/kindle-devkit/settings.txt"'
+check "a new install writes no autostart job" '[ ! -e "$R/etc/upstart/kindle-devkit.conf" ] && ! grep -q mntroot "$STATE/calls"'
 check "install puts page, kit and texts into the WAF folder" '[ -f "$WAF/index.html" ] && [ -f "$WAF/appkit.js" ] && [ -f "$WAF/icons/state-inf.svg" ] && [ -f "$WAF/icons/power.svg" ] && [ -f "$WAF/icons/state-ok.svg" ] && grep -q "var AK_I18N" "$WAF/i18n.js"'
 check "install registers the app with its own id" 'tr "\n" " " <"$STATE/calls" | grep -q "sqlite3 [^ ]*/var/local/appreg.db PRAGMA busy_timeout=3000;.*VALUES(.io.github.rorar.kindledevkit.,.command.,./usr/bin/mesquite -l io.github.rorar.kindledevkit -c file:///var/local/mesquite/kindle-devkit/.)"'
 check "install asks the library to rescan" 'grep -q "lipc-set-prop com.lab126.scanner doFullScan 1" "$STATE/calls"'
@@ -635,6 +642,188 @@ check "uninstall removes scriptlets and their .sdr folders" '[ -z "$(ls "$R/mnt/
 check "uninstall removes the app" '[ ! -e "$WAF" ] && [ ! -e "$R/var/local/mesquite/io.github.rorar.kindledevkit" ] && grep -q "DELETE FROM properties WHERE handlerId=.io.github.rorar.kindledevkit" "$STATE/calls"'
 check "uninstall keeps the settings" '[ -f "$R/mnt/us/kindle-devkit/settings.txt" ]'
 
+# ---------------------------------------------------------------- upgrade from 0.4.0
+
+setup upgrade04
+D=$R/mnt/us/documents
+mkdir -p "$R/mnt/us/kindle-devkit" "$D/kdev-awake-on.sh.sdr"
+# What 0.4.0 left: its settings (no quick_actions, no remember) and entries.
+printf 'lang=de\nbattery_min=20\n' >"$SETTINGS"
+printf '#!/bin/sh\n# Name: Dev: keep awake on (4 h)\n' >"$D/kdev-awake-on.sh"
+printf '#!/bin/sh\n# Name: Dev: keep awake off\n' >"$D/kdev-awake-off.sh"
+cp "$PKG_DIR/scriptlets/kdev-app.sh" "$D/"
+sh "$PKG_DIR/install.sh" upgrade >/dev/null 2>&1
+check "an upgrade from 0.4.0 keeps the two quick actions it had" '[ "$(ls "$D" | tr "\n" " ")" = "kdev-app.sh kdev-awake-4h.sh kdev-awake-off.sh " ]'
+check "the old entry kdev-awake-on.sh and its .sdr folder are gone" '[ ! -e "$D/kdev-awake-on.sh" ] && [ ! -e "$D/kdev-awake-on.sh.sdr" ]'
+check "the upgrade writes that choice into the settings and keeps the rest" 'grep -qx "quick_actions=awake-4h,awake-off" "$SETTINGS" && grep -qx "lang=de" "$SETTINGS" && grep -qx "battery_min=20" "$SETTINGS"'
+check "the upgrade leaves remember off and writes no job" '[ "$(lib get remember)" = off ] && [ ! -e "$R/etc/upstart/kindle-devkit.conf" ]'
+sh "$PKG_DIR/install.sh" upgrade >/dev/null 2>&1
+check "a second upgrade does not change the choice again" '[ "$(grep -c "^quick_actions=" "$SETTINGS")" = 1 ]'
+$L quick off >/dev/null
+sh "$PKG_DIR/install.sh" upgrade >/dev/null 2>&1
+check "quick_actions=off stays off over an upgrade" '[ "$(ls "$D")" = kdev-app.sh ]'
+
+# ---------------------------------------------------------------- remember
+
+setup remember
+for c in reboot poweroff; do printf '#!/bin/sh\necho "%s $*" >>"$STATE/calls"\n' "$c" >"$R/stubs/$c"; done
+chmod 755 "$R/stubs/"*
+JOB=$R/etc/upstart/kindle-devkit.conf
+SF=$R/mnt/us/kindle-devkit/state.txt
+mkdir -p "$R/mnt/us/kindle-devkit"
+sv() { sed -n "s/^$1=//p" "$SF" 2>/dev/null; }
+# reboot_sim: what a restart does to kindle-devkit: tmpfs and processes gone.
+reboot_sim() {
+    cleanup_watchers
+    rm -rf "$RUNDIR"
+    echo 0 >"$STATE/prevent"
+}
+echo 15 >"$STATE/fl"
+$L awake-on inf >/dev/null
+check "with remember=off nothing is remembered" '[ ! -e "$SF" ] && [ ! -e "$JOB" ]'
+$L awake-off >/dev/null
+$L remember on >"$R/out"
+check "remember on writes the autostart job with boot-restore" '[ -f "$JOB" ] && grep -q "setsid sh \"\$L\" boot-restore " "$JOB" && grep -q "/etc/upstart/kindle-devkit.conf" "$R/out"'
+check "remember on writes the state at once" '[ "$(sv awake)" = off ] && [ "$(lib get remember)" = on ]'
+check "status shows remember and the job" '$L status | grep -qx "remember=on" && $L status | grep -qx "autostart=on"'
+$L awake-on inf >"$R/out"
+check "awake-on inf says that the mode comes back after a restart" 'grep -q "after a restart it stays awake again" "$R/out"'
+check "awake-on inf is remembered" '[ "$(sv awake)" = inf ] && [ "$(sv awake_label)" = inf ]'
+$L awake-on 1h >/dev/null
+check "a timed mode is remembered with its end" '[ "$(sv awake)" = "until $(cat "$RUNDIR/awake.until")" ] && [ "$(sv awake_label)" = 1h ]'
+$L light 3 >/dev/null
+check "a light change remembers the user level" '[ "$(sv light_user)" = 15 ]'
+$L awake-off >/dev/null
+check "awake-off is remembered, and the light level is back" '[ "$(sv awake)" = off ] && [ -z "$(sv light_user)" ] && [ "$(cat "$STATE/fl")" = 15 ]'
+check "the state file is written whole, with no leftovers" '[ "$(ls "$R/mnt/us/kindle-devkit" | tr "\n" " ")" = "settings.txt state.txt " ]'
+$L awake-on 2s >/dev/null
+sleep 4
+check "the end of a mode by time is remembered" '[ "$(sv awake)" = off ]'
+
+# A restart while infinite runs, with the light of the mode at 0.
+lib set_setting light_awake off
+$L awake-on inf >/dev/null
+check "before the restart: infinite, light 0, user level 15" '[ "$(cat "$STATE/fl")" = 0 ] && [ "$(sv light_user)" = 15 ]'
+reboot_sim
+$L boot-restore
+sleep 1
+check "boot-restore brings back infinite keep-awake" 'prevent_is 1 && $L status | grep -qx "awake_mode=infinite" && kill -0 "$(cat "$RUNDIR/watch.pid")" 2>/dev/null'
+check "boot-restore brings back the light of the mode and the user level" '[ "$(cat "$STATE/fl")" = 0 ] && [ "$(cat "$RUNDIR/light.user")" = 15 ] && [ "$(sv light_user)" = 15 ]'
+check "boot-restore keeps the state" '[ "$(sv awake)" = inf ]'
+$L awake-off >/dev/null
+check "after awake-off the light is back at the user level" '[ "$(cat "$STATE/fl")" = 15 ]'
+lib set_setting light_awake keep
+
+# A timed mode: back with the same end, never longer.
+$L awake-on 1h >/dev/null
+END=$(cat "$RUNDIR/awake.until")
+reboot_sim
+$L boot-restore
+check "a timed mode whose end lies ahead comes back with the same end" '[ "$(cat "$RUNDIR/awake.until")" = "$END" ] && [ "$(cat "$RUNDIR/awake.label")" = 1h ] && prevent_is 1'
+reboot_sim
+printf 'awake=until %s\nawake_label=1h\nlight_user=\n' "$(( $(date +%s) - 60 ))" >"$SF"
+$L boot-restore
+check "a timed mode that ended while the Kindle was off stays off" 'prevent_is 0 && $L status | grep -qx "awake=off" && [ "$(sv awake)" = off ] && grep -q "ended while the Kindle was off" "$RUNDIR/kindle-devkit.log"'
+printf 'awake=until %s\nawake_label=1h\n' "$(( $(date +%s) + 90000 ))" >"$SF"
+$L boot-restore
+check "an end more than 24 h ahead is not restored" 'prevent_is 0 && [ "$(sv awake)" = off ]'
+printf 'awake=until 12;reboot\nawake_label=$(id)\nlight_user=99\n' >"$SF"
+echo 7 >"$STATE/fl"
+: >"$STATE/calls"
+$L boot-restore
+check "a damaged state file starts nothing and leaves the light" 'prevent_is 0 && [ "$(cat "$STATE/fl")" = 7 ] && ! grep -q "reboot\|flIntensity" "$STATE/calls"'
+echo 15 >"$STATE/fl"
+printf 'awake=inf\nawake_label=inf\nlight_user=9\n' >"$SF"
+echo '{"battInfo":[{"type":"PRIMARY","cap":5,"charging":false}]}' >"$STATE/batt"
+$L boot-restore
+check "the battery guard also applies at boot; the light still comes back" 'prevent_is 0 && [ "$(cat "$STATE/fl")" = 9 ] && [ "$(sv awake)" = off ]'
+echo '{"battInfo":[{"type":"PRIMARY","cap":65,"charging":false}]}' >"$STATE/batt"
+
+# powerd late or missing; kill switch; remember switched off by hand.
+printf 'awake=inf\nawake_label=inf\nlight_user=\n' >"$SF"
+echo forever >"$STATE/powerd_down"
+KDEV_BOOT_WAIT=2 $L boot-restore
+rc=$?
+check "boot-restore gives up when powerd does not answer in time" '[ "$rc" = 1 ] && prevent_is 0 && [ "$(sv awake)" = inf ] && grep -q "powerd did not answer within 2s" "$RUNDIR/kindle-devkit.log"'
+echo 2 >"$STATE/powerd_down"
+KDEV_BOOT_WAIT=10 $L boot-restore
+check "boot-restore waits for powerd and then restores" 'prevent_is 1 && $L status | grep -qx "awake_mode=infinite"'
+rm -f "$STATE/powerd_down"
+reboot_sim
+touch "$R/mnt/us/kindle-devkit/NO_AUTOSTART"
+$L boot-restore
+check "the kill switch NO_AUTOSTART stops boot-restore" 'prevent_is 0 && [ -f "$JOB" ] && grep -q "kill switch" "$RUNDIR/kindle-devkit.log" && $L status | grep -qx "no_autostart=true"'
+rm -f "$R/mnt/us/kindle-devkit/NO_AUTOSTART"
+lib set_setting remember off
+$L boot-restore
+check "boot-restore with remember=off (edited by hand) removes job and state" 'prevent_is 0 && [ ! -e "$JOB" ] && [ ! -e "$SF" ]'
+check "boot-restore runs from the job: the job calls it" '$L remember on >/dev/null && grep -q "boot-restore" "$JOB"'
+
+# power reboot keeps the remembered mode, so it comes back after the start.
+export KDEV_POWER_DELAY=0 KDEV_POWER_WAIT=1
+$L awake-on inf >/dev/null
+$L power reboot >/dev/null
+_n=0; while lib power_pending && [ "$_n" -lt 10 ]; do sleep 1; _n=$((_n + 1)); done
+check "power reboot ends the mode but keeps the remembered state" 'prevent_is 0 && [ "$(sv awake)" = inf ] && grep -q "^reboot" "$STATE/calls"'
+reboot_sim
+$L boot-restore
+check "after power reboot the mode comes back" '$L status | grep -qx "awake_mode=infinite"'
+unset KDEV_POWER_DELAY KDEV_POWER_WAIT
+
+# remember off, and a job that cannot be written
+$L remember off >"$R/out"
+check "remember off removes job and state, the mode keeps running" '[ ! -e "$JOB" ] && [ ! -e "$SF" ] && prevent_is 1 && grep -q "removed" "$R/out"'
+check "remember with a bad value is refused" '$L remember maybe >/dev/null; [ $? = 2 ] && [ "$(lib get remember)" = off ]'
+if [ "$(id -u)" != 0 ]; then
+    touch "$STATE/mntroot_fail"
+    $L remember on >"$R/out"
+    rc=$?
+    check "remember on fails cleanly when the job cannot be written" '[ "$rc" = 1 ] && [ "$(lib get remember)" = off ] && [ ! -e "$JOB" ] && [ ! -e "$SF" ] && grep -q "stays off" "$R/out"'
+    rm -f "$STATE/mntroot_fail"
+fi
+
+# install and uninstall
+$L remember on >/dev/null
+lib ak_remove_upstart_job
+sh "$PKG_DIR/install.sh" upgrade >/dev/null 2>&1
+check "install writes a missing job again when remember=on" '[ -f "$JOB" ]'
+sh "$PKG_DIR/uninstall.sh" upgrade >/dev/null 2>&1
+check "uninstall.sh upgrade keeps job and state" '[ -f "$JOB" ] && [ -f "$SF" ]'
+sh "$PKG_DIR/install.sh" upgrade >/dev/null 2>&1
+sh "$PKG_DIR/uninstall.sh" >/dev/null 2>&1
+check "a full uninstall removes job and state, the settings stay" '[ ! -e "$JOB" ] && [ ! -e "$SF" ] && [ -f "$SETTINGS" ]'
+$L awake-off >/dev/null
+
+# ---------------------------------------------------------------- quick actions and reset
+
+setup reset
+D=$R/mnt/us/documents
+SF=$R/mnt/us/kindle-devkit/state.txt
+JOB=$R/etc/upstart/kindle-devkit.conf
+sh "$PKG_DIR/install.sh" >/dev/null 2>&1
+$L quick awake-1h,refresh >"$R/out"
+check "quick LIST puts the chosen entries into the library" '[ "$(ls "$D" | tr "\n" " ")" = "kdev-app.sh kdev-awake-1h.sh kdev-refresh.sh " ] && grep -qx "quick_actions=awake-1h,refresh" "$SETTINGS"'
+check "quick asks the library to rescan" 'grep -q "doFullScan" "$STATE/calls"'
+$L quick on >/dev/null
+check "quick on puts all six into the library" '[ "$(ls "$D" | wc -l)" = 7 ]'
+check "quick with an unknown action is refused" '$L quick awake-2h >/dev/null; [ $? = 2 ] && $L quick "on;reboot" >/dev/null; [ $? = 2 ] && grep -qx "quick_actions=on" "$SETTINGS"'
+lib set_setting lang de
+lib set_setting battery_min 30
+lib set_setting light_dim_after 5
+echo 15 >"$STATE/fl"
+$L remember on >/dev/null
+$L awake-on inf >/dev/null
+$L light 3 >/dev/null
+$L reset >"$R/out"
+check "reset ends keep-awake and brings back the light" 'prevent_is 0 && $L status | grep -qx "awake=off" && [ "$(cat "$STATE/fl")" = 15 ] && [ ! -f "$RUNDIR/light.user" ]'
+check "reset makes settings.txt new from settings.default and keeps the language" '[ "$(grep -v "^lang=" "$SETTINGS")" = "$(grep -v "^lang=" "$PKG_DIR/settings.default")" ] && grep -qx "lang=de" "$SETTINGS"'
+check "reset removes the remembered state and the autostart job" '[ ! -e "$SF" ] && [ ! -e "$JOB" ]'
+check "reset leaves only the app entry in the library" '[ "$(ls "$D")" = kdev-app.sh ]'
+check "reset reports in the language of the settings" 'grep -q "zurückgesetzt" "$R/out"'
+lib set_setting lang auto
+$L reset >/dev/null
+check "reset with lang=auto keeps auto" 'grep -qx "lang=auto" "$SETTINGS"'
+
 # ---------------------------------------------------------------- app server
 
 setup server
@@ -651,7 +840,7 @@ body() { req "$@" | tail -n 1; }
 T="t=$AK_TOKEN"
 check "status with token answers 200" '[ "$(code "/api/status?$T")" = 200 ]'
 body "/api/status?$T" >"$R/status.json"
-check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.4.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
+check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.5.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
 if command -v python3 >/dev/null 2>&1; then
     check "status parses as JSON" 'python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" "$R/status.json"'
 fi
@@ -714,6 +903,23 @@ check "set light_dim_after and light_dim work" '[ "$(code "/api/set?k=light_dim_
 check "invalid light settings are refused" '[ "$(code "/api/set?k=light_dim_after&v=2&$T")" = 400 ] && [ "$(code "/api/set?k=light_awake&v=25&$T")" = 400 ] && [ "$(code "/api/set?k=light_dim&v=on&$T")" = 400 ]'
 code "/api/awake-off?$T" >/dev/null
 check "status reports Wi-Fi and SSH" 'body "/api/status?$T" | grep -q "\"wifi_ip\":\"192.0.2.17\",\"ssh\":true,\"ssh_port\":\"22\""'
+check "status reports remember, autostart and quick actions" 'body "/api/status?$T" | grep -q "\"remember\":\"off\",\"autostart\":false,\"no_autostart\":false,\"quick_actions\":\"\"}$"'
+SJOB=$R/etc/upstart/kindle-devkit.conf
+check "set remember=on writes the job and answers the new status" 'body "/api/set?k=remember&v=on&$T" | grep -q "\"remember\":\"on\",\"autostart\":true," && [ -f "$SJOB" ] && [ -f "$R/mnt/us/kindle-devkit/state.txt" ]'
+check "set remember with another value is refused" '[ "$(code "/api/set?k=remember&v=yes&$T")" = 400 ] && [ -f "$SJOB" ]'
+check "set remember=off removes job and state" 'body "/api/set?k=remember&v=off&$T" | grep -q "\"remember\":\"off\",\"autostart\":false," && [ ! -e "$SJOB" ] && [ ! -e "$R/mnt/us/kindle-devkit/state.txt" ]'
+if [ "$(id -u)" != 0 ]; then
+    touch "$STATE/mntroot_fail"
+    check "a job that cannot be written answers 500 autostart and leaves remember off" '[ "$(code "/api/set?k=remember&v=on&$T")" = 500 ] && body "/api/set?k=remember&v=on&$T" | grep -q "\"error\":\"autostart\"" && grep -qx "remember=off" "$SETTINGS" && [ ! -e "$SJOB" ]'
+    rm -f "$STATE/mntroot_fail"
+fi
+check "quick?v=LIST installs the chosen entries" 'body "/api/quick?v=awake-inf,ui-restart&$T" | grep -q "\"quick_actions\":\"awake-inf,ui-restart\"}$" && [ -f "$R/mnt/us/documents/kdev-awake-inf.sh" ] && [ -f "$R/mnt/us/documents/kdev-ui-restart.sh" ] && [ ! -e "$R/mnt/us/documents/kdev-awake-1h.sh" ]'
+check "quick?v=on lists all six in the status" 'body "/api/quick?v=on&$T" | grep -q "\"quick_actions\":\"awake-1h,awake-4h,awake-inf,awake-off,refresh,ui-restart\"}$"'
+check "quick with a bad or missing value is refused" '[ "$(code "/api/quick?v=reboot&$T")" = 400 ] && [ "$(code "/api/quick?$T")" = 400 ] && [ "$(code "/api/quick?v=on;id&$T")" = 400 ] && [ "$(code "/api/quick?v=awake-1h,,refresh&$T")" = 400 ]'
+check "quick?v=off leaves only the app entry" 'body "/api/quick?v=off&$T" | grep -q "\"quick_actions\":\"\"}$" && [ "$(ls "$R/mnt/us/documents" | grep -c "^kdev-")" = 1 ]'
+code "/api/set?k=remember&v=on&$T" >/dev/null
+code "/api/awake?d=inf&$T" >/dev/null
+check "reset answers the status after the reset" 'body "/api/reset?$T" | grep -q "\"awake\":false,.*\"battery_min\":\"15\",.*\"remember\":\"off\",\"autostart\":false," && grep -qx "lang=de" "$SETTINGS" && [ ! -e "$SJOB" ] && prevent_is 0'
 
 # Jobs of the kit, with a test API that offers one long action.
 cat >"$R/api-jobs.sh" <<'EOS'
@@ -849,6 +1055,11 @@ if command -v bash >/dev/null 2>&1 && env -u KINDLE_HOST true 2>/dev/null; then
     check "kdev power reboot -y and a yes go on to the Kindle" '$KD power reboot -y 2>&1 | grep -q "KINDLE_HOST is not set" && echo y | $KD power poweroff 2>&1 | grep -q "KINDLE_HOST is not set"'
     check "kdev power refresh does not ask" '$KD power refresh </dev/null 2>&1 | grep -q "KINDLE_HOST is not set"'
     check "kdev help lists the power commands" '$KD help | grep -q "kdev power reboot \[-y\]" && $KD help | grep -q "kdev power poweroff"'
+    check "kdev reset stops without a yes" 'out=$(echo n | $KD reset 2>&1); [ $? = 1 ] && echo "$out" | grep -q "Not confirmed" && out=$($KD reset </dev/null 2>&1); [ $? = 1 ]'
+    check "kdev reset -y and a yes go on to the Kindle" '$KD reset -y 2>&1 | grep -q "KINDLE_HOST is not set" && echo y | $KD reset 2>&1 | grep -q "KINDLE_HOST is not set"'
+    check "kdev reset refuses other arguments" '$KD reset now 2>&1 | grep -q "usage: kdev reset"'
+    check "kdev quick and remember check their arguments" '$KD quick "on;id" 2>&1 | grep -q "usage: kdev quick" && $KD quick awake-2h 2>&1 | grep -q "usage: kdev quick" && $KD quick 2>&1 | grep -q "usage: kdev quick" && $KD remember yes 2>&1 | grep -q "usage: kdev remember" && $KD quick awake-1h,refresh 2>&1 | grep -q "KINDLE_HOST is not set" && $KD remember on 2>&1 | grep -q "KINDLE_HOST is not set"'
+    check "kdev help lists reset, remember and quick" '$KD help | grep -q "kdev reset \[-y\]" && $KD help | grep -q "kdev remember on|off" && $KD help | grep -q "kdev quick off|on|LIST"'
 fi
 
 # ---------------------------------------------------------------- app session
@@ -893,14 +1104,29 @@ if command -v node >/dev/null 2>&1; then
     done
 fi
 if command -v node >/dev/null 2>&1; then
-    node "$HERE/kit-web.js" "$REPO/package/appkit/web/appkit.js" >"$TMP_BASE/kit.out" 2>&1
+    node "$HERE/kit-web.js" "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js" "$REPO/package/app/waf/index.html" >"$TMP_BASE/kit.out" 2>&1
     rc=$?
     cat "$TMP_BASE/kit.out"
     PASS=$((PASS + $(grep -c "^ok " "$TMP_BASE/kit.out")))
     FAIL=$((FAIL + $(grep -c "^FAIL " "$TMP_BASE/kit.out")))
     [ "$rc" = 0 ] || [ "$(grep -c "^FAIL " "$TMP_BASE/kit.out")" != 0 ] || not_ok "tests/kit-web.js ran"
 fi
-check "the app icon of the page is the icon of the library entry" '[ "$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$REPO/package/scriptlets/kdev-app.sh")" = "$(base64 <"$REPO/package/app/waf/icons/app.png" | tr -d "\n")" ]'
+# The library tile (portrait, with the name) and the app icon of the loading
+# screen (square) are two pictures now; both must come from make-icon.py
+# and the committed symbol, so a new run gives the same bytes.
+if command -v python3 >/dev/null 2>&1 && python3 -I -c "import PIL" 2>/dev/null && command -v rsvg-convert >/dev/null 2>&1; then
+    IC=$TMP_BASE/icon-check
+    mkdir -p "$IC"
+    cp "$REPO/package/scriptlets/kdev-app.sh" "$IC/kdev-app.sh"
+    python3 -I "$REPO/tools/make-icon.py" --symbol "$REPO/tools/icons/kindle-devkit.svg" --name "Devkit" \
+        --scriptlet "$IC/kdev-app.sh" --square "$IC/app.png" >/dev/null 2>&1
+    check "the library tile and app.png are what make-icon.py makes from tools/icons/kindle-devkit.svg" 'cmp -s "$IC/kdev-app.sh" "$REPO/package/scriptlets/kdev-app.sh" && cmp -s "$IC/app.png" "$REPO/package/app/waf/icons/app.png"'
+fi
+check "the library tile is a portrait tile of 477 x 729" '[ "$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$REPO/package/scriptlets/kdev-app.sh" | base64 -d 2>/dev/null | od -An -tu1 -j16 -N8 | tr -s " " | sed "s/^ //")" = "0 0 1 221 0 0 2 217" ]'
+check "the quick action entries run kpm launch with their action" '( for q in "awake-1h:awake-on 1h" "awake-4h:awake-on 4h" "awake-inf:awake-on inf" "awake-off:awake-off" "refresh:power refresh" "ui-restart:power ui"; do grep -qx "/var/local/kmc/bin/kpm launch kindle-devkit ${q#*:} 2>/dev/null" "$REPO/package/scriptlets/kdev-${q%%:*}.sh" || exit 1; done )'
+QA=$(sed -n 's/^AK_QUICK_ACTIONS="\(.*\)"$/\1/p' "$REPO/package/lib.sh")
+check "every quick action has an entry and the app lists them all" '[ -n "$QA" ] && ( for q in $QA; do [ -f "$REPO/package/scriptlets/kdev-$q.sh" ] && grep -q "\"$q\"" "$REPO/package/app/waf/app.js" || exit 1; done ) && [ "$(ls "$REPO/package/scriptlets" | wc -l)" = 7 ]'
+check "the page has the reset button with the kit icon, bound with bindPress" 'grep -q "<button id=\"b-reset\" class=\"power\" type=\"button\"><img class=\"picon\" src=\"icons/reset.svg\"" "$REPO/package/app/waf/index.html" && grep -q "AK.bindPress(\"b-reset\", openReset)" "$REPO/package/app/waf/app.js" && grep -q "AK.bindPress(\"b-quick\", openQuick)" "$REPO/package/app/waf/app.js"'
 # ES5 only: no arrow functions, let/const, template strings or classes.
 check "the page scripts use ES5 only" '! grep -nE "=>|\blet |\bconst |\`|^\s*class " "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js"'
 check "the page has the power button with its icon, bound with bindPress" 'grep -q "<button id=\"b-power\" class=\"power\" type=\"button\"><img class=\"picon\" src=\"icons/power.svg\"" "$REPO/package/app/waf/index.html" && grep -q "AK.bindPress(\"b-power\", openPower)" "$REPO/package/app/waf/app.js"'

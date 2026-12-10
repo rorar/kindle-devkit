@@ -1,7 +1,10 @@
 /* tests/kit-web.js - tests of appkit.js (touch, buttons, loading screen) in
  * node, with a small stand-in for the page and a virtual clock.
  *
- *   node tests/kit-web.js package/appkit/web/appkit.js
+ *   node tests/kit-web.js package/appkit/web/appkit.js [APP.JS INDEX.HTML]
+ *
+ * With APP.JS and INDEX.HTML it also loads the app page of kindle-devkit on
+ * top of the kit and checks its reset, quick action and remember controls.
  *
  * Prints one line per check and ends with code 1 if a check fails.
  */
@@ -17,7 +20,8 @@ function check(name, ok) {
 }
 
 // page builds a fresh page with the kit loaded and returns its parts.
-// opts.session sets AK_SESSION; opts.i18n sets AK_I18N.
+// opts.session sets AK_SESSION; opts.i18n sets AK_I18N; opts.app {js, html}
+// creates the elements with an id of html and runs js after the kit.
 function page(opts) {
     opts = opts || {};
     var clock = 1000000, timers = [], seq = 0, ids = {}, scrolls = [], requests = [];
@@ -117,6 +121,11 @@ function page(opts) {
     };
     vm.createContext(ctx);
     vm.runInContext(source + "\nthis.AK = AK;", ctx);
+    if (opts.app) {
+        var idre = /<([a-zA-Z]+)[^>]*\bid="([^"]+)"/g, im;
+        while ((im = idre.exec(opts.app.html)) !== null) { if (!ids[im[2]]) { new Elem(im[1].toUpperCase(), im[2]); } }
+        vm.runInContext(opts.app.js, ctx);
+    }
 
     function advance(ms) {
         var end = clock + ms, next;
@@ -415,6 +424,59 @@ function page(opts) {
     req.answer(200, { ok: true, path: "/mnt/us", parent: null, dirs: [], more: false });
     check("cancel closes, and a late answer does not open it again", !p.AK.dialogOpen() && picked === null);
 }());
+
+// ------------------------------------------------------------ app page of kindle-devkit
+
+if (process.argv[3]) {
+    (function () {
+        var appJs = fs.readFileSync(process.argv[3], "utf8"), html = fs.readFileSync(process.argv[4], "utf8");
+        var p = page({ session: { port: 45000, token: "abc" }, app: { js: appJs, html: html } }), n, ov;
+        var st = { ok: true, "package": "0.5.0", lang: "en", lang_setting: "auto", system_lang: "en_US", awake: false,
+                   infinite: false, label: "", left_s: null, until_hm: "", until_day: "", ended: "", now_hm: "12:00",
+                   battery: 65, charging: false, battery_min: "15", wifi_ip: "", ssh: false, ssh_port: "", light: 15,
+                   light_max: 24, light_user: null, light_dimmed: false, light_awake: "keep", light_dim_after: "off",
+                   light_dim: "0", touch_detect: true, remember: "off", autostart: false, no_autostart: false,
+                   quick_actions: "awake-4h,awake-off" };
+        function last() { return p.requests[p.requests.length - 1]; }
+        function path() { return last().url.replace(/^http:\/\/127\.0\.0\.1:45000\/api\//, "").replace(/[?&]t=abc&n=[0-9]+$/, ""); }
+        check("app: the page asks for the status first", path() === "status");
+        last().answer(200, st);
+        check("app: the quick actions row names the chosen actions",
+              /awake-4h/.test(p.ids["s-quick"].textContent) && /awake-off/.test(p.ids["s-quick"].textContent));
+        check("app: the remember row shows off", /sel/.test(p.ids["c-remember-off"].className) && !/sel/.test(p.ids["c-remember-on"].className));
+        n = p.requests.length;
+        p.tap("b-reset");
+        ov = p.ids["ak-overlay"];
+        check("app: the reset button opens a question, nothing happens yet", p.AK.dialogOpen() && p.ids["d-rs-yes"] && p.requests.length === n);
+        check("app: the confirm button sits below a block of fixed least height",
+              ov.innerHTML.indexOf('class="ptext"') >= 0 && ov.innerHTML.indexOf('class="ptext"') < ov.innerHTML.indexOf('id="d-rs-yes"'));
+        p.tap("d-rs-no");
+        check("app: cancel closes the question without a request", !p.AK.dialogOpen() && p.requests.length === n);
+        p.tap("b-reset");
+        p.tap("d-rs-yes");
+        check("app: confirm asks the server for reset", path() === "reset" && !p.AK.dialogOpen());
+        last().answer(200, st);
+        p.tap("b-quick");
+        check("app: the quick dialog marks the chosen actions",
+              /sel/.test(p.ids["ak-quick-awake-4h"].className) && /sel/.test(p.ids["ak-quick-awake-off"].className) &&
+              !/sel/.test(p.ids["ak-quick-awake-1h"].className) && p.ids["ak-quick-ui-restart"]);
+        p.tap("ak-quick-awake-1h");
+        p.tap("ak-quick-awake-off");
+        p.tap("ak-quick-ok");
+        check("app: Save sends the choice in list order", path() === "quick?v=awake-1h,awake-4h");
+        last().answer(200, st);
+        p.tap("b-quick");
+        p.tap("ak-quick-awake-4h");
+        p.tap("ak-quick-awake-off");
+        p.tap("ak-quick-ok");
+        check("app: nothing chosen sends off", path() === "quick?v=off");
+        last().answer(200, st);
+        p.tap("c-remember-on");
+        check("app: remember on sends set remember", path() === "set?k=remember&v=on");
+        last().answer(500, { ok: false, error: "autostart" });
+        check("app: a job that cannot be written shows a note", /errAutostart/.test(p.ids.note.textContent) && !/hidden/.test(p.ids.note.className));
+    }());
+}
 
 console.log("kit-web: " + pass + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

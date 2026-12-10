@@ -11,7 +11,18 @@
 #   awake-off              normal power saving
 #   light?v=LEVEL          frontlight 0-24, or "restore"
 #   set?k=KEY&v=VALUE      KEY: lang, battery_min, light_awake,
-#                          light_dim_after, light_dim
+#                          light_dim_after, light_dim, remember.
+#                          remember=on writes the autostart job
+#                          /etc/upstart/kindle-devkit.conf and state.txt;
+#                          500 autostart if the job cannot be written (the
+#                          setting stays off). remember=off removes both.
+#   quick?v=LIST           quick actions in the library: off, on, or a comma
+#                          list of awake-1h, awake-4h, awake-inf, awake-off,
+#                          refresh, ui-restart; the library is scanned again
+#   reset                  launch.sh reset: keep-awake off, light back,
+#                          settings from settings.default (the language
+#                          stays), state.txt and autostart job removed,
+#                          quick actions off
 #   power?v=ACTION         ui, refresh, reboot or poweroff (launch.sh power).
 #                          Answers 202 at once; the action runs detached
 #                          after 1-3 s, so this answer goes out first.
@@ -47,7 +58,8 @@ status_json() {
     _lu=$(cat "$LIGHT_USER" 2>/dev/null)
     _touch=false
     touch_read && _touch=true
-    printf '{"ok":true,%s,"awake":%s,"infinite":%s,"label":%s,"left_s":%s,"until_hm":%s,"until_day":%s,"ended":%s,"now_hm":%s,"battery":%s,"charging":%s,"battery_min":%s,"wifi_ip":%s,"ssh":%s,"ssh_port":%s,"light":%s,"light_max":%s,"light_user":%s,"light_dimmed":%s,"light_awake":%s,"light_dim_after":%s,"light_dim":%s,"touch_detect":%s}' \
+    _quick=$(ak_quick_selected | tr '\n' ',' | sed 's/,$//')
+    printf '{"ok":true,%s,"awake":%s,"infinite":%s,"label":%s,"left_s":%s,"until_hm":%s,"until_day":%s,"ended":%s,"now_hm":%s,"battery":%s,"charging":%s,"battery_min":%s,"wifi_ip":%s,"ssh":%s,"ssh_port":%s,"light":%s,"light_max":%s,"light_user":%s,"light_dimmed":%s,"light_awake":%s,"light_dim_after":%s,"light_dim":%s,"touch_detect":%s,"remember":%s,"autostart":%s,"no_autostart":%s,"quick_actions":%s}' \
         "$(kit_status_fields)" "$_awake" "$_inf" \
         "$(json_str "$([ "$_awake" = true ] && cat "$LABEL" 2>/dev/null)")" "$_left" \
         "$(json_str "$_hm")" "$(json_str "$_day")" \
@@ -58,7 +70,9 @@ status_json() {
         "$(json_num "$(fl_get)")" "$(json_num "$(fl_max)")" "$(json_num "$_lu")" \
         "$([ -f "$LIGHT_DIMMED" ] && echo true || echo false)" \
         "$(json_str "$(get light_awake)")" "$(json_str "$(get light_dim_after)")" \
-        "$(json_str "$(get light_dim)")" "$_touch"
+        "$(json_str "$(get light_dim)")" "$_touch" \
+        "$(json_str "$(get remember)")" "$(json_bool ak_autostart_enabled)" \
+        "$([ -e "$AK_NO_AUTOSTART" ] && echo true || echo false)" "$(json_str "$_quick")"
 }
 
 # awake ARG... runs launch.sh awake-on and answers with the new status.
@@ -109,12 +123,28 @@ app_route() {
             fi
             reply "200 OK" "$(status_json)" ;;
         set)
-            set_from_query lang battery_min light_awake light_dim_after light_dim
+            set_from_query lang battery_min light_awake light_dim_after light_dim remember
             # A new light while keep-awake runs applies at once.
             case "$(param k)" in
                 light_awake) awake_on && light_apply ;;
                 light_dim_after) [ "$(param v)" = off ] && light_undim ;;
+                remember)
+                    if ! remember_apply; then
+                        set_setting remember off
+                        remember_apply
+                        fail "500 Internal Server Error" "autostart"
+                    fi ;;
             esac
+            reply "200 OK" "$(status_json)" ;;
+        quick)
+            set_setting quick_actions "$(param v)" || fail "400 Bad Request" "value"
+            quick_install
+            rescan_library
+            log "app: quick actions $(get quick_actions)"
+            reply "200 OK" "$(status_json)" ;;
+        reset)
+            sh "$AK_LAUNCH" reset >/dev/null 2>&1
+            log "app: reset"
             reply "200 OK" "$(status_json)" ;;
         power)
             _v=$(param v)

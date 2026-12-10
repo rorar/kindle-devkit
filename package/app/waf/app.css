@@ -23,11 +23,12 @@ input.numin { width: 220px; height: 100px; font-size: 52px; text-align: center; 
 .segrow button.seg.first { width: 24%; }
 .foot button.link { margin-left: 16px; }
 
-/* page header: "Status" left, power button top right (tap area 100 x 100) */
+/* page header: "Status" left, reset and power buttons top right (tap
+   areas 100 x 100, 30 px apart) */
 table.phead { width: 100%; border-collapse: collapse; margin: 0 0 12px 0; }
 table.phead td { padding: 0; vertical-align: middle; }
 table.phead td.section { margin: 0; }
-td.phr { width: 110px; text-align: right; }
+td.phr { width: 130px; text-align: right; }
 button.power { width: 100px; height: 100px; padding: 0; }
 img.picon { width: 64px; height: 64px; vertical-align: middle; }
 
@@ -37,3 +38,6 @@ button.lrow.prow { height: auto; min-height: 110px; padding: 12px 24px; }
 /* The confirm buttons sit below the place of the rows of the power menu,
    so a second tap on the same spot does not confirm. */
 .ptext { min-height: 720px; }
+
+/* remember: two segments, a little wider */
+#c-remember button.seg { width: 24%; }

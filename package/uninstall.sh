@@ -2,9 +2,11 @@
 # uninstall.sh - KPM uninstall hook of kindle-devkit.
 #
 # "uninstall.sh upgrade": KPM replaces the package. A running keep-awake
-# mode only pauses; install.sh resumes it with the same deadline.
-# "uninstall.sh": the package is removed. The mode ends; scriptlets and the
-# app go. The settings in /mnt/us/kindle-devkit stay.
+# mode only pauses; install.sh resumes it with the same deadline. The
+# autostart job (remember=on) and state.txt stay.
+# "uninstall.sh": the package is removed. The mode ends; scriptlets, the
+# app, the autostart job /etc/upstart/kindle-devkit.conf and state.txt go.
+# The settings in /mnt/us/kindle-devkit stay.
 #
 # KPM stops the removal if this script fails, so it always ends with 0.
 
@@ -21,7 +23,13 @@ if [ "${1:-}" = upgrade ]; then
 fi
 
 sh "$PKG_DIR/launch.sh" awake-off >/dev/null 2>&1
+ak_remove_upstart_job || log "uninstall: could not remove the autostart job"
+rm -f "$STATE_FILE"
 remove_scriptlets kdev-
+for _lg in $LEGACY_SCRIPTLETS; do
+    rm -f "$DOCS_DIR/$_lg"
+    rm -rf "$DOCS_DIR/$_lg.sdr"
+done
 rescan_library
 unregister_waf
 msg removed

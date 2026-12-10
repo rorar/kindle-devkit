@@ -10,6 +10,7 @@
     var LIGHT = ["keep", "off", "4", "8", "12"];
     var DIM_AFTER = ["off", "1", "5", "15"];
     var DIM_LEVEL = ["0", "2", "4"];
+    var QUICK = ["awake-1h", "awake-4h", "awake-inf", "awake-off", "refresh", "ui-restart"];
     var status = null, lastJson = "", gotAt = 0;
     var note = "", noteUntil = 0;
     var custom = { v: 30, unit: "m" };
@@ -107,6 +108,29 @@
         AK.segmented("c-diml", s.light_dim, opts, function (v) { api("set?k=light_dim&v=" + v); });
     }
 
+    // quickLabels() names the quick actions as in the library.
+    function quickLabels() {
+        var out = {}, i;
+        for (i = 0; i < QUICK.length; i++) { out[QUICK[i]] = t("qa-" + QUICK[i]); }
+        return out;
+    }
+
+    function quickList(s) { return s.quick_actions ? s.quick_actions.split(",") : []; }
+
+    function renderMore(s) {
+        AK.setText("l-remember", t("remember"));
+        AK.setText("s-remember", s.no_autostart ? t("rememberKill") : t("rememberSub"));
+        AK.segmented("c-remember", s.remember, [["off", t("off")], ["on", t("on")]], function (v) {
+            api("set?k=remember&v=" + v);
+        });
+
+        var q = quickList(s), names = [], labels = quickLabels(), i;
+        for (i = 0; i < q.length; i++) { names.push(labels[q[i]] || q[i]); }
+        AK.setText("l-quick", t("quick"));
+        AK.setText("s-quick", q.length ? names.join(" · ") : t("quickNone"));
+        AK.setText("b-quick", t("quickChoose"));
+    }
+
     function render() {
         var s = status, i, lines = [];
         AK.chrome(t("title"));
@@ -117,15 +141,19 @@
             AK.setIcon("dot", "off");
             AK.setHtml("details", "");
             AK.show("b-off", false);
+            AK.setActive("b-reset", false);
+            AK.setActive("b-quick", false);
             return;
         }
+        AK.setActive("b-reset", true);
+        AK.setActive("b-quick", true);
         AK.setLang(s.lang);
 
         if (s.awake) {
             AK.setText("state-text", s.infinite ? t("stateInf") : t("stateOn"));
             AK.setIcon("dot", s.infinite ? "inf" : "ok");
             if (s.infinite) {
-                lines.push(t("infLine"));
+                lines.push(s.remember === "on" ? t("infLineRemember") : t("infLine"));
             } else {
                 lines.push(s.until_day === "tomorrow" ?
                     t("leftUntilTomorrow", duration(secondsLeft()), s.until_hm) :
@@ -181,6 +209,7 @@
         });
 
         renderLight(s);
+        renderMore(s);
 
         AK.setText("l-lang", t("lang"));
         AK.langButton("c-lang", s.lang, s.lang_setting, t("langAuto"), openLang);
@@ -219,6 +248,8 @@
             if (data && data.ok) { took(data); return; }
             if (code === 409 && data && data.error === "battery") {
                 flash(t("errBattery", status ? status.battery_min : "?"));
+            } else if (data && data.error === "autostart") {
+                flash(t("errAutostart"));
             } else if (!data) {
                 lost();
                 return;
@@ -409,6 +440,7 @@
             title = a === "reboot" ? t("rebootTitle") : t("offTitle");
             ok = a === "reboot" ? t("rebootButton") : t("offConfirm");
             lines = [t("pwNet"), t("pwAwake"), t("pwJobman")];
+            if (status && status.remember === "on") { lines.push(t("pwRemember")); }
             if (a === "poweroff") { lines.push(t("pwPowerButton")); }
         }
         html = '<div class="dtitle">' + esc(title) + '</div><div class="ptext">';
@@ -443,6 +475,34 @@
         });
     }
 
+    // ---------------------------------------------------------- reset and quick actions
+
+    // Reset (button top left of the power button) names what goes back and
+    // asks once. Like the power menu, the buttons sit low on the screen,
+    // far from the place of the reset button. Ids d-rs-* are for AK_AUTOTEST.
+    function openReset() {
+        if (!status) { return; }
+        var lines = [t("resetAwake"), t("resetSettings"), t("resetRemember"), t("resetQuick")], i;
+        var html = '<div class="dtitle">' + esc(t("resetTitle")) + '</div><div class="ptext">';
+        for (i = 0; i < lines.length; i++) { html += '<div class="dtext">' + esc(lines[i]) + "</div>"; }
+        html += "</div>" + AK.buttonPair(AK.button("no", esc(t("cancel")), "cancel", "d-rs-no"),
+                                         AK.button("yes", esc(t("resetButton")), "danger", "d-rs-yes"));
+        AK.dialog(html, function (b) {
+            AK.closeDialog();
+            if (b !== "yes") { return; }
+            AK.api("reset", function (data) {
+                if (data && data.ok) { took(data); flash(t("resetDone")); } else { flash(t("errFailed")); schedule(1000); }
+            });
+        });
+    }
+
+    function openQuick() {
+        if (!status) { return; }
+        AK.quickDialog(QUICK, quickLabels(), quickList(status), function (list) {
+            api("quick?v=" + (list.length ? list.join(",") : "off"));
+        }, { title: t("quickTitle"), hint: t("quickHint") });
+    }
+
     // ---------------------------------------------------------- controls
 
     function bindPreset(p) {
@@ -454,6 +514,8 @@
     AK.bindPress("b-until", openUntil);
     AK.bindPress("b-info", openInfo);
     AK.bindPress("b-power", openPower);
+    AK.bindPress("b-reset", openReset);
+    AK.bindPress("b-quick", openQuick);
 
     AK.init({ appId: APP_ID, name: t("title"), icon: "icons/app.png", lostAfter: 10000,
               onShow: function () { render(); schedule(0); },

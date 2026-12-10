@@ -6,14 +6,18 @@
 # Keep-awake mode: the property preventScreenSaver of powerd stops the
 # screen saver and with it the sleep, so Wi-Fi and SSH stay up. A watcher
 # process ends the mode at its deadline or when the battery guard fires,
-# and sets the property again if another program reset it. Everything lives
-# in /tmp, so a restart of the Kindle ends the mode.
+# and sets the property again if another program reset it. The mode lives
+# in /tmp, so a restart of the Kindle ends it, unless the setting remember
+# is on: then state.txt in the data folder keeps it, and the autostart job
+# brings it back after the restart (launch.sh boot-restore, see "Remember").
 
 KT_ROOT=${KT_ROOT:-}
 AK_APP=kindle-devkit
 AK_WAF_ID=io.github.rorar.kindledevkit
 PKG_DIR=${PKG_DIR:-$KT_ROOT/mnt/us/kmc/kpm/packages/$AK_APP}
-AK_DEFAULTS="lang=auto battery_min=15 light_awake=keep light_dim_after=off light_dim=0"
+AK_DEFAULTS="lang=auto battery_min=15 light_awake=keep light_dim_after=off light_dim=0 remember=off quick_actions=off"
+# Quick actions: library entries scriptlets/kdev-NAME.sh next to the app entry.
+AK_QUICK_ACTIONS="awake-1h awake-4h awake-inf awake-off refresh ui-restart"
 # The app may stay open for a long session while the Kindle is kept awake.
 AK_APP_MAX_SECONDS=${AK_APP_MAX_SECONDS:-28800}
 # shellcheck source=package/appkit/appkit.sh
@@ -41,6 +45,10 @@ SHUTDOWN_FLAG=$KT_ROOT/tmp/shutdown_in_progress
 # FBInk of KMC (KPM) and of libkh; either can refresh the screen.
 FBINK_PATHS="$KT_ROOT/var/local/kmc/bin/fbink $KT_ROOT/mnt/us/libkh/bin/fbink"
 FB_MODES=$KT_ROOT/sys/class/graphics/fb0/modes
+# Remembered state (setting remember=on), on USB storage: survives a restart.
+STATE_FILE=$AK_DATA_DIR/state.txt
+# Library entries of older versions that a quick action replaced.
+LEGACY_SCRIPTLETS="kdev-awake-on.sh"
 
 # light_level VALUE returns 0 for a whole number from 0 to 24.
 light_level() {
@@ -58,6 +66,7 @@ app_valid_setting() {
             for _s in $DIM_STEPS; do [ "$2" = "$_s" ] && return 0; done
             return 1 ;;
         light_dim) light_level "$2"; return ;;
+        remember) [ "$2" = on ] || [ "$2" = off ]; return ;;
     esac
     return 1
 }
@@ -246,6 +255,7 @@ _light_sync() {
     echo "$_lc" >"$LIGHT_SET"
     rm -f "$LIGHT_DIMMED"
     log "light: changed by hand to $_lc"
+    state_save
 }
 light_sync() { locked _light_sync; }
 
@@ -257,6 +267,7 @@ _light_to() {
     rm -f "$LIGHT_DIMMED"
     fl_set "$1"
     log "light: $1 (user level $(cat "$LIGHT_USER" 2>/dev/null))"
+    state_save
 }
 light_to() {
     light_level "$1" || return 2
@@ -271,6 +282,7 @@ _light_restore() {
     [ "$1" = force ] || _light_sync
     _lu=$(cat "$LIGHT_USER" 2>/dev/null)
     rm -f "$LIGHT_USER" "$LIGHT_SET" "$LIGHT_DIMMED"
+    state_save
     light_level "$_lu" || return 1
     sys lipc-set-prop com.lab126.powerd flIntensity "$_lu" >/dev/null 2>&1
     log "light: back to $_lu"
@@ -299,6 +311,7 @@ _light_dim() {
     echo "$_lc" >"$LIGHT_DIMMED"
     fl_set "$1"
     log "light: dimmed to $1 (was $_lc)"
+    state_save
 }
 light_dim() { locked _light_dim "$1"; }
 
@@ -345,4 +358,97 @@ light_lines() {
     echo "light_dim_after=$(get light_dim_after)"
     echo "light_dim=$(get light_dim)"
     if touch_read; then echo "touch_detect=true"; else echo "touch_detect=false"; fi
+}
+
+# ---------------------------------------------------------------- remember
+#
+# With remember=on, every change of the keep-awake mode and of the user's
+# light level writes STATE_FILE (/mnt/us/kindle-devkit/state.txt):
+#
+#   awake=inf | until EPOCH | off
+#   awake_label=4h            what was asked for, for the app
+#   light_user=15             the user's level, if kindle-devkit changed the light
+#
+# The dim settings are settings (settings.txt) and need no copy. remember=on
+# also writes the autostart job /etc/upstart/kindle-devkit.conf (app kit,
+# ak_autostart_on); it runs "launch.sh boot-restore" once per boot. remember
+# =off removes the job and the file. KDEV_NO_STATE_SAVE=1 keeps the file as
+# it is: power reboot and power poweroff end the mode before the restart,
+# but the remembered mode shall come back after it.
+
+remember_on() { [ "$(get remember)" = on ]; }
+
+# state_save writes the current mode and light level to STATE_FILE (only
+# with remember=on). A file per process, then mv: a reader never sees half
+# a file, and two writers at once do not mix their lines.
+state_save() {
+    [ -n "${KDEV_NO_STATE_SAVE:-}" ] && return 0
+    remember_on || return 0
+    _su=$(cat "$UNTIL" 2>/dev/null)
+    case "$_su" in
+        inf) _sa=inf ;;
+        ""|*[!0-9]*) _sa=off ;;
+        *) _sa="until $_su" ;;
+    esac
+    _sb=""
+    [ "$_sa" = off ] || _sb=$(cat "$LABEL" 2>/dev/null)
+    case "$_sb" in *[!0-9a-z:\ ]*) _sb="" ;; esac
+    _sl=$(cat "$LIGHT_USER" 2>/dev/null)
+    light_level "$_sl" || _sl=""
+    mkdir -p "$AK_DATA_DIR" 2>/dev/null || return 1
+    _st=$STATE_FILE.$$
+    {
+        echo "# kindle-devkit: remembered state (setting remember=on)."
+        echo "# Written by kindle-devkit; read once after a restart."
+        echo "awake=$_sa"
+        echo "awake_label=$_sb"
+        echo "light_user=$_sl"
+    } >"$_st" 2>/dev/null && mv -f "$_st" "$STATE_FILE" 2>/dev/null && return 0
+    rm -f "$_st" 2>/dev/null
+    return 1
+}
+
+# state_get NAME prints a value from STATE_FILE (read as text, never sourced).
+state_get() {
+    clean_text "$STATE_FILE" | sed -n "s/^$1=//p" | tail -n 1
+}
+
+# remember_apply makes the autostart job and STATE_FILE follow the setting:
+# on: job written (or already there), state saved; off: both removed.
+# Returns 1 if the job could not be written.
+remember_apply() {
+    if remember_on; then
+        ak_autostart_on boot-restore || return 1
+        state_save
+    else
+        ak_autostart_off
+        rm -f "$STATE_FILE"
+    fi
+    return 0
+}
+
+# wait_powerd waits until powerd answers, at most KDEV_BOOT_WAIT seconds
+# (120). After a restart the job runs on framework_ready; powerd is usually
+# up, but nothing promises it.
+wait_powerd() {
+    _wp=0
+    _wmax=${KDEV_BOOT_WAIT:-120}
+    while [ -z "$(sys lipc-get-prop com.lab126.powerd state 2>/dev/null)" ]; do
+        [ "$_wp" -ge "$_wmax" ] && return 1
+        sleep 2
+        _wp=$((_wp + 2))
+    done
+    return 0
+}
+
+# ---------------------------------------------------------------- quick actions
+
+# quick_install puts the app entry and the chosen quick actions into the
+# library and removes the others, also those of older versions.
+quick_install() {
+    install_scriptlets kdev- "$(ak_quick_selected)"
+    for _lg in $LEGACY_SCRIPTLETS; do
+        rm -f "$DOCS_DIR/$_lg"
+        rm -rf "$DOCS_DIR/$_lg.sdr"
+    done
 }

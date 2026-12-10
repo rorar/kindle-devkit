@@ -23,3 +23,20 @@ light_dim_after=off
 
 # Level of the dimmed light, 0 (off) to 24. Default: 0
 light_dim=0
+
+# Remember keep-awake and the light across a restart of the Kindle. on
+# writes /mnt/us/kindle-devkit/state.txt on every change and the upstart job
+# /etc/upstart/kindle-devkit.conf, which brings the state back after the
+# start (a timed mode only if its end still lies ahead). off removes both.
+# Emergency stop: create the file /mnt/us/kindle-devkit/NO_AUTOSTART.
+# Change it in the app or with "kpm launch kindle-devkit remember on|off";
+# a change here applies at the next install or restart. off or on.
+# Default: off
+remember=off
+
+# Quick actions: single entries in the library next to the app. off (only
+# the app), on (all), or a comma list of awake-1h, awake-4h, awake-inf,
+# awake-off, refresh, ui-restart. Change it in the app or with
+# "kpm launch kindle-devkit quick LIST"; a change here applies at the next
+# install. Default: off
+quick_actions=off

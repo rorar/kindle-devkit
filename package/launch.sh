@@ -29,6 +29,18 @@
 #                            app, an SSH session) gets its answer first.
 #   status                   one name=value line per fact, for people and
 #                            scripts
+#   remember on|off|status   on: keep-awake and the light come back after a
+#                            restart of the Kindle (state.txt and the upstart
+#                            job /etc/upstart/kindle-devkit.conf); off: job
+#                            and state.txt are removed
+#   quick off|on|LIST        quick actions in the library, LIST: comma list
+#                            of awake-1h, awake-4h, awake-inf, awake-off,
+#                            refresh, ui-restart. The app entry always stays.
+#   reset                    keep-awake off, light back, settings.txt new from
+#                            settings.default (the language stays), state.txt
+#                            and the autostart job removed, quick actions off
+#   boot-restore             run by the autostart job once per boot: brings
+#                            back the remembered mode and light level
 #
 # Internal: watch (the watcher), awake-pause and awake-resume (upgrade),
 # app-watch (the app session watcher), power-run (a delayed power action).
@@ -37,8 +49,9 @@
 # when the battery falls below the threshold and no charger is connected.
 # The frontlight settings (light_awake, light_dim_after, light_dim) apply
 # while a mode runs; when it ends, the user's level comes back.
-# Nothing is written outside /tmp and the package and data folders; a
-# restart of the Kindle ends the mode.
+# Nothing is written outside /tmp and the package and data folders, with
+# one exception: remember=on writes the upstart job
+# /etc/upstart/kindle-devkit.conf. Without it a restart ends the mode.
 
 PKG_DIR=${PKG_DIR:-$(cd "$(dirname "$0")" && pwd)}
 # shellcheck source=package/lib.sh
@@ -62,6 +75,17 @@ do_awake_on() {
             _until=$(( $(now) + _secs ))
             _label=${1:-4h} ;;
     esac
+    awake_start "$_until" "$_label" || return
+    case "$_label" in
+        inf) if remember_on; then msg awake_on_inf_remember; else msg awake_on_inf; fi ;;
+        until*) msg awake_on_until "${_label#until }" "$(( _secs / 60 ))" ;;
+        *) msg awake_on_min "$(( _secs / 60 ))" ;;
+    esac
+}
+
+# awake_start UNTIL LABEL starts or extends a mode with the deadline UNTIL
+# (epoch seconds or inf). 3: the battery guard refuses (message printed).
+awake_start() {
     _b=$(battery)
     if battery_low "$_b"; then
         msg battery_too_low "${_b% *}" "$(get battery_min)"
@@ -70,20 +94,17 @@ do_awake_on() {
     _was_on=false
     awake_on && _was_on=true
     mkdir -p "$RUN"
-    echo "$_until" >"$UNTIL"
-    echo "$_label" >"$LABEL"
+    echo "$1" >"$UNTIL"
+    echo "$2" >"$LABEL"
     rm -f "$ENDED"
     prevent 1
     # The light of the mode is set when a mode starts, not when it is
     # extended: the user may have changed it since.
     [ "$_was_on" = true ] || light_apply
     start_watcher
-    log "awake on: $_label ($_until)"
-    case "$_label" in
-        inf) msg awake_on_inf ;;
-        until*) msg awake_on_until "${_label#until }" "$(( _secs / 60 ))" ;;
-        *) msg awake_on_min "$(( _secs / 60 ))" ;;
-    esac
+    log "awake on: $2 ($1)"
+    state_save
+    return 0
 }
 
 do_awake_off() {
@@ -92,6 +113,7 @@ do_awake_off() {
     rm -f "$UNTIL" "$LABEL"
     prevent 0
     light_restore end >/dev/null
+    state_save
     log "awake off"
     msg awake_off
 }
@@ -143,6 +165,121 @@ do_status() {
     fi
     echo "wifi_address=$(wifi_address)"
     light_lines
+    echo "remember=$(get remember)"
+    if ak_autostart_enabled; then echo "autostart=on"; else echo "autostart=off"; fi
+    ak_autostart_allowed || echo "no_autostart=true"
+    echo "quick_actions=$(ak_quick_selected | tr '\n' ',' | sed 's/,$//')"
+}
+
+# ---------------------------------------------------------------- remember
+
+# do_remember on|off|status switches the remembered state and its autostart
+# job. 1: the job could not be written (remember stays off).
+do_remember() {
+    case "${1:-status}" in
+        status)
+            echo "remember=$(get remember)"
+            if ak_autostart_enabled; then echo "autostart=on"; else echo "autostart=off"; fi
+            [ -f "$STATE_FILE" ] && clean_text "$STATE_FILE" | grep -v "^#"
+            return 0 ;;
+        on|off) set_setting remember "$1" || return 1 ;;
+        *) msg bad_remember "$1"; return 2 ;;
+    esac
+    if remember_apply; then
+        if [ "$1" = on ]; then msg remember_on; else msg remember_off; fi
+        return 0
+    fi
+    set_setting remember off
+    remember_apply
+    msg remember_failed
+    return 1
+}
+
+# do_quick off|on|LIST chooses the quick actions in the library.
+do_quick() {
+    set_setting quick_actions "${1:-}" || { msg bad_quick "${1:-}"; return 2; }
+    quick_install
+    rescan_library
+    msg quick_set "$(get quick_actions)"
+}
+
+# do_reset puts kindle-devkit back to the state after a new install, but
+# keeps the language: keep-awake off, the user's light level back, settings
+# from settings.default, no remembered state, no autostart job, no quick
+# actions in the library. The kill switch NO_AUTOSTART, if any, stays.
+do_reset() {
+    _lang=$(get lang)
+    do_awake_off >/dev/null
+    light_restore force >/dev/null
+    ak_autostart_off
+    rm -f "$STATE_FILE"
+    mkdir -p "$AK_DATA_DIR"
+    if sed "s/^lang=.*/lang=$_lang/" "$AK_SETTINGS_DEFAULT" >"$AK_SETTINGS_FILE.tmp"; then
+        mv -f "$AK_SETTINGS_FILE.tmp" "$AK_SETTINGS_FILE"
+    fi
+    quick_install
+    rescan_library
+    log "reset (lang=$_lang)"
+    msg reset_done
+}
+
+# do_boot_restore brings back the remembered mode and light level after a
+# restart. The autostart job runs it detached once per boot, so it never
+# holds up the boot; it waits for powerd at most KDEV_BOOT_WAIT seconds.
+# A timed mode comes back only if its end still lies ahead (never longer),
+# and not if that end is more than 24 h away (clock wrong, or a file edited
+# by hand). The light goes back to the user's level first; a mode that
+# comes back then sets the light of the mode again (light_awake).
+do_boot_restore() {
+    if ! ak_autostart_allowed; then
+        log "boot-restore: kill switch NO_AUTOSTART, nothing done"
+        return 0
+    fi
+    if ! remember_on; then
+        log "boot-restore: remember is off, removing the autostart job"
+        ak_autostart_off
+        rm -f "$STATE_FILE"
+        return 0
+    fi
+    if [ ! -f "$STATE_FILE" ]; then
+        log "boot-restore: nothing remembered"
+        return 0
+    fi
+    _ra=$(state_get awake)
+    _rl=$(state_get awake_label)
+    _ru=$(state_get light_user)
+    log "boot-restore: awake=$_ra light_user=$_ru"
+    if ! wait_powerd; then
+        log "boot-restore: powerd did not answer within ${KDEV_BOOT_WAIT:-120}s, nothing done"
+        return 1
+    fi
+    # Write the file once at the end, not after every single step.
+    KDEV_NO_STATE_SAVE=1
+    if light_level "$_ru"; then
+        mkdir -p "$RUN"
+        echo "$_ru" >"$LIGHT_USER"
+        light_restore force >/dev/null
+    fi
+    case "$_rl" in ""|*[!0-9a-z:\ ]*) _rl="" ;; esac
+    case "$_ra" in
+        inf)
+            awake_start inf inf >/dev/null && log "boot-restore: keep-awake infinite again" ;;
+        "until "*)
+            _re=${_ra#until }
+            case "$_re" in ""|*[!0-9]*) _re=0 ;; esac
+            _rn=$(now)
+            if [ "$_re" -le "$_rn" ]; then
+                log "boot-restore: the timed mode ended while the Kindle was off"
+            elif [ $((_re - _rn)) -gt "$MAX_SECONDS" ]; then
+                log "boot-restore: end $_re lies more than 24 h ahead, not restored"
+            else
+                awake_start "$_re" "${_rl:-$(hm_of "$_re")}" >/dev/null &&
+                    log "boot-restore: keep-awake until $(hm_of "$_re") again"
+            fi ;;
+    esac
+    KDEV_NO_STATE_SAVE=""
+    state_save
+    return 0
 }
 
 do_light() {
@@ -244,6 +381,9 @@ power_refresh() {
 # back to the user's level), then restarts or shuts down the Kindle.
 power_down() {
     log "power $1: ending keep-awake"
+    # The remembered state (remember=on) stays: the mode comes back after
+    # the start.
+    KDEV_NO_STATE_SAVE=1
     do_awake_off >/dev/null
     sync
     if [ "$1" = poweroff ]; then
@@ -353,6 +493,7 @@ do_watch() {
     rm -f "$UNTIL" "$LABEL" "$PIDF"
     prevent 0
     light_restore end >/dev/null
+    state_save
 }
 
 case "${1:-}" in
@@ -369,6 +510,10 @@ case "${1:-}" in
     power) do_power "${2:-}" ;;
     power-run) do_power_run "${2:-}" "${3:-}" ;;
     status) do_status ;;
+    remember) do_remember "${2:-status}" ;;
+    quick) do_quick "${2:-}" ;;
+    reset) do_reset ;;
+    boot-restore) do_boot_restore ;;
     watch) do_watch ;;
     *) msg usage; exit 2 ;;
 esac

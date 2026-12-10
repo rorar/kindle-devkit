@@ -77,6 +77,19 @@ Keep awake (needs the kindle-devkit package on the Kindle)
   The battery guard (app or settings.txt, default 15 %) ends every mode when
   the battery falls below it and no charger is connected.
 
+Remember, quick actions, reset (needs the kindle-devkit package on the Kindle)
+  kdev remember on|off     on: keep-awake and the light come back after a
+                           restart of the Kindle (writes the upstart job
+                           /etc/upstart/kindle-devkit.conf); off removes it
+  kdev remember            show the setting, the job and the remembered state
+  kdev quick off|on|LIST   library entries next to the app; LIST: comma list
+                           of awake-1h, awake-4h, awake-inf, awake-off,
+                           refresh, ui-restart
+  kdev reset [-y]          keep-awake off, light back, all settings except the
+                           language to the defaults, remembered state and
+                           autostart job removed, no quick actions. Asks
+                           "Really? [y/N]" unless -y is given.
+
 Frontlight (needs the kindle-devkit package on the Kindle)
   kdev light LEVEL         set the light to LEVEL (0-24, or off); the level
                            before is kept
@@ -323,6 +336,29 @@ cmd_power() {
     return 0
 }
 
+cmd_remember() {
+    case "${1:-status}" in
+        on|off|status) k "$KPM launch kindle-devkit remember ${1:-status} 2>/dev/null" ;;
+        *) die "usage: kdev remember [on|off|status]" ;;
+    esac
+}
+
+cmd_quick() {
+    local usage="usage: kdev quick off|on|LIST (LIST: comma list of awake-1h, awake-4h, awake-inf, awake-off, refresh, ui-restart)"
+    [[ ${1:-} =~ ^(off|on|(awake-1h|awake-4h|awake-inf|awake-off|refresh|ui-restart)(,(awake-1h|awake-4h|awake-inf|awake-off|refresh|ui-restart))*)$ ]] || die "$usage"
+    k "$KPM launch kindle-devkit quick $1 2>/dev/null"
+}
+
+# cmd_reset [-y]: back to the state after a new install, the language stays.
+cmd_reset() {
+    case "${1:-}" in
+        -y|--yes) ;;
+        "") confirm "Really reset kindle-devkit? Keep-awake ends, the light goes back, all settings except the language go back to the defaults, the remembered state and the autostart job are removed, and the quick actions leave the library." || exit 1 ;;
+        *) die "usage: kdev reset [-y]" ;;
+    esac
+    k "$KPM launch kindle-devkit reset 2>/dev/null"
+}
+
 cmd_install_devkit() {
     local here
     here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -340,6 +376,9 @@ case "${1:-help}" in
     awake) shift; cmd_awake "$@" ;;
     light) shift; cmd_light "$@" ;;
     power) shift; cmd_power "$@" ;;
+    remember) shift; cmd_remember "$@" ;;
+    quick) shift; cmd_quick "$@" ;;
+    reset) shift; cmd_reset "$@" ;;
     screenshot) shift; cmd_screenshot "$@" ;;
     push) shift; cmd_push "$@" ;;
     kpm-install) shift; cmd_kpm_install "$@" ;;
