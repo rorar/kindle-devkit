@@ -84,7 +84,7 @@ MODELS = {
     "kindle-scribe-3": ("ks3", "no_match", "ok", "device", "jbsh221"),
     "kindle-scribe-colorsoft": ("ksc", "no_match", "ok", "device", "jbsh221"),
     "kindle-basic-2026": ("kt7", "builtin", "ok", "device", "jbsh221"),
-    "kindle-paperwhite-7": ("pw7", "builtin", "ok", "device", "jbsh221"),
+    "kindle-paperwhite-7": ("pw7", "builtin", "ok", "device", "skip-nojbsh"),  # eink --jbsh refuses it
     "kindle-colorsoft-2": ("cs2", "builtin", "ok", "device", "jbsh221"),
 }
 # Versions around jailbreak and ABI boundaries (KindleModding jailbreak data):

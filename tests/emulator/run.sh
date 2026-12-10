@@ -134,6 +134,14 @@ sc_dk_awake() {
 
 sc_dk_light() {
     ensure_installed
+    if ! vm_ssh 'lipc-get-prop com.lab126.powerd flIntensity' >/dev/null 2>&1; then
+        # A model without frontlight (Kindle 7th/8th gen.): refuse cleanly.
+        info "powerd has no flIntensity: model without frontlight"
+        g "cd /tmp; sh $DK_PKG/launch.sh light 5 2>&1; echo exit=\$?"
+        check "light 5 refused with a message" "grep -q 'Could not set the light' /tmp/g.out && ! grep -q 'exit=0' /tmp/g.out"
+        check "status has no shell error" "! sh $DK_PKG/launch.sh status 2>&1 | grep -q 'argument expected'"
+        return
+    fi
     local before
     before=$(vm_ssh 'lipc-get-prop com.lab126.powerd flIntensity')
     g "cd /tmp; sh $DK_PKG/launch.sh light 5 2>&1"
