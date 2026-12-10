@@ -1,0 +1,175 @@
+# DRAFT, not active: GitHub reads workflows only from .github/workflows/.
+# To use it: copy this file to .github/workflows/emulator.yml on the default
+# branch. It has not run on GitHub yet. Checked in an ubuntu:24.04 container
+# (3-4 CPUs, no systemd, as root): the package list, "setup.sh --tools"
+# (4 min) and the command of the job "default" for the instance pw4-5.18.1
+# (8 min with download, import and first boot; same result as on the PC).
+# Not checked: the cache step, the artifact step, the triggers, the shards.
+#
+# What it does: the two default instances (Paperwhite 4, firmware 5.18.1,
+# KPM 0.2.2 and 0.2.4) every night and on every push that touches the
+# package, and the rows of firmware.tsv once a week, a few rows per job.
+# Amazon's firmware is downloaded from Amazon in the job and is never an
+# artifact or a cache entry of this repository's releases: only the logs
+# without images are uploaded.
+#
+# Regressions: "matrix.py nightly" exits 1 (a failed check that
+# known-quirks.tsv does not list, or a pinned download that changed) or 3
+# (rows stuck, discovery failed). The job then fails, GitHub mails the
+# repository's watchers, and the step "Summary" puts latest.md on the run
+# page. An issue per regression can be added later with
+# "gh issue create --title ... --body-file latest.md" under
+# "permissions: issues: write"; left out here on purpose while the
+# repository is private.
+name: emulator
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"   # default instances, every night
+    - cron: "17 3 * * 6"   # matrix, Saturdays
+  push:
+    paths: ["package/**", "tools/**", "tests/emulator/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-${{ github.ref }}-${{ github.event.schedule || github.event_name }}
+  cancel-in-progress: true
+
+env:
+  KINDLE_EMU_CACHE: /mnt/kindle-emu      # /mnt has the most free space on ubuntu-latest
+  EMU_BUILD_JOBS: "4"
+  # A runner has 16 GB RAM and no desktop to protect.
+  EMU_HOST_RESERVE_MB: "1024"
+
+jobs:
+  selftest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -I tests/emulator/selftest.py
+      - run: python3 -I tests/emulator/classify.py --check
+
+  tools:
+    # Builds QEMU and KindleTool once; the other jobs restore this cache.
+    runs-on: ubuntu-24.04
+    needs: selftest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ninja-build pkg-config python3-venv git curl ca-certificates \
+            libglib2.0-dev libpixman-1-dev libslirp-dev zlib1g-dev flex bison \
+            e2fsprogs openssh-client iproute2 util-linux lsof libarchive-dev nettle-dev
+          sudo mkdir -p "$KINDLE_EMU_CACHE" && sudo chown "$USER" "$KINDLE_EMU_CACHE"
+      - name: Tool cache (emulator checkout, QEMU build, KindleTool)
+        uses: actions/cache@v4
+        with:
+          path: |
+            /mnt/kindle-emu/eink-emulator
+            /mnt/kindle-emu/bin
+            !/mnt/kindle-emu/eink-emulator/firmware
+            !/mnt/kindle-emu/eink-emulator/machines
+            !/mnt/kindle-emu/eink-emulator/build/downloads
+          key: emu-tools-${{ hashFiles('tests/emulator/setup.sh') }}
+      - run: tests/emulator/setup.sh --tools
+
+  default:
+    # The two baselines with the full scenario sets.
+    if: github.event.schedule != '17 3 * * 6'
+    runs-on: ubuntu-24.04
+    needs: tools
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ninja-build pkg-config python3-venv git curl ca-certificates \
+            libglib2.0-dev libpixman-1-dev libslirp-dev zlib1g-dev flex bison \
+            e2fsprogs openssh-client iproute2 util-linux lsof libarchive-dev nettle-dev
+          sudo mkdir -p "$KINDLE_EMU_CACHE" && sudo chown "$USER" "$KINDLE_EMU_CACHE"
+      - name: Tool cache (emulator checkout, QEMU build, KindleTool)
+        uses: actions/cache@v4
+        with:
+          path: |
+            /mnt/kindle-emu/eink-emulator
+            /mnt/kindle-emu/bin
+            !/mnt/kindle-emu/eink-emulator/firmware
+            !/mnt/kindle-emu/eink-emulator/machines
+            !/mnt/kindle-emu/eink-emulator/build/downloads
+          key: emu-tools-${{ hashFiles('tests/emulator/setup.sh') }}
+      - name: Run
+        run: |
+          python3 -I tests/emulator/matrix.py nightly --no-discover --keep all \
+            --only pw4-5.18.1-jb260 pw4-5.18.1
+      - name: Summary
+        if: always()
+        run: cat "$KINDLE_EMU_CACHE"/matrix/*/nightly/latest.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Logs (text only, no firmware, no images)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-logs-default
+          path: |
+            /mnt/kindle-emu/matrix
+            /mnt/kindle-emu/logs/**/*.log
+            /mnt/kindle-emu/logs/**/*.txt
+            /mnt/kindle-emu/logs/**/*.json
+          retention-days: 14
+
+  matrix:
+    # Every pinned row, split over shards. Each shard downloads its
+    # firmware from Amazon again; nothing of it is kept.
+    if: github.event.schedule == '17 3 * * 6' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    needs: tools
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ninja-build pkg-config python3-venv git curl ca-certificates \
+            libglib2.0-dev libpixman-1-dev libslirp-dev zlib1g-dev flex bison \
+            e2fsprogs openssh-client iproute2 util-linux lsof libarchive-dev nettle-dev
+          sudo mkdir -p "$KINDLE_EMU_CACHE" && sudo chown "$USER" "$KINDLE_EMU_CACHE"
+      - name: Tool cache (emulator checkout, QEMU build, KindleTool)
+        uses: actions/cache@v4
+        with:
+          path: |
+            /mnt/kindle-emu/eink-emulator
+            /mnt/kindle-emu/bin
+            !/mnt/kindle-emu/eink-emulator/firmware
+            !/mnt/kindle-emu/eink-emulator/machines
+            !/mnt/kindle-emu/eink-emulator/build/downloads
+          key: emu-tools-${{ hashFiles('tests/emulator/setup.sh') }}
+      - name: Run shard ${{ matrix.shard }} of 8
+        run: |
+          keys=$(tests/emulator/setup.sh --list | awk -v s=${{ matrix.shard }} 'NR % 8 == s')
+          # shellcheck disable=SC2086
+          python3 -I tests/emulator/matrix.py nightly --no-discover --keep none --only $keys
+      - name: Summary
+        if: always()
+        run: cat "$KINDLE_EMU_CACHE"/matrix/*/nightly/latest.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Logs (text only, no firmware, no images)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-logs-shard-${{ matrix.shard }}
+          path: |
+            /mnt/kindle-emu/matrix
+            /mnt/kindle-emu/logs/**/*.log
+            /mnt/kindle-emu/logs/**/*.txt
+            /mnt/kindle-emu/logs/**/*.json
+          retention-days: 14

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Emulator tests in `tests/emulator/`: the package built from the working tree runs on emulated Kindles (eink-emulator, Amazon's firmware, jb.sh with KPM 0.2.2 and a newer KPM) through install, keep-awake, light, app, the library tiles through the jailbreak's launcher, and uninstall; `matrix.py` runs the scenarios over the pinned firmware rows of `firmware.tsv`. The emulator and the firmware are fetched into `~/.cache/kindle-emu`, not into the repository.
+
 ### Fixed
 
 - App kit 2.1: `msg` printed the raw text with `{1}` on busybox ash 1.28 (Kindle firmware 5.12 and 5.13: Paperwhite 2 and 3, Voyage, Kindle 7, found in the emulator with kindle-tailscale's "kernel too old" message): that ash misreads `"{$i}"` inside `${var%%…}`. The placeholder is now in a variable. A test checks the pattern, runs `msg` with characters of shell patterns in the argument, and with `BUSYBOX=<busybox>` also in that shell.

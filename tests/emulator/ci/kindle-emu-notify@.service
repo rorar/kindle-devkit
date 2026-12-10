@@ -1,0 +1,10 @@
+# Desktop notification when the nightly run of a checkout failed (exit 1 or
+# 3). Started by OnFailure of kindle-emu-nightly@.service; needs notify-send
+# and a graphical session. Without one the result is still in latest.md and
+# in "systemctl --user --failed".
+[Unit]
+Description=Tell the desktop that the Kindle emulator nightly for %f needs a look
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/notify-send --urgency=normal --app-name=kindle-emu "Kindle emulator nightly: needs a look" "%f\nsee matrix/<package>/nightly/latest.md in the emulator cache"

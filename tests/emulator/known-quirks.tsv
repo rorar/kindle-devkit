@@ -1,0 +1,25 @@
+# Known failure signatures for classify.py. Same file in kindle-tailscale and kindle-devkit.
+# A failed check that matches no line here makes the row PACKAGE: a regression or a new finding.
+# where: setup (setup logs), infra (INFRA lines of summary.txt), or a scenario name (* and ? allowed).
+# when: - or fact~regex joined by " & " (facts: row, repo, kpm, busybox, kernel, build).
+# class: UNSUPPORTED, INFRA, SOURCE for setup/infra; EMULATOR, PACKAGE-KNOWN, UNSUPPORTED for checks.
+# id	class	where	when	pattern	note
+import-no-bootloader	UNSUPPORTED	setup	-	recovery package is missing bootloader	eink download cannot import this update package (no U-Boot in it)
+create-no-usb-storage	UNSUPPORTED	setup	-	stock userstore USB storage module setup was not found	eink create cannot prepare this root file system
+create-rootfs-768	UNSUPPORTED	setup	-	requires the original 768 MiB rootfs image	eink create cannot prepare this root file system
+create-find-exec	UNSUPPORTED	setup	-	expected five stock Bellatrix3 find -exec actions	eink create cannot prepare this root file system
+jbsh-refuses-model	UNSUPPORTED	setup	-	--jbsh supports Kindle Paperwhite 2 and later	eink create --jbsh refuses this model
+no-jailbreak	UNSUPPORTED	setup	-	no jailbreak after the first boot|no jailbreak the emulator can apply	jb.sh did not give KPM and an executable /mnt/us
+sha256-mismatch	SOURCE	setup	-	SHA-256 mismatch	a pinned download changed; do not use it before a person looked
+download-failed	INFRA	setup	-	download failed:	network or server problem
+build-failed	INFRA	setup	-	QEMU build failed|KindleTool build failed|missing on PATH	the host cannot build the tools
+boot-loop	UNSUPPORTED	setup	-	serial console: ([4-9]|[1-9][0-9]+) kernel starts in the first boot	the guest restarts again and again in the emulator and never reaches SSH
+first-boot-timeout	INFRA	setup	-	boot of \S+ failed|guest did not come back after jb\.sh	the first boot did not reach the framework in time
+qemu-killed	INFRA	infra	-	SIGKILL	QEMU was killed (memory cap or OOM)
+boot-timeout	INFRA	infra	-	boot did not reach the framework	boot did not reach the framework in time
+instance-busy	INFRA	infra	-	instance missing or busy	the instance is missing or another run uses it
+jailbreak-incomplete	UNSUPPORTED	env	-	\(jailbreak\)$	jb.sh did not give KPM and an executable /mnt/us in the emulator
+kpm022-dot-slash	PACKAGE-KNOWN	kpkg	kpm~^0\.2\.2$	^kpkg from tools/build\.sh installs with KPM	KPM 0.2.2 cannot read archive members named ./manifest.json; KPM 0.2.3 and newer can
+launcher-pipe-held	PACKAGE-KNOWN	ts_launcher	-	^mode=auto: the launcher's run of kts-start\.sh still runs	the DNS keeper keeps the launcher's pipe open in TUN mode
+launcher-app-fbink	PACKAGE-KNOWN	dk_launcher	-	^kdev-app\.sh: the launcher's run still runs	app-watch keeps the launcher's fbink reader alive
+msg-param-busybox-128	PACKAGE-KNOWN	ts_oldkernel	busybox~v1\.28\.	^the message names the kernel \(no \{1\} left\)	appkit msg() does not replace {1} with busybox 1.28
