@@ -806,7 +806,7 @@ ak_mkdir() {
 # name NAME in the same parent folder and prints the new path as JSON.
 # Return: 1 bad PATH, 2 bad NAME, 3 NAME exists, 4 rename failed,
 # 5 PATH is fixed (AK_US_ROOT or one of AK_FIXED_DIRS). Nothing is
-# overwritten; a change of case only (FAT: the same folder) works.
+# overwritten. /mnt/us ignores case, so a change of case only gives 3.
 ak_rename() {
     ak_resolve "$1" || return 1
     ak_valid_name "$2" || return 2
@@ -814,15 +814,11 @@ ak_rename() {
     _ak_from=$_ak_real
     _ak_to=${_ak_real%/*}/$2
     [ "$_ak_from" = "$_ak_to" ] && { printf '{"ok":true,"path":%s}\n' "$(json_str "$_ak_shown")"; return 0; }
-    if [ -e "$_ak_to" ] || [ -L "$_ak_to" ]; then
-        # FAT ignores case: "books" -> "Books" finds the folder itself.
-        [ "$_ak_to" -ef "$_ak_from" ] || return 3
-        _ak_tmp=${_ak_real%/*}/.ak-rename-$$
-        mv "$_ak_from" "$_ak_tmp" 2>/dev/null || return 4
-        mv "$_ak_tmp" "$_ak_to" 2>/dev/null || { mv "$_ak_tmp" "$_ak_from" 2>/dev/null; return 4; }
-    else
-        mv "$_ak_from" "$_ak_to" 2>/dev/null || return 4
-    fi
+    # /mnt/us ignores case: "books" -> "Books" finds the folder itself and
+    # is refused (3) like any existing name. A detour over a temporary name
+    # failed on the Kindle's FUSE file system (fsp).
+    if [ -e "$_ak_to" ] || [ -L "$_ak_to" ]; then return 3; fi
+    mv "$_ak_from" "$_ak_to" 2>/dev/null || return 4
     log "folder renamed: $_ak_shown -> ${_ak_shown%/*}/$2"
     printf '{"ok":true,"path":%s}\n' "$(json_str "${_ak_shown%/*}/$2")"
 }

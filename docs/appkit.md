@@ -445,7 +445,7 @@ For **New folder** and **Rename** (`o.edit`) the app adds two more lines:
 
 - The folder (`PARENT`, `PATH`) passes the same checks as `ak_list_dirs` (`ak_resolve`): below `/mnt/us` also after resolving links, no `.`/`..`/hidden parts, no control characters, at most 512 bytes.
 - The name (`ak_valid_name`): 1 to 64 bytes, no control characters, none of `/ \ : * ? " < > |` (FAT on `/mnt/us`), no dot or space at the start or at the end (so no `.`, `..` or hidden names, and nothing FAT would cut off). UTF-8 letters pass.
-- Nothing is overwritten: a file, folder or link with the new name gives `exists` (409). A change of case only (`books` → `Books`) works, through a temporary name, because FAT sees both names as the same folder.
+- Nothing is overwritten: a file, folder or link with the new name gives `exists` (409). `/mnt/us` ignores case, so a change of case only (`books` → `Books`) also gives `exists`; rename to another name first. (A detour over a temporary name failed on the Kindle's FUSE file system `fsp`.)
 - `ak_rename` refuses `/mnt/us` itself and the folders of `AK_FIXED_DIRS` directly in it (403 `fixed`), and renames only within the same parent folder.
 - Each change is logged (`folder created: …`, `folder renamed: … -> …`).
 
