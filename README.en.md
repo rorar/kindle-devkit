@@ -66,7 +66,7 @@ The file is written as a file of its own and then renamed, so it is never half w
 kindle-devkit also writes the upstart job `/etc/upstart/kindle-devkit.conf`. It runs once per start, when the Kindle interface is ready (`framework_ready`), and starts `launch.sh boot-restore` in the background, so it does not hold up the start. `boot-restore`:
 
 1. does nothing if the file `/mnt/us/kindle-devkit/NO_AUTOSTART` exists (kill switch, can be created over USB),
-2. removes the job and `state.txt` if `remember` is `off` by now,
+2. starts the watcher for blocking dialogs if `auto_dismiss_dialogs=on`; removes the job if `remember` and `auto_dismiss_dialogs` are both `off` by now, and `state.txt` if `remember` is `off`,
 3. waits at most 120 seconds until `powerd` answers,
 4. puts the light back to `light_user`,
 5. turns "Infinite" on again. A mode with an end only goes on if the end still lies ahead, and ends at the same time as before; it is never extended. If the end lies more than 24 hours ahead (wrong clock), it stays off. The battery guard applies here too.

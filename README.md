@@ -66,7 +66,7 @@ Die Datei entsteht erst als eigene Datei und wird dann umbenannt; sie ist nie ha
 Dazu legt kindle-devkit den upstart-Job `/etc/upstart/kindle-devkit.conf` an. Er läuft einmal je Start, wenn die Kindle-Oberfläche bereit ist (`framework_ready`), und startet `launch.sh boot-restore` im Hintergrund, damit er den Start nicht aufhält. `boot-restore`:
 
 1. tut nichts, wenn die Datei `/mnt/us/kindle-devkit/NO_AUTOSTART` existiert (Notschalter, über USB anlegbar),
-2. entfernt Job und `state.txt`, wenn `remember` inzwischen `off` ist,
+2. startet den Wächter für störende Dialoge, wenn `auto_dismiss_dialogs=on` ist; entfernt den Job, wenn `remember` und `auto_dismiss_dialogs` inzwischen beide `off` sind, und `state.txt`, wenn `remember` `off` ist,
 3. wartet höchstens 120 Sekunden, bis `powerd` antwortet,
 4. setzt das Licht auf `light_user` zurück,
 5. schaltet „Unendlich“ wieder ein. Ein Wach-Modus mit Ende läuft nur weiter, wenn das Ende noch in der Zukunft liegt, und endet zur selben Zeit wie vorher; er wird nie verlängert. Liegt das Ende mehr als 24 Stunden in der Zukunft (falsche Uhr), bleibt er aus. Der Akku-Schutz gilt auch hier.
