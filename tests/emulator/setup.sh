@@ -19,7 +19,9 @@
 #                  eink-emulator commit (QEMU_COMMIT, checked).
 #   KindleTool     github.com/NiLuJe/KindleTool (GPL-3.0), commit KT_COMMIT,
 #                  only if no kindletool is on PATH. Imports the firmware.
-#   firmware       Amazon's update packages: URL and SHA-256 in firmware.tsv.
+#   firmware       Amazon's update packages: URL and SHA-256 in firmware.tsv
+#                  (and in $KINDLE_EMU_CACHE/firmware-auto.tsv for rows that
+#                  "matrix.py nightly" pinned on this machine).
 #                  "matrix.py pin" adds a row only after the download matched
 #                  the MD5 of the FTVDB record of the same package.
 #   jb.sh          KindleModding jb.sh 2.6.0 release asset, SHA-256 below
@@ -62,9 +64,9 @@ need() {
     [ -z "$missing" ] || die "missing on PATH:$missing"
 }
 
-# row KEY: the firmware.tsv line of KEY (tab-separated).
+# row KEY: the firmware line of KEY (tab-separated), see vm.sh.
 row() {
-    awk -F'\t' -v k="$1" '$1 == k' "$FIRMWARE_TSV"
+    fw_row "$1"
 }
 
 field() { # LINE N
@@ -217,7 +219,7 @@ create_machine() {
     local t0
     t0=$(date +%s)
     say "first boot of $key"
-    vm_boot >>"$LOG_DIR/boot-$key.log" 2>&1 || { vm_stop; die "boot of $key failed, see $LOG_DIR"; }
+    vm_boot >>"$LOG_DIR/boot-$key.log" 2>&1 || { vm_stop; die "boot of $key failed (no SSH or no framework in time), see $LOG_DIR"; }
     [ "$jb" = jbsh260 ] && run_jbsh260
     if ! vm_wait_guest 600 'test -x /var/local/kmc/bin/kpm && grep " /mnt/us " /proc/mounts | grep -qv noexec'; then
         vm_ssh 'cat /var/local/eink-addons/jbsh.log /mnt/us/jb-run.log 2>/dev/null | tail -40' >"$LOG_DIR/jailbreak-$key.log" 2>&1
@@ -234,10 +236,12 @@ create_machine() {
 
 main() {
     case "${1:-}" in
-        --list) awk -F'\t' '!/^#/ && NF {print $1}' "$FIRMWARE_TSV"; exit 0 ;;
+        --list) fw_rows | cut -f1; exit 0 ;;
         -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     esac
     mkdir -p "$KINDLE_EMU_CACHE" "$LOG_DIR"
+    # Whatever ends this script, no QEMU stays behind.
+    trap vm_stop EXIT
     setup_emulator
     PATH=$KINDLE_EMU_CACHE/bin:$PATH
     [ "${1:-}" = --tools ] && { say "tools ready in $EINK_DIR"; exit 0; }

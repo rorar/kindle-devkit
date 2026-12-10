@@ -52,7 +52,7 @@ set_scenarios() {
 }
 
 machine_facts() {
-    MACHINE_SCENARIOS=$(set_scenarios "$(awk -F'\t' -v k="$1" '$1 == k {print $10}' "$FIRMWARE_TSV")")
+    MACHINE_SCENARIOS=$(set_scenarios "$(fw_row "$1" | cut -f10)")
 }
 
 prepare_packages() {
@@ -227,7 +227,7 @@ main() {
             --set) scenarios="$scenarios $(set_scenarios "$2")" || { echo "unknown set: $2" >&2; exit 2; }; shift 2 ;;
             --list)
                 echo "scenarios: $ALL"
-                awk -F'\t' '!/^#/ && NF {printf "%-22s set=%s\n", $1, $10}' "$FIRMWARE_TSV"
+                fw_rows | awk -F'\t' '{printf "%-22s set=%s\n", $1, $10}'
                 exit 0 ;;
             -h|--help) usage; exit 0 ;;
             -*) usage >&2; exit 2 ;;
@@ -239,7 +239,7 @@ main() {
     done
     [ -n "$machines" ] || { [ -n "$scenarios" ] && machines=pw4-5.18.1-jb260 || machines=$DEFAULT_MACHINES; }
     for m in $machines; do
-        awk -F'\t' -v k="$m" '$1 == k {f=1} END {exit !f}' "$FIRMWARE_TSV" || { echo "unknown instance: $m" >&2; exit 2; }
+        [ -n "$(fw_row "$m")" ] || { echo "unknown instance: $m" >&2; exit 2; }
     done
     mkdir -p "$LOG_DIR"
     FAILED=0

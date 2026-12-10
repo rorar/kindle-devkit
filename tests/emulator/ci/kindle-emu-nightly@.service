@@ -1,0 +1,39 @@
+# Nightly emulator matrix for one checkout (systemd user unit, a template).
+# The instance name is the escaped path of the checkout:
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp tests/emulator/ci/kindle-emu-*@.* ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now "kindle-emu-nightly@$(systemd-escape --path "$PWD").timer"
+#   loginctl enable-linger "$USER"        # run without a login session
+#
+# One run by hand:   systemctl --user start "kindle-emu-nightly@$(systemd-escape --path "$PWD").service"
+# Result:            ~/.cache/kindle-emu/matrix/<package>/nightly/latest.md
+#                    systemctl --user status / journalctl --user -u 'kindle-emu-nightly@*'
+# Another cache:     systemctl --user edit kindle-emu-nightly@.service
+#                    [Service]
+#                    Environment=KINDLE_EMU_CACHE=/path/with/space
+#
+# Exit status of "matrix.py nightly": 0 nothing to do, 1 a regression or a
+# changed download, 3 something needs a look. 1 and 3 make the unit "failed";
+# OnFailure then shows a desktop notification.
+[Unit]
+Description=Kindle emulator nightly matrix for %f
+Wants=network-online.target
+After=network-online.target
+OnFailure=kindle-emu-notify@%i.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%f
+Environment=KINDLE_EMU_CACHE=%h/.cache/kindle-emu
+# QEMU runs in its own scope (memory cap); this ties the scope to the unit,
+# so stopping the unit or its timeout ends the VM too.
+Environment=VM_BIND_UNIT=%n
+ExecStart=/usr/bin/python3 -I %f/tests/emulator/matrix.py nightly --jobs 1 --keep instance
+# A desktop stays usable: low CPU and disk priority (QEMU inherits both,
+# also in its own scope), and matrix.py waits with each VM until guest RAM
+# + 1 GiB + 2 GiB are free.
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=12h

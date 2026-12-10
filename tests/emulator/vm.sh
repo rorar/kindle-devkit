@@ -15,6 +15,8 @@
 #   VM_TB_SIZE        TCG translation cache in MiB (default: 256; QEMU's own
 #                     default of 1 GiB made QEMU grow to 1.6 GB RSS)
 #   VM_SNAPSHOT       1 (default): all guest writes are thrown away at exit
+#   VM_BIND_UNIT      systemd user unit that owns this run (a service sets
+#                     it to its own name): QEMU's scope stops with that unit
 #   LOG_DIR           where serial log copies, screenshots and outputs go
 #
 # The guest network is QEMU user mode with restrict=on: the guest reaches
@@ -27,6 +29,26 @@ VM_TB_SIZE=${VM_TB_SIZE:-256}
 VM_SNAPSHOT=${VM_SNAPSHOT:-1}
 VM_KEY=$EINK_DIR/build/ssh/id_ed25519
 VM_PID=""
+VM_PORT_FD=""
+
+# Firmware rows: firmware.tsv of the repository, then the rows that
+# "matrix.py nightly" pinned on this machine (never in the repository).
+FIRMWARE_AUTO=${FIRMWARE_AUTO:-$KINDLE_EMU_CACHE/firmware-auto.tsv}
+
+# fw_rows: every row (tab-separated), the repository's first; a key that
+# is in both files counts once. The second file need not exist.
+fw_rows() {
+    local f
+    for f in "$FIRMWARE_TSV" "$FIRMWARE_AUTO"; do
+        [ -f "$f" ] && cat "$f"
+    done | awk -F'\t' '!/^#/ && NF && !seen[$1]++'
+    return 0
+}
+
+# fw_row KEY: the line of KEY, empty if there is none.
+fw_row() {
+    fw_rows | awk -F'\t' -v k="$1" '$1 == k'
+}
 
 # free_port sets VM_PORT_FREE to the first even port from 4200 on where
 # this and the next port are free on 127.0.0.1. A lock file per port, held
@@ -39,6 +61,7 @@ free_port() {
         if flock -n "$fd"; then
             if ! ss -Hltn "( sport = :$p or sport = :$((p + 1)) )" 2>/dev/null | grep -q .; then
                 VM_PORT_FREE=$p
+                VM_PORT_FD=$fd
                 return 0
             fi
             flock -u "$fd"
@@ -107,8 +130,9 @@ vm_start() {
         return 1
     fi
     # Unix socket paths must be shorter than 108 bytes; a long cache path
-    # makes the emulator's own paths too long. Use a short runtime folder.
-    VM_SOCK_DIR=${XDG_RUNTIME_DIR:-/tmp}/kemu-$VM_NAME
+    # makes the emulator's own paths too long. Use a short runtime folder;
+    # the checksum of the cache path keeps two caches apart.
+    VM_SOCK_DIR=${XDG_RUNTIME_DIR:-/tmp}/kemu-$(printf '%s' "$KINDLE_EMU_CACHE" | cksum | cut -d' ' -f1)-$VM_NAME
     mkdir -p "$VM_SOCK_DIR"
     rm -f "$VM_SOCK_DIR/q.sock" "$VM_SOCK_DIR/s.sock"
     cmd=$(printf '%s' "$cmd" | sed -e "s|path=[^,]*\.serial\.sock,|path=$VM_SOCK_DIR/s.sock,|" \
@@ -124,14 +148,21 @@ vm_start() {
     [ "$VM_SNAPSHOT" = 1 ] && cmd="$cmd -snapshot"
     printf '%s\n' "$cmd" >"$LOG_DIR/qemu-cmd.txt"
     VM_T0=$(date +%s)
-    if command -v systemd-run >/dev/null 2>&1 && systemd-run --user --scope -q true 2>/dev/null; then
+    local scope=0
+    command -v systemd-run >/dev/null 2>&1 && systemd-run --user --scope -q true 2>/dev/null && scope=1
+    (
+        # QEMU must not inherit the lock files of this shell: a QEMU that
+        # outlives its runner would keep the instance and the port locked.
+        exec 7>&- 8>&- 9>&-
+        [ -z "$VM_PORT_FD" ] || exec {VM_PORT_FD}>&-
+        if [ "$scope" = 1 ]; then
+            # shellcheck disable=SC2086
+            exec systemd-run --user --scope -q -p MemoryMax="$VM_CAP" -p MemorySwapMax=0 \
+                ${VM_BIND_UNIT:+-p BindsTo="$VM_BIND_UNIT"} $cmd
+        fi
         # shellcheck disable=SC2086
-        systemd-run --user --scope -q -p MemoryMax="$VM_CAP" -p MemorySwapMax=0 \
-            $cmd >"$LOG_DIR/qemu.out" 2>&1 &
-    else
-        # shellcheck disable=SC2086
-        $cmd >"$LOG_DIR/qemu.out" 2>&1 &
-    fi
+        exec $cmd
+    ) >"$LOG_DIR/qemu.out" 2>&1 &
     VM_PID=$!
 }
 
@@ -206,14 +237,24 @@ vm_reboot() {
     vm_wait_reboot 600 "$up"
 }
 
-# vm_stop: sync (for a persistent run) and end QEMU.
+# vm_stop: sync (for a persistent run) and end QEMU. Every step may fail
+# (a guest that never booted has no SSH and perhaps no QMP socket); the
+# function always returns 0 and never leaves a QEMU behind, also under
+# "set -e" and in an EXIT trap.
 vm_stop() {
-    vm_alive || return 0
-    [ "$VM_SNAPSHOT" = 1 ] || vm_ssh 'sync; sync' >/dev/null 2>&1
-    vm_qmp quit >/dev/null 2>&1
     local n=0
-    while vm_alive && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
-    vm_alive && kill "$VM_PID" 2>/dev/null
-    cp -f "$VM_SERIAL" "$LOG_DIR/serial-$VM_NAME.log" 2>/dev/null
+    if vm_alive; then
+        [ "$VM_SNAPSHOT" = 1 ] || vm_ssh 'sync; sync' >/dev/null 2>&1 || true
+        vm_qmp quit >/dev/null 2>&1 || true
+        while vm_alive && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
+        if vm_alive; then kill "$VM_PID" 2>/dev/null || true; fi
+        n=0
+        while vm_alive && [ "$n" -lt 5 ]; do sleep 1; n=$((n + 1)); done
+        if vm_alive; then kill -9 "$VM_PID" 2>/dev/null || true; fi
+    fi
+    if [ -n "${VM_SERIAL:-}" ] && [ -f "$VM_SERIAL" ] && [ -n "$VM_PID" ]; then
+        cp -f "$VM_SERIAL" "$LOG_DIR/serial-$VM_NAME.log" 2>/dev/null || true
+    fi
     VM_PID=""
+    return 0
 }
