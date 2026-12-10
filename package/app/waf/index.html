@@ -6,7 +6,14 @@
 <link rel="stylesheet" type="text/css" href="appkit.css">
 <link rel="stylesheet" type="text/css" href="app.css">
 </head>
-<body>
+<body class="ak-busy">
+<!-- Loading screen in the HTML: it shows from the first paint, before any
+     script runs, and stays until the first status (AK.online). -->
+<div id="ak-loading" class="loading"><table class="lbox"><tr><td>
+  <img class="licon" src="icons/app.png" alt="">
+  <div id="ak-ltitle" class="ltitle">Kindle Devkit</div>
+  <table id="ak-dots" class="ldots step0"><tr><td><span class="ldot ldot0"></span></td><td><span class="ldot ldot1"></span></td><td><span class="ldot ldot2"></span></td></tr></table>
+</td></tr></table></div>
 <table class="phead">
   <tr><td id="h-status" class="section"></td>
       <td class="phr"><button id="b-reset" class="power" type="button"><img class="picon" src="icons/reset.svg" alt=""></button></td>
@@ -60,6 +67,12 @@
   <div id="l-remember" class="label"></div>
   <div id="s-remember" class="sub"></div>
   <div id="c-remember" class="segrow"></div>
+</div>
+
+<div class="block">
+  <div id="l-dialogs" class="label"></div>
+  <div id="s-dialogs" class="sub"></div>
+  <div id="c-dialogs" class="segrow"></div>
 </div>
 
 <table class="rows">

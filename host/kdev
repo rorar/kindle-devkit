@@ -90,6 +90,20 @@ Remember, quick actions, reset (needs the kindle-devkit package on the Kindle)
                            autostart job removed, no quick actions. Asks
                            "Really? [y/N]" unless -y is given.
 
+Blocking dialogs (needs the kindle-devkit package on the Kindle)
+  kdev dismiss             close the known dialogs on the screen once:
+                           "Cloud ist nicht verfügbar" / "Cloud Not Available"
+                           and "Softwarefehler" / "Application Error". Prints
+                           "dismissed NAME", "none", or "unknown KIND WxH+X+Y"
+                           for a modal window it does not know (left alone).
+                           Exit code 0 closed, 1 nothing there, 2 only unknown
+                           dialogs, 3 a known one did not close. Agents: run it
+                           when a screenshot shows a dialog over the page.
+  kdev dialogs on|off      on: the Kindle closes "Cloud ist nicht verfügbar"
+                           by itself whenever it appears, also after a restart
+                           (writes /etc/upstart/kindle-devkit.conf)
+  kdev dialogs             show the setting, the watcher and the last closing
+
 Frontlight (needs the kindle-devkit package on the Kindle)
   kdev light LEVEL         set the light to LEVEL (0-24, or off); the level
                            before is kept
@@ -359,6 +373,28 @@ cmd_reset() {
     k "$KPM launch kindle-devkit reset 2>/dev/null"
 }
 
+# cmd_dismiss: close known blocking dialogs once. The exit code follows
+# the lines of the Kindle (kpm launch does not pass exit codes on):
+# 0 closed, 1 none, 2 only unknown dialogs, 3 a known one did not close.
+cmd_dismiss() {
+    [[ $# -eq 0 ]] || die "usage: kdev dismiss"
+    local out
+    out=$(k "$KPM launch kindle-devkit dismiss 2>/dev/null")
+    [[ -n $out ]] && echo "$out"
+    if grep -q '^failed ' <<<"$out"; then return 3; fi
+    if grep -q '^dismissed ' <<<"$out"; then return 0; fi
+    if grep -q '^unknown \|^skipped ' <<<"$out"; then return 2; fi
+    if grep -qx 'none' <<<"$out"; then return 1; fi
+    die "no answer from kindle-devkit (installed, version 0.6.0 or later?)"
+}
+
+cmd_dialogs() {
+    case "${1:-status}" in
+        on|off|status) k "$KPM launch kindle-devkit dialogs ${1:-status} 2>/dev/null" ;;
+        *) die "usage: kdev dialogs [on|off|status]" ;;
+    esac
+}
+
 cmd_install_devkit() {
     local here
     here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -379,6 +415,8 @@ case "${1:-help}" in
     remember) shift; cmd_remember "$@" ;;
     quick) shift; cmd_quick "$@" ;;
     reset) shift; cmd_reset "$@" ;;
+    dismiss) shift; cmd_dismiss "$@" ;;
+    dialogs) shift; cmd_dialogs "$@" ;;
     screenshot) shift; cmd_screenshot "$@" ;;
     push) shift; cmd_push "$@" ;;
     kpm-install) shift; cmd_kpm_install "$@" ;;

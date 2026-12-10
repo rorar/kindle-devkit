@@ -5,7 +5,7 @@ _name=English
 _flag=gb
 
 # Messages of the scripts
-usage=usage: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | remember [on|off|status] | quick [off|on|LIST] | reset | status
+usage=usage: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | remember [on|off|status] | quick [off|on|LIST] | reset | dismiss | dialogs [on|off|status] | status
 bad_duration=Bad duration: {1} (examples: 30m, 4h, inf, until 18:00)
 bad_time=Bad time of day: {1} (example: until 18:00)
 battery_too_low=Battery {1} % is below the battery guard of {2} %, and no charger is connected.
@@ -39,6 +39,10 @@ remember_failed=Could not write the autostart job /etc/upstart/kindle-devkit.con
 bad_quick=Bad quick actions: {1} (off, on, or a comma list of awake-1h, awake-4h, awake-inf, awake-off, refresh, ui-restart)
 quick_set=Quick actions in the library: {1}
 reset_done=kindle-devkit is reset: keep-awake off, light back, settings as after a new install (the language stays), nothing remembered, no autostart job, no quick actions.
+bad_dialogs=Unknown value: {1} (on, off or status)
+dialogs_on=Close blocking dialogs is on: "Cloud Not Available" is closed whenever it appears, also after a restart. Autostart job: /etc/upstart/kindle-devkit.conf
+dialogs_off=Close blocking dialogs is off.
+dialogs_failed=Could not write the autostart job /etc/upstart/kindle-devkit.conf. Close blocking dialogs stays off.
 
 # App
 app.title=Kindle Devkit
@@ -147,6 +151,9 @@ app.on=On
 app.remember=Remember after restart
 app.rememberSub=On: keep-awake and the light come back after a restart of the Kindle. Writes the autostart job /etc/upstart/kindle-devkit.conf.
 app.rememberKill=The file NO_AUTOSTART in /mnt/us/kindle-devkit stops the autostart: nothing comes back after a restart.
+app.dialogs=Close blocking dialogs
+app.dialogsSub=On: closes "Cloud Not Available" whenever it appears (each time the library opens on a Kindle without Amazon account). Only this dialog; each time is logged.
+app.dialogsLast=Closed {1} times since the start, last at {2}.
 app.quick=Quick Actions
 app.quickNone=None: only the app is in the library
 app.quickChoose=Choose …

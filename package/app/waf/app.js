@@ -124,6 +124,12 @@
             api("set?k=remember&v=" + v);
         });
 
+        AK.setText("l-dialogs", t("dialogs"));
+        AK.setText("s-dialogs", s.dialogs_dismissed ? t("dialogsSub") + " " + t("dialogsLast", s.dialogs_dismissed, (s.dialog_last || "").split(" ")[0]) : t("dialogsSub"));
+        AK.segmented("c-dialogs", s.auto_dismiss_dialogs, [["off", t("off")], ["on", t("on")]], function (v) {
+            api("set?k=auto_dismiss_dialogs&v=" + v);
+        });
+
         var q = quickList(s), names = [], labels = quickLabels(), i;
         for (i = 0; i < q.length; i++) { names.push(labels[q[i]] || q[i]); }
         AK.setText("l-quick", t("quick"));

@@ -86,7 +86,7 @@ EOS
 # cleanup_watchers stops the watchers and servers of the last part.
 cleanup_watchers() {
     [ -n "${R:-}" ] || return 0
-    for f in "$R/tmp/kindle-devkit/watch.pid" "$R/tmp/kindle-devkit/app-server.pid" "$R/tmp/kindle-devkit/job.pid"; do
+    for f in "$R/tmp/kindle-devkit/watch.pid" "$R/tmp/kindle-devkit/app-server.pid" "$R/tmp/kindle-devkit/job.pid" "$R/tmp/kindle-devkit/dialogs.pid"; do
         p=$(cat "$f" 2>/dev/null)
         case "$p" in ""|*[!0-9]*) ;; *) kill "$p" 2>/dev/null ;; esac
     done
@@ -530,13 +530,13 @@ mkdir -p "$U/documents/b" "$U/documents/a" "$U/documents/.hidden" "$U/documents/
 : >"$U/documents/file.txt"
 ln -s "$R/etc" "$U/documents/link"
 ln -s "$R/etc" "$U/out"
-check "ak_list_dirs lists folders sorted, without hidden ones, files and links" '[ "$(lib ak_list_dirs /mnt/us/documents)" = "{\"ok\":true,\"path\":\"/mnt/us/documents\",\"parent\":\"/mnt/us\",\"dirs\":[\"a\",\"b\",\"quo\\\"te\",\"with space\"],\"more\":false}" ]'
+check "ak_list_dirs lists folders sorted, without hidden ones, files and links" '[ "$(lib ak_list_dirs /mnt/us/documents)" = "{\"ok\":true,\"path\":\"/mnt/us/documents\",\"parent\":\"/mnt/us\",\"fixed\":true,\"dirs\":[\"a\",\"b\",\"quo\\\"te\",\"with space\"],\"more\":false}" ]'
 if command -v python3 >/dev/null 2>&1; then
     check "ak_list_dirs prints valid JSON" 'lib ak_list_dirs /mnt/us/documents | python3 -I -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if d[\"dirs\"][2]==\"quo\\\"te\" else 1)"'
 fi
-check "ak_list_dirs of /mnt/us has no parent" 'lib ak_list_dirs /mnt/us | grep -q "^{\"ok\":true,\"path\":\"/mnt/us\",\"parent\":null,\"dirs\":\[.*\"documents\",\"music\""'
+check "ak_list_dirs of /mnt/us has no parent" 'lib ak_list_dirs /mnt/us | grep -q "^{\"ok\":true,\"path\":\"/mnt/us\",\"parent\":null,\"fixed\":true,\"dirs\":\[.*\"documents\",\"music\""'
 check "ak_list_dirs takes a trailing slash" 'lib ak_list_dirs /mnt/us/documents/ | grep -q "\"path\":\"/mnt/us/documents\","'
-check "ak_list_dirs of an empty folder" '[ "$(lib ak_list_dirs /mnt/us/music)" = "{\"ok\":true,\"path\":\"/mnt/us/music\",\"parent\":\"/mnt/us\",\"dirs\":[],\"more\":false}" ]'
+check "ak_list_dirs of an empty folder" '[ "$(lib ak_list_dirs /mnt/us/music)" = "{\"ok\":true,\"path\":\"/mnt/us/music\",\"parent\":\"/mnt/us\",\"fixed\":false,\"dirs\":[],\"more\":false}" ]'
 for bad in /mnt/us/documents/.. /mnt/us/../.. /mnt/us/./documents /etc / "" documents /mnt/usx /mnt /mnt/us/.hidden /mnt/us/documents/.hidden /mnt/us//documents /mnt/us/out /mnt/us/documents/link /mnt/us/missing /mnt/us/documents/file.txt "/mnt/us/a
 b"; do
     check "ak_list_dirs refuses \"$(printf '%s' "$bad" | tr '\n' '|')\"" 'out=$(lib ak_list_dirs "$bad"); [ $? = 1 ] && [ -z "$out" ]'
@@ -545,7 +545,27 @@ mkdir -p "$U/many"
 i=0
 while [ "$i" -lt 201 ]; do mkdir "$U/many/d$i"; i=$((i + 1)); done
 check "ak_list_dirs lists at most 200 folders and says there are more" '[ "$(lib ak_list_dirs /mnt/us/many | tr , "\n" | grep -c "\"d[0-9]*\"")" = 200 ] && lib ak_list_dirs /mnt/us/many | grep -q "\"more\":true}$"'
-check "AK_LIST_MAX sets the limit" '[ "$(AK_LIST_MAX=2 lib ak_list_dirs /mnt/us/documents)" = "{\"ok\":true,\"path\":\"/mnt/us/documents\",\"parent\":\"/mnt/us\",\"dirs\":[\"a\",\"b\"],\"more\":true}" ]'
+check "AK_LIST_MAX sets the limit" '[ "$(AK_LIST_MAX=2 lib ak_list_dirs /mnt/us/documents)" = "{\"ok\":true,\"path\":\"/mnt/us/documents\",\"parent\":\"/mnt/us\",\"fixed\":true,\"dirs\":[\"a\",\"b\"],\"more\":true}" ]'
+
+# New folder and rename (ak_valid_name, ak_mkdir, ak_rename).
+for good in a "Bücher" "My Books" "a.b" "x-1_2" "$(awk 'BEGIN { for (i = 0; i < 64; i++) printf "n" }')" "$(awk 'BEGIN { for (i = 0; i < 32; i++) printf "ü" }')"; do
+    check "ak_valid_name takes \"$good\"" 'lib ak_valid_name "$good"'
+done
+for bad in "" . .. .hidden "a/b" "a\\b" "a:b" "a*b" "a?b" "a\"b" "a<b" "a>b" "a|b" " a" "a " "a." "$(printf 'a\tb')" "$(printf 'a\nb')" "$(printf 'a\177b')" "$(awk 'BEGIN { for (i = 0; i < 65; i++) printf "n" }')" "$(awk 'BEGIN { for (i = 0; i < 33; i++) printf "ü" }')"; do
+    check "ak_valid_name refuses \"$(printf '%s' "$bad" | tr '\n\t\177' '|||')\"" '! lib ak_valid_name "$bad"'
+done
+check "ak_mkdir creates a folder and prints its path" '[ "$(lib ak_mkdir /mnt/us/music Neu)" = "{\"ok\":true,\"path\":\"/mnt/us/music/Neu\"}" ] && [ -d "$U/music/Neu" ]'
+check "ak_mkdir refuses a name that exists (3), also a file or a link" 'lib ak_mkdir /mnt/us/music Neu >/dev/null; [ $? = 3 ] && lib ak_mkdir /mnt/us/documents file.txt >/dev/null; [ $? = 3 ] && lib ak_mkdir /mnt/us/documents link >/dev/null; [ $? = 3 ]'
+check "ak_mkdir refuses a bad name (2) and a bad parent (1) and creates nothing" 'lib ak_mkdir /mnt/us/music ../x >/dev/null; [ $? = 2 ] && lib ak_mkdir /mnt/us/out x >/dev/null; [ $? = 1 ] && lib ak_mkdir /etc x >/dev/null; [ $? = 1 ] && lib ak_mkdir /mnt/us/missing x >/dev/null; [ $? = 1 ] && [ ! -e "$R/etc/x" ] && [ ! -e "$U/music/x" ]'
+check "ak_mkdir in a read-only folder fails with 4" 'mkdir -p "$U/ro" && chmod a-w "$U/ro"; lib ak_mkdir /mnt/us/ro x >/dev/null; rc=$?; chmod u+w "$U/ro"; [ "$(id -u)" = 0 ] || [ $rc = 4 ]'
+check "ak_rename renames a folder and keeps its content" ': >"$U/music/Neu/f" && [ "$(lib ak_rename /mnt/us/music/Neu Alt)" = "{\"ok\":true,\"path\":\"/mnt/us/music/Alt\"}" ] && [ -f "$U/music/Alt/f" ] && [ ! -e "$U/music/Neu" ]'
+check "ak_rename refuses a name that exists (3) and keeps both" 'mkdir -p "$U/music/Other" && lib ak_rename /mnt/us/music/Alt Other >/dev/null; [ $? = 3 ] && [ -f "$U/music/Alt/f" ] && [ -d "$U/music/Other" ]'
+check "ak_rename to the same name changes nothing" '[ "$(lib ak_rename /mnt/us/music/Alt Alt)" = "{\"ok\":true,\"path\":\"/mnt/us/music/Alt\"}" ] && [ -f "$U/music/Alt/f" ]'
+check "ak_rename refuses /mnt/us and the folders of the Kindle (5)" 'lib ak_rename /mnt/us x >/dev/null; [ $? = 5 ] && lib ak_rename /mnt/us/documents x >/dev/null; [ $? = 5 ] && [ -d "$U/documents" ]'
+check "ak_rename takes a folder named like a Kindle folder below the top" 'mkdir -p "$U/music/documents" && lib ak_rename /mnt/us/music/documents docs >/dev/null && [ -d "$U/music/docs" ]'
+check "ak_rename refuses a bad name (2) and a path out of /mnt/us (1)" 'lib ak_rename /mnt/us/music/Alt "a/b" >/dev/null; [ $? = 2 ] && lib ak_rename /mnt/us/out x >/dev/null; [ $? = 1 ] && [ -d "$R/etc" ]'
+check "ak_list_dirs says fixed for /mnt/us/documents and not for /mnt/us/music" 'lib ak_list_dirs /mnt/us/documents | grep -q "\"fixed\":true" && lib ak_list_dirs /mnt/us/music | grep -q "\"fixed\":false"'
+check "AK_FIXED_DIRS names the fixed folders" 'AK_FIXED_DIRS=music lib ak_list_dirs /mnt/us/music | grep -q "\"fixed\":true" && AK_FIXED_DIRS=music lib ak_list_dirs /mnt/us/documents | grep -q "\"fixed\":false"'
 
 # The server helpers param_hex and reply_dirs, with a test API.
 export AK_TOKEN=0123456789abcdef AK_PORT=45000
@@ -556,6 +576,8 @@ app_route() {
         echo) _v=$(param_hex v) || fail "400 Bad Request" "hex"
               reply "200 OK" "{\"ok\":true,\"v\":$(json_str "$_v")}" ;;
         dirs) reply_dirs ;;
+        mkdir) reply_mkdir ;;
+        rename) reply_rename ;;
     esac
 }
 EOS
@@ -568,6 +590,11 @@ check "param_hex refuses a new line, NUL, odd length, plain text and a missing v
 check "reply_dirs lists a folder" '[ "$(kcode "/api/dirs?p=2f6d6e742f75732f646f63756d656e7473&$T")" = 200 ] && kbody "/api/dirs?p=2f6d6e742f75732f646f63756d656e7473&$T" | grep -q "\"dirs\":\[\"a\",\"b\","'
 check "reply_dirs without p lists /mnt/us" 'kbody "/api/dirs?$T" | grep -q "^{\"ok\":true,\"path\":\"/mnt/us\",\"parent\":null"'
 check "reply_dirs refuses paths outside /mnt/us and .." '[ "$(kcode "/api/dirs?p=2f657463&$T")" = 400 ] && [ "$(kcode "/api/dirs?p=2f6d6e742f75732f2e2e&$T")" = 400 ] && [ "$(kcode "/api/dirs?p=zz&$T")" = 400 ]'
+HMU=$(printf '%s' /mnt/us/music | od -An -tx1 | tr -d ' \n')
+hx() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+check "reply_mkdir creates a folder (200 and its path)" '[ "$(kbody "/api/mkdir?p=$HMU&n=$(hx "Hörbücher")&$T")" = "{\"ok\":true,\"path\":\"/mnt/us/music/Hörbücher\"}" ] && [ -d "$U/music/Hörbücher" ]'
+check "reply_mkdir: 409 exists, 400 name, 400 path" '[ "$(kcode "/api/mkdir?p=$HMU&n=$(hx "Hörbücher")&$T")" = 409 ] && [ "$(kcode "/api/mkdir?p=$HMU&n=$(hx ..)&$T")" = 400 ] && [ "$(kbody "/api/mkdir?p=$HMU&n=$(hx .x)&$T")" = "{\"ok\":false,\"error\":\"name\"}" ] && [ "$(kbody "/api/mkdir?p=$(hx /etc)&n=$(hx x)&$T")" = "{\"ok\":false,\"error\":\"path\"}" ] && [ "$(kcode "/api/mkdir?p=$HMU&$T")" = 400 ] && [ ! -e "$R/etc/x" ]'
+check "reply_rename renames (200), 409 exists, 403 fixed" '[ "$(kbody "/api/rename?p=$(hx "/mnt/us/music/Hörbücher")&n=$(hx Audio)&$T")" = "{\"ok\":true,\"path\":\"/mnt/us/music/Audio\"}" ] && [ "$(kcode "/api/rename?p=$(hx /mnt/us/music/Audio)&n=$(hx Other)&$T")" = 409 ] && [ "$(kbody "/api/rename?p=$(hx /mnt/us/documents)&n=$(hx x)&$T")" = "{\"ok\":false,\"error\":\"fixed\"}" ] && [ -d "$U/documents" ]'
 unset AK_TOKEN AK_PORT
 
 # ---------------------------------------------------------------- kit: icons
@@ -824,6 +851,111 @@ lib set_setting lang auto
 $L reset >/dev/null
 check "reset with lang=auto keeps auto" 'grep -qx "lang=auto" "$SETTINGS"'
 
+# ---------------------------------------------------------------- dialogs
+
+setup dialogs
+JOB=$R/etc/upstart/kindle-devkit.conf
+sh "$PKG_DIR/install.sh" >/dev/null 2>&1
+# A framebuffer of 40 x 30 pixels (stride 48) with a pattern, and a test
+# dialog at 8,6 of 20 x 12 whose fingerprint is rows 2-5, columns 3-12.
+mkdir -p "$R/sys/class/graphics/fb0" "$R/dev/input" "$R/var/log" "$R/proc/bus/input"
+echo 48 >"$R/sys/class/graphics/fb0/stride"
+echo 0,0 >"$R/sys/class/graphics/fb0/pan"
+awk 'BEGIN { for (i = 0; i < 48 * 30; i++) printf "%c", 65 + (i * 7) % 26 }' >"$R/fb"
+export KDEV_FB_DEV="$R/fb" KDEV_DIALOG_SETTLE=0
+FP=$( (r=8; while [ $r -lt 12 ]; do dd if="$R/fb" bs=1 skip=$((r * 48 + 11)) count=10 2>/dev/null; r=$((r + 1)); done) | md5sum | cut -d" " -f1)
+export KDEV_KNOWN_DIALOGS="test-auto auto kppmodal 20 12 8 6 3 2 10 4 $FP 5 7
+test-manual manual pillowalert 20 12 8 6 3 2 10 4 $FP 6 8"
+MODAL='     0x1a0002e "L:D_N:overlay_AKB:true_ID:com.lab126.KPPMainApp_A:Modal Window_LB:ON_FS:D_M:true_owner:com.lab126.KPPMainApp_S:-1_KIWI:Modal Window": ("KPPMainApp" "KPPMainApp")  20x12+8+6  +8+6  MapState=IsViewable'
+ALERT='     0xe00021 "L:D_N:pillowAlert_ID:system_PILLOW:simple-alert_M:true_SE:simpleAlertShow": ("pillowd" "Pillowd")  20x12+8+6  +8+6  MapState=IsViewable'
+APPWIN='     0x1a00025 "L:A_N:application_AKB:true_ASR:true_ID:com.lab126.KPPMainApp_A:KPPMainApp_WS:true_WT:true_PC:T_O:UD_SHOWT1:200_S:-1": ("KPPMainApp" "KPPMainApp")  1072x1347+0+101  +0+101  MapState=IsViewable'
+# xwininfo prints $STATE/windows; a tap (a write to the touch device) closes
+# the dialog unless $STATE/sticky exists.
+cat >"$R/stubs/xwininfo" <<'EOS'
+#!/bin/sh
+echo "xwininfo $*" >>"$STATE/calls"
+if [ -s "$KT_ROOT/dev/input/event2" ] && [ ! -f "$STATE/sticky" ]; then grep -v "_M:true" "$STATE/windows"; else cat "$STATE/windows"; fi
+EOS
+printf '#!/bin/sh\nexit 0\n' >"$R/stubs/usleep"
+chmod 755 "$R/stubs/xwininfo" "$R/stubs/usleep"
+cat >"$R/proc/bus/input/devices" <<'EOS'
+I: Bus=0019 Vendor=0000 Product=0000 Version=0000
+N: Name="bd71827-power"
+H: Handlers=kbd event1
+
+I: Bus=0018 Vendor=dead Product=beef Version=28bb
+N: Name="goodix-ts"
+H: Handlers=event2
+
+EOS
+: >"$R/dev/input/event2"
+printf '%s\n%s\n' "$APPWIN" "${MODAL%IsViewable}IsUnMapped" >"$STATE/windows"
+check "fb_sum sums a rectangle of the framebuffer" '[ "$(lib fb_sum 11 8 10 4)" = "$FP" ]'
+check "fb_sum adds the pan offset" 'echo 0,2 >"$R/sys/class/graphics/fb0/pan"; [ "$(lib fb_sum 11 6 10 4)" = "$FP" ]; rc=$?; echo 0,0 >"$R/sys/class/graphics/fb0/pan"; [ $rc = 0 ]'
+check "no modal window: dismiss says none (exit 1) and taps nothing" 'out=$($L dismiss); [ $? = 1 ] && [ "$out" = none ] && [ ! -s "$R/dev/input/event2" ]'
+printf '%s\n%s\n' "$APPWIN" "$MODAL" >"$STATE/windows"
+check "dlg_find knows the dialog by place and pixels" '[ "$(lib dlg_find)" = "known test-auto auto 13 13" ]'
+printf '%s\n%s\n' "$APPWIN" "$(printf '%s' "$MODAL" | sed "s/20x12+8+6/20x12+9+6/")" >"$STATE/windows"
+check "another place makes it unknown" '[ "$(lib dlg_find)" = "unknown kppmodal 20 12 9 6" ]'
+printf '%s\n' "$MODAL" >"$STATE/windows"
+cp "$R/fb" "$R/fb.good"
+printf 'Z' | dd of="$R/fb" bs=1 seek=$((9 * 48 + 15)) conv=notrunc 2>/dev/null
+check "one other pixel in the title makes it unknown" '[ "$(lib dlg_find)" = "unknown kppmodal 20 12 8 6" ]'
+check "an unknown dialog is not tapped (exit 2)" 'out=$($L dismiss); [ $? = 2 ] && [ "$out" = "unknown kppmodal 20 12 8 6" ] && [ ! -s "$R/dev/input/event2" ]'
+cp "$R/fb.good" "$R/fb"
+check "touch_dev is the device X uses, else the one named -ts" 'printf "[ 29.3] (II) multitouch: devname: goodix-ts\n" >"$R/var/log/Xorg.0.log"; [ "$(lib touch_dev)" = "$R/dev/input/event2" ] && rm -f "$R/var/log/Xorg.0.log" && [ "$(lib touch_dev)" = "$R/dev/input/event2" ] && [ "$(KDEV_TOUCH_DEV=/x lib touch_dev)" = /x ]'
+$L dismiss >"$R/out"; rc=$?
+check "dismiss taps a known dialog and reports it (exit 0)" '[ $rc = 0 ] && [ "$(cat "$R/out")" = "dismissed test-auto" ]'
+# The tap: slot 0, a tracking id, x 13, y 13, sync; then slot 0, id -1, sync.
+EVS=$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk '{ print $5, $6, ($8 == 65535 ? -1 : $7) }' | tr '\n' ',')
+check "the tap is multitouch protocol B at the button" 'case "$EVS" in "3 47 0,3 57 "*",3 53 13,3 54 13,0 0 0,3 47 0,3 57 -1,0 0 0,") true ;; *) false ;; esac'
+check "each dismissal is logged and counted" 'grep -q "dialog dismissed: test-auto" "$RUNDIR/kindle-devkit.log" && [ "$(cat "$RUNDIR/dialogs.count")" = 1 ] && grep -q " test-auto$" "$RUNDIR/dialogs.last"'
+check "status shows the setting, the watcher and the count" '$L status | grep -qx "auto_dismiss_dialogs=off" && $L status | grep -qx "dialog_watcher=off" && $L status | grep -qx "dialogs_dismissed=1" && $L status | grep -q "^dialog_last=.* test-auto$"'
+: >"$R/dev/input/event2"
+touch "$STATE/sticky"
+$L dismiss >"$R/out"; rc=$?
+check "a dialog that stays: two taps, then failed (exit 3)" '[ $rc = 3 ] && [ "$(cat "$R/out")" = "failed test-auto" ] && [ "$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk "\$6 == 57 && \$7 != 65535" | wc -l)" = 2 ] && grep -q "dialog did not close: test-auto" "$RUNDIR/kindle-devkit.log"'
+rm -f "$STATE/sticky"
+: >"$R/dev/input/event2"
+printf '%s\n' "$ALERT" >"$STATE/windows"
+check "the watcher (auto) skips a manual dialog" '[ "$(lib dlg_dismiss auto)" = "skipped test-manual" ] && [ ! -s "$R/dev/input/event2" ]'
+check "dismiss closes a manual dialog" '[ "$($L dismiss)" = "dismissed test-manual" ] && [ -s "$R/dev/input/event2" ]'
+: >"$R/dev/input/event2"
+printf '%s\n' "$MODAL" >"$STATE/windows"
+export KDEV_DIALOG_INTERVAL=1
+$L dialogs on >"$R/out"
+check "dialogs on: setting, autostart job and watcher" 'grep -qx "auto_dismiss_dialogs=on" "$SETTINGS" && [ -f "$JOB" ] && grep -q "boot-restore" "$JOB" && lib dialog_watcher_running'
+n=0; while [ ! -s "$R/dev/input/event2" ] && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done
+check "the watcher closes the dialog by itself" '[ -s "$R/dev/input/event2" ] && grep -q "dialog dismissed: test-auto (auto)" "$RUNDIR/kindle-devkit.log"'
+$L dialogs off >/dev/null
+sleep 1
+check "dialogs off stops the watcher and removes the job (remember off)" '! lib dialog_watcher_running && [ ! -f "$JOB" ] && grep -qx "auto_dismiss_dialogs=off" "$SETTINGS"'
+$L remember on >/dev/null
+$L dialogs on >/dev/null
+$L remember off >/dev/null
+check "remember off keeps the job while dialogs are on" '[ -f "$JOB" ] && [ ! -f "$R/mnt/us/kindle-devkit/state.txt" ]'
+lib stop_dialog_watcher
+rm -f "$RUNDIR/dialogs.pid"
+$L boot-restore
+check "boot-restore starts the dialog watcher and keeps the job" 'lib dialog_watcher_running && [ -f "$JOB" ] && [ ! -f "$R/mnt/us/kindle-devkit/state.txt" ]'
+check "dialogs with a bad value is refused" '$L dialogs maybe >/dev/null; [ $? = 2 ]'
+sh "$PKG_DIR/uninstall.sh" upgrade >/dev/null 2>&1
+check "an upgrade stops the old watcher" '! lib dialog_watcher_running'
+sh "$PKG_DIR/install.sh" upgrade >/dev/null 2>&1
+check "install starts it again (setting on)" 'lib dialog_watcher_running'
+$L reset >/dev/null
+sleep 1
+check "reset stops the watcher and sets the setting off" '! lib dialog_watcher_running && grep -qx "auto_dismiss_dialogs=off" "$SETTINGS" && [ ! -f "$JOB" ]'
+touch "$STATE/mntroot_fail"
+$L dialogs on >"$R/out"; rc=$?
+check "dialogs on without a writable job stays off (exit 1)" '[ $rc = 1 ] && grep -qx "auto_dismiss_dialogs=off" "$SETTINGS" && ! lib dialog_watcher_running'
+rm -f "$STATE/mntroot_fail"
+unset KDEV_FB_DEV KDEV_DIALOG_SETTLE KDEV_KNOWN_DIALOGS KDEV_DIALOG_INTERVAL
+# shellcheck source=/dev/null
+kd() { ( . "$PKG_DIR/lib.sh"; printf '%s\n' "$KNOWN_DIALOGS" ); }
+check "the known dialogs of the package: 4 lines of 14 fields, md5 sums, auto or manual" '[ "$(kd | wc -l)" = 4 ] && [ "$(kd | awk "NF == 14 && \$12 ~ /^[0-9a-f]{32}\$/ && (\$2 == \"auto\" || \$2 == \"manual\")" | wc -l)" = 4 ]'
+cleanup_watchers
+
 # ---------------------------------------------------------------- app server
 
 setup server
@@ -840,7 +972,7 @@ body() { req "$@" | tail -n 1; }
 T="t=$AK_TOKEN"
 check "status with token answers 200" '[ "$(code "/api/status?$T")" = 200 ]'
 body "/api/status?$T" >"$R/status.json"
-check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.5.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
+check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.6.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
 if command -v python3 >/dev/null 2>&1; then
     check "status parses as JSON" 'python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" "$R/status.json"'
 fi
@@ -903,7 +1035,7 @@ check "set light_dim_after and light_dim work" '[ "$(code "/api/set?k=light_dim_
 check "invalid light settings are refused" '[ "$(code "/api/set?k=light_dim_after&v=2&$T")" = 400 ] && [ "$(code "/api/set?k=light_awake&v=25&$T")" = 400 ] && [ "$(code "/api/set?k=light_dim&v=on&$T")" = 400 ]'
 code "/api/awake-off?$T" >/dev/null
 check "status reports Wi-Fi and SSH" 'body "/api/status?$T" | grep -q "\"wifi_ip\":\"192.0.2.17\",\"ssh\":true,\"ssh_port\":\"22\""'
-check "status reports remember, autostart and quick actions" 'body "/api/status?$T" | grep -q "\"remember\":\"off\",\"autostart\":false,\"no_autostart\":false,\"quick_actions\":\"\"}$"'
+check "status reports remember, autostart and quick actions" 'body "/api/status?$T" | grep -q "\"remember\":\"off\",\"autostart\":false,\"no_autostart\":false,\"quick_actions\":\"\",\"auto_dismiss_dialogs\":\"off\",\"dialogs_dismissed\":0,\"dialog_last\":\"\"}$"'
 SJOB=$R/etc/upstart/kindle-devkit.conf
 check "set remember=on writes the job and answers the new status" 'body "/api/set?k=remember&v=on&$T" | grep -q "\"remember\":\"on\",\"autostart\":true," && [ -f "$SJOB" ] && [ -f "$R/mnt/us/kindle-devkit/state.txt" ]'
 check "set remember with another value is refused" '[ "$(code "/api/set?k=remember&v=yes&$T")" = 400 ] && [ -f "$SJOB" ]'
@@ -913,10 +1045,10 @@ if [ "$(id -u)" != 0 ]; then
     check "a job that cannot be written answers 500 autostart and leaves remember off" '[ "$(code "/api/set?k=remember&v=on&$T")" = 500 ] && body "/api/set?k=remember&v=on&$T" | grep -q "\"error\":\"autostart\"" && grep -qx "remember=off" "$SETTINGS" && [ ! -e "$SJOB" ]'
     rm -f "$STATE/mntroot_fail"
 fi
-check "quick?v=LIST installs the chosen entries" 'body "/api/quick?v=awake-inf,ui-restart&$T" | grep -q "\"quick_actions\":\"awake-inf,ui-restart\"}$" && [ -f "$R/mnt/us/documents/kdev-awake-inf.sh" ] && [ -f "$R/mnt/us/documents/kdev-ui-restart.sh" ] && [ ! -e "$R/mnt/us/documents/kdev-awake-1h.sh" ]'
-check "quick?v=on lists all six in the status" 'body "/api/quick?v=on&$T" | grep -q "\"quick_actions\":\"awake-1h,awake-4h,awake-inf,awake-off,refresh,ui-restart\"}$"'
+check "quick?v=LIST installs the chosen entries" 'body "/api/quick?v=awake-inf,ui-restart&$T" | grep -q "\"quick_actions\":\"awake-inf,ui-restart\"," && [ -f "$R/mnt/us/documents/kdev-awake-inf.sh" ] && [ -f "$R/mnt/us/documents/kdev-ui-restart.sh" ] && [ ! -e "$R/mnt/us/documents/kdev-awake-1h.sh" ]'
+check "quick?v=on lists all six in the status" 'body "/api/quick?v=on&$T" | grep -q "\"quick_actions\":\"awake-1h,awake-4h,awake-inf,awake-off,refresh,ui-restart\",\"auto_dismiss_dialogs\""'
 check "quick with a bad or missing value is refused" '[ "$(code "/api/quick?v=reboot&$T")" = 400 ] && [ "$(code "/api/quick?$T")" = 400 ] && [ "$(code "/api/quick?v=on;id&$T")" = 400 ] && [ "$(code "/api/quick?v=awake-1h,,refresh&$T")" = 400 ]'
-check "quick?v=off leaves only the app entry" 'body "/api/quick?v=off&$T" | grep -q "\"quick_actions\":\"\"}$" && [ "$(ls "$R/mnt/us/documents" | grep -c "^kdev-")" = 1 ]'
+check "quick?v=off leaves only the app entry" 'body "/api/quick?v=off&$T" | grep -q "\"quick_actions\":\"\"," && [ "$(ls "$R/mnt/us/documents" | grep -c "^kdev-")" = 1 ]'
 code "/api/set?k=remember&v=on&$T" >/dev/null
 code "/api/awake?d=inf&$T" >/dev/null
 check "reset answers the status after the reset" 'body "/api/reset?$T" | grep -q "\"awake\":false,.*\"battery_min\":\"15\",.*\"remember\":\"off\",\"autostart\":false," && grep -qx "lang=de" "$SETTINGS" && [ ! -e "$SJOB" ] && prevent_is 0'
@@ -1057,6 +1189,7 @@ if command -v bash >/dev/null 2>&1 && env -u KINDLE_HOST true 2>/dev/null; then
     check "kdev help lists the power commands" '$KD help | grep -q "kdev power reboot \[-y\]" && $KD help | grep -q "kdev power poweroff"'
     check "kdev reset stops without a yes" 'out=$(echo n | $KD reset 2>&1); [ $? = 1 ] && echo "$out" | grep -q "Not confirmed" && out=$($KD reset </dev/null 2>&1); [ $? = 1 ]'
     check "kdev reset -y and a yes go on to the Kindle" '$KD reset -y 2>&1 | grep -q "KINDLE_HOST is not set" && echo y | $KD reset 2>&1 | grep -q "KINDLE_HOST is not set"'
+    check "kdev dismiss and dialogs check arguments" '$KD dismiss now 2>&1 | grep -q "usage: kdev dismiss" && $KD dialogs maybe 2>&1 | grep -q "usage: kdev dialogs" && $KD dismiss 2>&1 | grep -q "KINDLE_HOST is not set" && $KD help | grep -q "kdev dismiss"'
     check "kdev reset refuses other arguments" '$KD reset now 2>&1 | grep -q "usage: kdev reset"'
     check "kdev quick and remember check their arguments" '$KD quick "on;id" 2>&1 | grep -q "usage: kdev quick" && $KD quick awake-2h 2>&1 | grep -q "usage: kdev quick" && $KD quick 2>&1 | grep -q "usage: kdev quick" && $KD remember yes 2>&1 | grep -q "usage: kdev remember" && $KD quick awake-1h,refresh 2>&1 | grep -q "KINDLE_HOST is not set" && $KD remember on 2>&1 | grep -q "KINDLE_HOST is not set"'
     check "kdev help lists reset, remember and quick" '$KD help | grep -q "kdev reset \[-y\]" && $KD help | grep -q "kdev remember on|off" && $KD help | grep -q "kdev quick off|on|LIST"'
@@ -1116,13 +1249,21 @@ fi
 # and the committed symbol, so a new run gives the same bytes.
 if command -v python3 >/dev/null 2>&1 && python3 -I -c "import PIL" 2>/dev/null && command -v rsvg-convert >/dev/null 2>&1; then
     IC=$TMP_BASE/icon-check
-    mkdir -p "$IC"
-    cp "$REPO/package/scriptlets/kdev-app.sh" "$IC/kdev-app.sh"
-    python3 -I "$REPO/tools/make-icon.py" --symbol "$REPO/tools/icons/kindle-devkit.svg" --name "Devkit" \
-        --scriptlet "$IC/kdev-app.sh" --square "$IC/app.png" >/dev/null 2>&1
-    check "the library tile and app.png are what make-icon.py makes from tools/icons/kindle-devkit.svg" 'cmp -s "$IC/kdev-app.sh" "$REPO/package/scriptlets/kdev-app.sh" && cmp -s "$IC/app.png" "$REPO/package/app/waf/icons/app.png"'
+    sh "$REPO/tools/icons.sh" "$IC" >/dev/null 2>&1
+    check "all library tiles and app.png are what tools/icons.sh makes from tools/icons/" '( for f in "$REPO"/package/scriptlets/kdev-*.sh; do cmp -s "$IC/${f##*/}" "$f" || exit 1; done ) && cmp -s "$IC/app.png" "$REPO/package/app/waf/icons/app.png"'
+    MB=$TMP_BASE/badge
+    mkdir -p "$MB"
+    for n in 1 2; do python3 -I "$REPO/tools/make-icon.py" --symbol "$REPO/tools/icons/qa-awake.svg" --name "4 h" --badge "$REPO/tools/icons/kindle-devkit.svg" --tile "$MB/t$n.png" >/dev/null 2>&1; done
+    check "make-icon.py --badge gives byte-identical tiles" 'cmp -s "$MB/t1.png" "$MB/t2.png"'
+    check "the badge sits at the bottom right above the menu dots, the check mark area stays white" 'python3 -I -c "
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1])
+dark = lambda box: sum(1 for v in im.crop(box).getdata() if v < 128)
+sys.exit(0 if dark((329, 480, 459, 610)) > 500 and dark((0, 615, 477, 729)) == 0 and dark((329, 0, 477, 40)) == 0 else 1)" "$MB/t1.png"'
+    check "make-icon.py refuses a missing badge" '! python3 -I "$REPO/tools/make-icon.py" --symbol "$REPO/tools/icons/qa-awake.svg" --name x --badge /nonexistent --tile "$MB/x.png" >/dev/null 2>&1'
 fi
-check "the library tile is a portrait tile of 477 x 729" '[ "$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$REPO/package/scriptlets/kdev-app.sh" | base64 -d 2>/dev/null | od -An -tu1 -j16 -N8 | tr -s " " | sed "s/^ //")" = "0 0 1 221 0 0 2 217" ]'
+check "every library tile is a portrait tile of 477 x 729 under 16 KB" '( for f in "$REPO"/package/scriptlets/kdev-*.sh; do i=$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$f"); [ "$(printf %s "$i" | base64 -d 2>/dev/null | od -An -tu1 -j16 -N8 | tr -s " " | sed "s/^ //")" = "0 0 1 221 0 0 2 217" ] && [ "${#i}" -lt 16384 ] || exit 1; done )'
 check "the quick action entries run kpm launch with their action" '( for q in "awake-1h:awake-on 1h" "awake-4h:awake-on 4h" "awake-inf:awake-on inf" "awake-off:awake-off" "refresh:power refresh" "ui-restart:power ui"; do grep -qx "/var/local/kmc/bin/kpm launch kindle-devkit ${q#*:} 2>/dev/null" "$REPO/package/scriptlets/kdev-${q%%:*}.sh" || exit 1; done )'
 QA=$(sed -n 's/^AK_QUICK_ACTIONS="\(.*\)"$/\1/p' "$REPO/package/lib.sh")
 check "every quick action has an entry and the app lists them all" '[ -n "$QA" ] && ( for q in $QA; do [ -f "$REPO/package/scriptlets/kdev-$q.sh" ] && grep -q "\"$q\"" "$REPO/package/app/waf/app.js" || exit 1; done ) && [ "$(ls "$REPO/package/scriptlets" | wc -l)" = 7 ]'
@@ -1133,6 +1274,23 @@ check "the page has the power button with its icon, bound with bindPress" 'grep 
 check "config.xml has no kindle:gestures block" '! grep -q "<kindle:gestures" "$REPO/package/app/waf/config.xml"'
 check "buttons are never disabled" '! grep -n "disabled" "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js" | grep -v "^[^:]*:[0-9]*: *//\|never \"disabled\""'
 check "the scriptlet opens the app with kpm" 'grep -qx "/var/local/kmc/bin/kpm launch kindle-devkit app 2>/dev/null" "$REPO/package/scriptlets/kdev-app.sh"'
+
+# ---------------------------------------------------------------- build
+
+# The package archive: member names without "./" (KPM 0.2.2 of jb.sh 2.2.1
+# refuses "./manifest.json"), owner 0/0, the same bytes on a second build.
+if command -v python3 >/dev/null 2>&1 && tar --version 2>/dev/null | grep -q GNU; then
+    B=$TMP_BASE/build
+    DIST=$B/1 sh "$REPO/tools/build.sh" >/dev/null 2>&1
+    DIST=$B/2 sh "$REPO/tools/build.sh" >/dev/null 2>&1
+    KP=$(find "$B/1" -maxdepth 1 -name "kindle-devkit_*.kpkg" | head -n 1)
+    check "tools/build.sh builds a package" '[ -s "$KP" ] && [ -s "$B/1/repo/manifest.v2.json" ]'
+    check "no archive member starts with ./ or /" '[ -n "$(tar -tzf "$KP")" ] && ! tar -tzf "$KP" | grep -q "^\.\{0,1\}/"'
+    check "manifest.json, install.sh and dialogs.sh are members without a folder in front" 'tar -tzf "$KP" | grep -qx manifest.json && tar -tzf "$KP" | grep -qx install.sh && tar -tzf "$KP" | grep -qx dialogs.sh'
+    check "every member has owner 0/0" '! tar -tvzf "$KP" | awk "{print \$2}" | grep -qv "^0/0$"'
+    check "two builds give the same archive" 'cmp -s "$KP" "$B/2/${KP##*/}"'
+    check "the package version is the one of manifest.json" 'v=$(python3 -I -c "import json,sys; print(\".\".join(map(str, json.load(open(sys.argv[1]))[\"version\"])))" "$REPO/package/manifest.json"); [ "${KP##*/}" = "kindle-devkit_$v.kpkg" ]'
+fi
 
 # ---------------------------------------------------------------- end
 

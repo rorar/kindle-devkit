@@ -4,6 +4,13 @@ The app kit is the shared part of a Kindle app: a KPM package with a page that m
 
 The kit grew out of the app of kindle-tailscale: server rules, session watcher, registry entry, language files and the touch handling are the same, with names that do not depend on one app. Every app built on the kit gets the [touch rules](#touch-rules-required), the [loading screen](#loading-screen), an [autostart](#autostart), [quick actions](#quick-actions), a [folder picker](#folder-picker), [hex parameters](#hex-parameters) and a generated [icon](#icon) without own code.
 
+## Kit versions
+
+| Kit | Shipped with | Changes for an app that copies `package/appkit/` |
+| --- | --- | --- |
+| 1 | kindle-devkit 0.5.0 | first version |
+| 2 | kindle-devkit 0.6.0 | loading screen in the HTML (`<body class="ak-busy">` and the block, see [Loading screen](#loading-screen)); cancel callbacks `onCancel` of `AK.langDialog`, `AK.quickDialog`, `AK.folderPicker`; folder picker `o.edit` with **New folder** and **Rename** (`mkdir) reply_mkdir ;;`, `rename) reply_rename ;;`), `ak_mkdir`, `ak_rename`, `ak_valid_name`, `ak_resolve`, `ak_is_fixed`, `AK_FIXED_DIRS`, field `fixed` in the `dirs` answer; icon `folder-new.svg`; 13 kit texts; `make-icon.py --badge`. Nothing of kit 1 was removed or renamed. |
+
 ## Files
 
 | File | Runs | Purpose |
@@ -13,10 +20,10 @@ The kit grew out of the app of kindle-tailscale: server rules, session watcher, 
 | `appkit/web/appkit.js` | in the page | global `AK`: touch and buttons, loading screen, dialogs, server calls, texts, chrome |
 | `appkit/web/appkit.css` | in the page | base e-ink styles |
 | `appkit/web/icons/state-*.svg` | in the page | status icons `ok`, `off`, `wait`, `login` |
-| `appkit/web/icons/edit.svg`, `reset.svg` | in the page | action icons: pencil (edit) and circular arrow (reset) |
+| `appkit/web/icons/edit.svg`, `reset.svg`, `folder-new.svg` | in the page | action icons: pencil (edit, rename), circular arrow (reset), folder with plus (new folder) |
 | `appkit/web/flags/*.svg` | in the page | flags for the language button (`de`, `gb`, `none`) |
 | `appkit/i18n/en.txt`, `de.txt` | merged into the page texts | texts of the kit (keys `kit.*`), see [Texts](#texts) |
-| `tools/make-icon.py` | on the build machine | library tile and app icon from one symbol, see [Icon](#icon) |
+| `tools/make-icon.py` | on the build machine | library tile and app icon from one symbol, quick action tiles with a badge, see [Icon](#icon) |
 
 ## How an app uses the kit
 
@@ -103,7 +110,8 @@ Set before sourcing. Only `AK_APP` and `AK_WAF_ID` are required.
 | `AK_AUTOSTART_NOTE` | `# Written by the app $AK_APP. Emergency stop: create the file` | comment lines in the middle of the [autostart](#autostart) job |
 | `AK_UPSTART_JOB` | `/etc/upstart/$AK_APP.conf` | the autostart job |
 | `AK_NO_AUTOSTART` | `$AK_DATA_DIR/NO_AUTOSTART` | kill switch of the autostart |
-| `AK_US_ROOT` | `/mnt/us` | the only folder tree that `ak_list_dirs` shows |
+| `AK_US_ROOT` | `/mnt/us` | the only folder tree that `ak_list_dirs`, `ak_mkdir` and `ak_rename` touch |
+| `AK_FIXED_DIRS` | `documents system kmc extensions jobman libkh koreader audible fonts screensaver linkss linkfonts mrpackages backups` | folders directly in `/mnt/us` that `ak_rename` refuses |
 | `KT_ROOT` | empty | prefix of all absolute paths; tests set a temporary folder |
 | `KT_STUBS` | empty | folder with stand-in programs for `sys` (tests) |
 
@@ -157,6 +165,11 @@ Test and development variables: `AK_AUTOTEST` (see [Test hooks](#test-hooks)), `
 | `ak_remove_upstart_job` | removes the job (root file system rw only if there is one) |
 | `hex_decode HEX` | text of a hex string; 1 and no output for bad input, see [Hex parameters](#hex-parameters) |
 | `ak_list_dirs PATH` | subfolders of PATH below `/mnt/us` as JSON, see [Folder picker](#folder-picker) |
+| `ak_resolve PATH` | checks a folder below `/mnt/us` and sets `_ak_real` (on disk) and `_ak_shown` (as the page sees it); 1 if refused |
+| `ak_is_fixed PATH` | 0 for `/mnt/us` and the `AK_FIXED_DIRS` directly in it |
+| `ak_valid_name NAME` | 0 for a valid name of a new folder, see [Folder picker](#folder-picker) |
+| `ak_mkdir PARENT NAME` | creates a folder; prints `{"ok":true,"path":…}`; 1 bad parent, 2 bad name, 3 exists, 4 failed |
+| `ak_rename PATH NAME` | renames a folder in its parent; 1 bad path, 2 bad name, 3 exists, 4 failed, 5 fixed |
 
 The kit uses the message key `setting_is_invalid_using_default` (placeholders `{1}` name, `{2}` default); the app's language files must contain it. All other kit texts are in `appkit/i18n`.
 
@@ -195,6 +208,7 @@ Functions for `app_route`:
 | `param NAME` | value of NAME from the query, or nothing if missing or if it has other characters than `A-Z a-z 0-9 . _ , -` |
 | `param_hex NAME` | text of a hex-encoded parameter, for paths and other text; 1 and no output if missing or invalid, see [Hex parameters](#hex-parameters) |
 | `reply_dirs` | answers the subfolders of `p` (hex, default `/mnt/us`) for `AK.folderPicker`, or 400 `path` |
+| `reply_mkdir`, `reply_rename` | create the folder `n` (hex) in `p` (hex), or rename the folder `p` to `n`, for **New folder** and **Rename** of `AK.folderPicker`; 400 `path` / `name`, 403 `fixed`, 409 `exists`, 500 `failed` |
 | `set_from_query KEY…` | stores `k`=`v` if `k` is one of KEY and `v` is valid; 400 `key` / `value` otherwise |
 | `start_job ACTION [ARG]` | runs `launch.sh ACTION ARG` in the background, answers 202, or 409 `busy` while a job runs |
 | `job_running` | 0 while the job runs |
@@ -208,7 +222,7 @@ The page loads, in this order: `session.js`, `i18n.js`, `appkit.js`, the app's s
 
 | Member | Does |
 | --- | --- |
-| `AK.init({appId, prefix, onShow, name, icon, lostAfter, onLost})` | sets the app id for the chrome, the text prefix (default `app.`), and a handler for `kindle.appmgr.ongo`; with `name` or `icon` it shows the [loading screen](#loading-screen); starts the test hook |
+| `AK.init({appId, prefix, onShow, name, icon, lostAfter, onLost})` | sets the app id for the chrome, the text prefix (default `app.`), and a handler for `kindle.appmgr.ongo`; with `name` or `icon`, or with `<body class="ak-busy">` in the page, it shows the [loading screen](#loading-screen); starts the test hook |
 | `AK.online()`, `AK.offline()`, `AK.isLoading()` | connection state for the loading screen, see [Loading screen](#loading-screen) |
 | `AK.$(id)` | `document.getElementById`; elements pass through |
 | `AK.bindPress(el, fn)` | tap handler, see [Touch rules](#touch-rules-required); `fn(el)` runs after the finger lifts |
@@ -228,10 +242,11 @@ The page loads, in this order: `session.js`, `i18n.js`, `appkit.js`, the app's s
 | `AK.dialog(html, handler)` | full-screen dialog; each button with `data-a="NAME"` calls `handler(NAME, button)` |
 | `AK.closeDialog()`, `AK.dialogOpen()` | |
 | `AK.button(action, label, cls, id)`, `AK.buttonPair(left, right)` | dialog buttons (`cls`: `ok`, `cancel`, `danger`, `sel`) |
-| `AK.langDialog({setting, systemLang, title, autoLabel, cancel, onPick})` | language choice with "automatic" first |
+| `AK.langDialog({setting, systemLang, title, autoLabel, cancel, onPick, onCancel})` | language choice with "automatic" first; `onCancel()` runs after **Cancel** |
 | `AK.langButton(cell, code, setting, autoLabel, onPress)` | button that shows the language in use (id `ak-lang`) |
-| `AK.quickDialog(list, labels, selected, onSave, o)` | checkbox list of the quick actions, see [Quick actions](#quick-actions) |
-| `AK.folderPicker(start, onPick, o)` | folder choice below `/mnt/us`, see [Folder picker](#folder-picker) |
+| `AK.quickDialog(list, labels, selected, onSave, o)` | checkbox list of the quick actions, see [Quick actions](#quick-actions); `o.onCancel()` runs after **Cancel** |
+| `AK.folderPicker(start, onPick, o)` | folder choice below `/mnt/us`, with `o.edit` also **New folder** and **Rename**, see [Folder picker](#folder-picker); `o.onCancel()` runs after **Cancel** |
+| `AK.folderNameError(name)` | `""` for a valid folder name, else the key of a kit text (`folderNameEmpty`, `folderNameLong`, `folderNameBad`) |
 | `AK.schedule(name, fn, ms)` | one timer per name; a new call replaces the old one |
 | `AK.press(id)` | sends `mousedown` and `mouseup` to an element, like a tap |
 
@@ -255,9 +270,28 @@ Use only `AK.bindPress` for taps, never own `click`, `mousedown` or `touchstart`
 
 ### Loading screen
 
-Until the first answer of the server, an app with `name` or `icon` in `AK.init` shows a loading screen instead of a connection error: the app icon, the app name, and three dots below. The dots grow one after the other like a spinner. On e-ink this is one class change every 600 ms (`ldots step0` to `step3`), no animation.
+Until the first answer of the server, an app shows a loading screen instead of a connection error: the app icon, the app name, and three dots below. The dots grow one after the other like a spinner. On e-ink this is one class change every 600 ms (`ldots step0` to `step3`), no animation.
 
 The screen is a normal block, and the class `ak-busy` on `<body>` hides everything else. A fixed overlay shown while the page loads was not painted by WebKit 534 on the Kindle (the page showed through).
+
+**Put the loading screen into the HTML.** mesquite paints the page while it loads, before the scripts at the end of `<body>` run. If only `AK.init` creates the loading screen, the empty page shows first, then the loading screen, then the app. With the loading screen in the HTML it shows from the first paint and stays until the first status (`AK.online()`); the page below never shows unloaded. Since kit 2 (kindle-devkit 0.6.0) this is the pattern:
+
+```html
+<body class="ak-busy">
+<div id="ak-loading" class="loading"><table class="lbox"><tr><td>
+  <img class="licon" src="icons/app.png" alt="">
+  <div id="ak-ltitle" class="ltitle">App Name</div>
+  <table id="ak-dots" class="ldots step0"><tr><td><span class="ldot ldot0"></span></td><td><span class="ldot ldot1"></span></td><td><span class="ldot ldot2"></span></td></tr></table>
+</td></tr></table></div>
+... the page ...
+<script ...>
+</body>
+```
+
+- The block must be the first child of `<body>`, with exactly these ids and classes. `appkit.css` centers it without a script (`html` and `body.ak-busy` get `height: 100%`).
+- `AK.init` finds it and keeps it as it is (no second paint); it only sets `#ak-ltitle` if `name` differs, and starts the dots. `body class="ak-busy"` alone (without `name` or `icon`) also starts the loading state.
+- Call `AK.online()` in the same handler that draws the first status: the class change and the drawing happen before the next paint, so the app appears complete.
+- Without the block in the HTML, `AK.init({name, icon})` creates it as before (kit 1 pages keep working).
 
 The app reports each answer:
 
@@ -282,7 +316,7 @@ The icon `app/waf/icons/app.png` is 240 x 240 px. Since 0.5.0, kindle-devkit mak
 
 ### Styles (`appkit.css`)
 
-Classes: `card`, `state-line`, `dot`, `details`, `primary`, `small`, `seg` (`first`, `last`, `sel`), `inactive`, `pressed`, `rows` with `label`, `sub`, `ctl`, `note`, `job`, `foot`, `flag`, `lang`, `overlay`, `dialog`, `dtitle`, `dhint`, `dline`, `dtext`, `lrow`, `dbuttons`, `textin`, `link`, `hidden`; loading screen: `ak-busy` (on `body`), `loading`, `lbox`, `licon`, `ltitle`, `ldots`, `ldot`, `step0` to `step3`; quick actions: `lrow check`, `box` (`on`); scroll box: `ak-scroll`; folder picker: `fpath`, `fup`, `flist`, `fdir`. Black on white, no animation, tap targets at least 100 px high.
+Classes: `card`, `state-line`, `dot`, `details`, `primary`, `small`, `seg` (`first`, `last`, `sel`), `inactive`, `pressed`, `rows` with `label`, `sub`, `ctl`, `note`, `job`, `foot`, `flag`, `lang`, `overlay`, `dialog`, `dtitle`, `dhint`, `dline`, `dtext`, `lrow`, `dbuttons`, `textin`, `link`, `hidden`; loading screen: `ak-busy` (on `body`), `loading`, `lbox`, `licon`, `ltitle`, `ldots`, `ldot`, `step0` to `step3`; quick actions: `lrow check`, `box` (`on`); scroll box: `ak-scroll`; folder picker: `fpath`, `fup`, `flist`, `fdir`, `fedit`, `ficon`. Black on white, no animation, tap targets at least 100 px high.
 
 ## Autostart
 
@@ -349,7 +383,9 @@ AK.quickDialog(["start", "stop", "status"], { start: t("qa.start"), stop: t("qa.
 });
 ```
 
-One row per action with a checkbox; a tap switches it, **Save** calls `onSave(list)` with the chosen names in the order of `list`, **Cancel** closes. An optional fifth argument `{title, hint, save, cancel}` replaces the kit texts. Ids for `AK_AUTOTEST`: `ak-quick-NAME`, `ak-quick-ok`, `ak-quick-cancel`.
+One row per action with a checkbox; a tap switches it, **Save** calls `onSave(list)` with the chosen names in the order of `list`, **Cancel** closes and calls `onCancel()` if given. An optional fifth argument `{title, hint, save, cancel, onCancel}` replaces the kit texts. Ids for `AK_AUTOTEST`: `ak-quick-NAME`, `ak-quick-ok`, `ak-quick-cancel`.
+
+Since kit 2 every dialog of the kit has a cancel callback (`AK.langDialog` `o.onCancel`, `AK.quickDialog` `o.onCancel`, `AK.folderPicker` `o.onCancel`), so an app does not need to poll `AK.dialogOpen()` to learn that the user closed a dialog.
 
 ## Icon
 
@@ -363,13 +399,19 @@ python3 tools/make-icon.py --symbol tools/icons/example.svg --name "Example" \
 - **Tile** (`--tile`, and with `--scriptlet` the `# Icon: data:image/png;base64,…` line of the library entry): portrait, 477 x 729 px, like the entry of Jobman. The symbol in a 340 px box at the top, the name centered below in a serif font, one line as large as fits (up to 92 px), or two lines if one line would be smaller than 66 px. A name that does not fit is an error. The line in the scriptlet is replaced, or added after the header comments.
 - **Square** (`--square`): 240 x 240 px, the symbol only, for the loading screen.
 
+- **Quick action tile** (`--badge APP_SYMBOL` with `--tile` or `--scriptlet`): the action symbol large on top (380 px box), the name below left of the badge (up to 150 px, two lines if needed), and the app's symbol small (130 px) at the bottom right. The library of a Paperwhite 4 (5.18.1) draws over a tile, in tile pixels measured from a screenshot: a check mark at x 19-105, y 624-710, menu dots at x 425-456, y 629-711, a reading flag at x 338-450, y 0-92. The badge sits at x 329-459, y 480-610, above the menu dots; nothing is drawn below y 610. `tests/run.sh` checks these places.
+
+kindle-devkit makes all its tiles with `sh tools/icons.sh` (symbols in `tools/icons/`: `kindle-devkit.svg` and `qa-*.svg`); the test compares a new run with the committed scriptlets.
+
 Both are greyscale PNGs (mode `L`) on white, snapped to the 16 grey levels of the e-ink screen, without time stamp, text or size chunks. The same input with the same tool versions gives byte-identical files (`tests/run.sh` checks this). A tile with a simple line symbol is about 6 KB, about 9 KB in the scriptlet; the tool warns above 60 KB, because the Kindle reads the scriptlet header.
 
 Requirements on the build machine: Python 3 with Pillow; for SVG sources `rsvg-convert` (librsvg), which draws the symbol at the final size so the lines stay sharp. PNG sources are scaled with Pillow. The font is DejaVu Serif Bold of the system (else Liberation Serif Bold, or `--font FILE`); it is not part of the repository, see `THIRD_PARTY.md`.
 
 ## Folder picker
 
-`AK.folderPicker(start, onPick, o)` lets the user choose a folder on the USB storage: the path, **One level up**, the subfolders (a tap opens one; the list scrolls with the finger in an `ak-scroll` box), **Cancel** and **Choose this folder**, which calls `onPick(path)`. Ids: `ak-folder-up`, `ak-folder-N` (row N), `ak-folder-ok`, `ak-folder-cancel`. A start folder that cannot be read falls back to `/mnt/us`. `o` (optional): `{action, title}`.
+`AK.folderPicker(start, onPick, o)` lets the user choose a folder on the USB storage: the path, **One level up**, the subfolders (a tap opens one; the list scrolls with the finger in an `ak-scroll` box), **Cancel** and **Choose this folder**, which calls `onPick(path)`. Ids: `ak-folder-up`, `ak-folder-N` (row N), `ak-folder-ok`, `ak-folder-cancel`. A start folder that cannot be read falls back to `/mnt/us`. `o` (optional): `{action, title, onCancel, edit, mkdirAction, renameAction}`.
+
+With `o.edit: true` two buttons sit below the list: **New folder** (`icons/folder-new.svg`, id `ak-folder-new`) and **Rename** (`icons/edit.svg`, id `ak-folder-rename`; it renames the shown folder and is inactive at `/mnt/us` and for the folders in `AK_FIXED_DIRS`). Each opens a name dialog in the picker: the folder, a text field (`ak-folder-name`, empty for a new folder, the current name for rename), a hint, **Cancel** (`ak-folder-name-cancel`, back to the list) and **Create** / **Rename** (`ak-folder-name-ok`). The page checks the name first (`AK.folderNameError`), then asks `mkdir?p=HEX&n=HEX` or `rename?p=HEX&n=HEX`; on success the picker shows the new folder, on an error the dialog stays with its text (exists, not allowed, cannot be renamed, failed).
 
 The page asks the app server `dirs?p=HEX`. The app offers it with one line in `app_route`:
 
@@ -382,13 +424,30 @@ app_route() {
 }
 ```
 
+For **New folder** and **Rename** (`o.edit`) the app adds two more lines:
+
+```sh
+        mkdir) reply_mkdir ;;
+        rename) reply_rename ;;
+```
+
 `reply_dirs` decodes `p` with `param_hex` and answers with `ak_list_dirs PATH`:
 
 ```json
-{"ok":true,"path":"/mnt/us/documents","parent":"/mnt/us","dirs":["Books","Comics"],"more":false}
+{"ok":true,"path":"/mnt/us/documents","parent":"/mnt/us","fixed":true,"dirs":["Books","Comics"],"more":false}
 ```
 
+`fixed` (since kit 2) is `true` for `/mnt/us` and the `AK_FIXED_DIRS` directly in it; the picker greys out **Rename** for them.
+
 `ak_list_dirs` shows only folders below `/mnt/us`, also after resolving symbolic links. It refuses (400 `path`) other paths, `.` and `..` parts, hidden parts (starting with `.`), `//`, control characters and paths over 512 bytes. It lists folders only, without hidden ones, symbolic links and names with control characters, sorted by bytes, at most 200 (`"more":true` if there are more). `parent` is `null` at `/mnt/us`. The chosen path still needs a check by the app before use (for example: still a folder).
+
+`reply_mkdir` and `reply_rename` call `ak_mkdir PARENT NAME` and `ak_rename PATH NAME`. Rules:
+
+- The folder (`PARENT`, `PATH`) passes the same checks as `ak_list_dirs` (`ak_resolve`): below `/mnt/us` also after resolving links, no `.`/`..`/hidden parts, no control characters, at most 512 bytes.
+- The name (`ak_valid_name`): 1 to 64 bytes, no control characters, none of `/ \ : * ? " < > |` (FAT on `/mnt/us`), no dot or space at the start or at the end (so no `.`, `..` or hidden names, and nothing FAT would cut off). UTF-8 letters pass.
+- Nothing is overwritten: a file, folder or link with the new name gives `exists` (409). A change of case only (`books` → `Books`) works, through a temporary name, because FAT sees both names as the same folder.
+- `ak_rename` refuses `/mnt/us` itself and the folders of `AK_FIXED_DIRS` directly in it (403 `fixed`), and renames only within the same parent folder.
+- Each change is logged (`folder created: …`, `folder renamed: … -> …`).
 
 ## Hex parameters
 
@@ -404,7 +463,7 @@ _dir=$(param_hex d) || fail "400 Bad Request" "value"
 
 One file per language in `i18n/`, `KEY=text`, `#` for comments. `_name` and `_flag` name the language and its flag (`appkit/web/flags/FLAG.svg`). Keys without prefix are messages of the scripts (`msg KEY`); keys with `app.` are texts of the page (`AK.t("KEY")`). English is the fallback. `tests/check-i18n.sh` checks that every language has every English key with the same placeholders, and that every key used in the scripts and in `app.js` exists. Use only literal keys in `t("…")`, so the check sees them.
 
-The kit brings its own texts in `appkit/i18n/LANG.txt`, keys `kit.*` (`kit.cancel`, `kit.save`, `kit.loading`, `kit.quickTitle`, `kit.quickHint`, `kit.folderTitle`, `kit.folderUp`, `kit.folderChoose`, `kit.folderEmpty`, `kit.folderMore`, `kit.folderError`). `write_i18n_js` merges them into each language of the app; the page reads them with `AK.kt("KEY")`. A key with the same name in the app's own file wins, so an app can change a kit text. A language that the kit lacks gets the English kit texts. `tests/check-i18n.sh` checks the kit files the same way and also that each app language has a kit file and that every `kt("…")` in `appkit.js` exists.
+The kit brings its own texts in `appkit/i18n/LANG.txt`, keys `kit.*` (`kit.cancel`, `kit.save`, `kit.loading`, `kit.quickTitle`, `kit.quickHint`, `kit.folderTitle`, `kit.folderUp`, `kit.folderChoose`, `kit.folderEmpty`, `kit.folderMore`, `kit.folderError`; since kit 2 `kit.folderNew`, `kit.folderRename`, `kit.folderNewTitle`, `kit.folderRenameTitle`, `kit.folderCreate`, `kit.folderRenameOk`, `kit.folderNameHint`, `kit.folderNameEmpty`, `kit.folderNameBad`, `kit.folderNameLong`, `kit.folderExists`, `kit.folderFixed`, `kit.folderFailed`). `write_i18n_js` merges them into each language of the app; the page reads them with `AK.kt("KEY")`. A key with the same name in the app's own file wins, so an app can change a kit text. A language that the kit lacks gets the English kit texts. `tests/check-i18n.sh` checks the kit files the same way and also that each app language has a kit file and that every `kt("…")` in `appkit.js` exists.
 
 The Kindle font has no glyph for some characters, see [Touch rules](#touch-rules-required).
 
@@ -414,7 +473,7 @@ The Kindle font has no glyph for some characters, see [Touch rules](#touch-rules
 - `AK_AUTOTEST=id1,id2` for `launch.sh app`: the page taps these elements one after the other (`mousedown` and `mouseup`), 4 seconds after loading and then every 3 seconds. `scroll-N` scrolls the page to N px instead, to see the lower part of a long page in a screenshot. Only `A-Z a-z 0-9 , -` are accepted. Dialog buttons and segmented buttons have ids for this.
 - `tests/kit-web.js` runs `appkit.js` in `node` with a small stand-in for the page and a virtual clock: taps, swipes, the wheel tick, text fields, dialogs and the loading screen. `tests/run.sh` calls it when `node` is installed.
 
-Synthetic touch events written to `/dev/input/event*` do not reach the page on a Paperwhite 4 with firmware 5.18.1 (the framework holds the touch screen), so on-device UI tests use `AK_AUTOTEST`.
+On-device UI tests of a kit page use `AK_AUTOTEST`. (An earlier note here said that touch events written to `/dev/input/event*` do not reach the page; in the emulator with the stock 5.18.1 firmware a tap written as multitouch protocol B with a slot and a tracking id does reach X and closes system dialogs, see `package/dialogs.sh` of kindle-devkit. Page tests stay with `AK_AUTOTEST`, which needs no coordinates.)
 
 ## Adopting the kit in kindle-tailscale
 

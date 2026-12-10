@@ -39,5 +39,5 @@ button.lrow.prow { height: auto; min-height: 110px; padding: 12px 24px; }
    so a second tap on the same spot does not confirm. */
 .ptext { min-height: 720px; }
 
-/* remember: two segments, a little wider */
-#c-remember button.seg { width: 24%; }
+/* remember and dialogs: two segments, a little wider */
+#c-remember button.seg, #c-dialogs button.seg { width: 24%; }

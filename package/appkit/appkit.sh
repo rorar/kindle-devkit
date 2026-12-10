@@ -48,6 +48,9 @@ AK_NO_AUTOSTART=${AK_NO_AUTOSTART:-$AK_DATA_DIR/NO_AUTOSTART}
 AK_QUICK_ACTIONS=${AK_QUICK_ACTIONS:-}
 AK_QUICK_SETTING=${AK_QUICK_SETTING:-quick_actions}
 AK_US_ROOT=${AK_US_ROOT:-/mnt/us}
+# Folders directly in AK_US_ROOT that the folder picker never renames:
+# folders of the Kindle, of the jailbreak and of common packages.
+AK_FIXED_DIRS=${AK_FIXED_DIRS:-"documents system kmc extensions jobman libkh koreader audible fonts screensaver linkss linkfonts mrpackages backups"}
 SYSTEM_LOCALE_FILE=$KT_ROOT/var/local/system/locale
 
 WAF_DIR=$KT_ROOT/var/local/mesquite/$AK_WAF_NAME
@@ -708,34 +711,56 @@ ak_remove_upstart_job() {
 
 # ---------------------------------------------------------------- folders
 
-# ak_list_dirs PATH prints the subfolders of PATH as one line of JSON:
-#   {"ok":true,"path":"/mnt/us/documents","parent":"/mnt/us","dirs":[...],"more":false}
-# PATH is a path on the Kindle and must lie in AK_US_ROOT (/mnt/us), also
-# after resolving symbolic links. Refused (return 1, no output): other
-# paths, "." or ".." parts and other hidden parts (starting with "."),
-# "//", control characters, more than 512 bytes. Listed: folders only, no
-# hidden ones, no symbolic links, no names with control characters; sorted
-# by bytes, at most AK_LIST_MAX (200); "more" is true if there were more.
-ak_list_dirs() {
+# _ak_cc: the control characters 01-1f and 7f (NUL never reaches the shell).
+_ak_cc=$(printf '\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177_')
+_ak_cc=${_ak_cc%_}
+
+# ak_resolve PATH sets _ak_real (the folder on disk, with KT_ROOT and
+# symbolic links resolved) and _ak_shown (the same path as the page sees
+# it, without KT_ROOT). PATH must be a folder in AK_US_ROOT (/mnt/us), also
+# after resolving symbolic links. Refused (return 1): other paths, "." or
+# ".." parts and other hidden parts (starting with "."), "//", control
+# characters, more than 512 bytes.
+ak_resolve() {
     _ak_p=$1
-    [ "${#_ak_p}" -le 512 ] || return 1
+    [ "$(printf '%s' "$_ak_p" | wc -c)" -le 512 ] || return 1
     case "$_ak_p" in
         "$AK_US_ROOT"|"$AK_US_ROOT"/*) ;;
         *) return 1 ;;
     esac
     case "$_ak_p" in */.*|*//*) return 1 ;; esac
-    _ak_cc=$(printf '\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177_')
-    _ak_cc=${_ak_cc%_}
     case "$_ak_p" in *["$_ak_cc"]*) return 1 ;; esac
     _ak_p=${_ak_p%/}
     _ak_base=$(cd "$KT_ROOT$AK_US_ROOT" 2>/dev/null && pwd -P) || return 1
     _ak_real=$(cd "$KT_ROOT$_ak_p" 2>/dev/null && pwd -P) || return 1
     case "$_ak_real" in "$_ak_base"|"$_ak_base"/*) ;; *) return 1 ;; esac
-    # The path the caller sees is the resolved one, without KT_ROOT.
-    _ak_p=$AK_US_ROOT${_ak_real#"$_ak_base"}
+    _ak_shown=$AK_US_ROOT${_ak_real#"$_ak_base"}
+    return 0
+}
+
+# ak_is_fixed SHOWN_PATH returns 0 for a folder the picker does not
+# rename: AK_US_ROOT itself and the AK_FIXED_DIRS directly in it.
+ak_is_fixed() {
+    [ "$1" = "$AK_US_ROOT" ] && return 0
+    [ "${1%/*}" = "$AK_US_ROOT" ] || return 1
+    for _ak_f in $AK_FIXED_DIRS; do
+        [ "${1##*/}" = "$_ak_f" ] && return 0
+    done
+    return 1
+}
+
+# ak_list_dirs PATH prints the subfolders of PATH as one line of JSON:
+#   {"ok":true,"path":"/mnt/us/documents","parent":"/mnt/us","fixed":true,"dirs":[...],"more":false}
+# PATH is checked by ak_resolve (return 1, no output if refused). Listed:
+# folders only, no hidden ones, no symbolic links, no names with control
+# characters; sorted by bytes, at most AK_LIST_MAX (200); "more" is true
+# if there were more. "fixed" is true if ak_rename refuses PATH.
+ak_list_dirs() {
+    ak_resolve "$1" || return 1
     _ak_parent=null
-    [ "$_ak_p" = "$AK_US_ROOT" ] || _ak_parent=$(json_str "${_ak_p%/*}")
-    printf '{"ok":true,"path":%s,"parent":%s,"dirs":[' "$(json_str "$_ak_p")" "$_ak_parent"
+    [ "$_ak_shown" = "$AK_US_ROOT" ] || _ak_parent=$(json_str "${_ak_shown%/*}")
+    printf '{"ok":true,"path":%s,"parent":%s,"fixed":%s,"dirs":[' "$(json_str "$_ak_shown")" "$_ak_parent" \
+        "$(json_bool ak_is_fixed "$_ak_shown")"
     for _ak_d in "$_ak_real"/*; do
         [ -d "$_ak_d" ] && [ ! -L "$_ak_d" ] || continue
         _ak_n=${_ak_d##*/}
@@ -747,4 +772,57 @@ ak_list_dirs() {
           gsub(/\\/, "\\\\"); gsub(/"/, "\\\"")
           printf "%s\"%s\"", (n > 1 ? "," : ""), $0 }
         END { printf "],\"more\":%s}\n", (more ? "true" : "false") }'
+}
+
+# ak_valid_name NAME returns 0 for a name of a new folder: 1 to 64 bytes,
+# no control characters, none of / \ : * ? " < > | (FAT on /mnt/us),
+# no dot or space at the start or at the end (so no ".", ".." or hidden
+# names, and nothing that FAT would cut off). UTF-8 letters pass.
+ak_valid_name() {
+    [ -n "$1" ] || return 1
+    [ "$(printf '%s' "$1" | wc -c)" -le 64 ] || return 1
+    case "$1" in
+        *["$_ak_cc"]*) return 1 ;;
+        */*|*\\*|*:*|*\**|*\?*|*\"*|*\<*|*\>*|*\|*) return 1 ;;
+        .*|" "*|*.|*" ") return 1 ;;
+    esac
+    return 0
+}
+
+# ak_mkdir PARENT NAME creates the folder NAME in PARENT (checked by
+# ak_resolve) and prints its path as JSON {"ok":true,"path":"..."}.
+# Return: 1 bad PARENT, 2 bad NAME, 3 NAME exists, 4 mkdir failed.
+# Nothing is overwritten.
+ak_mkdir() {
+    ak_resolve "$1" || return 1
+    ak_valid_name "$2" || return 2
+    if [ -e "$_ak_real/$2" ] || [ -L "$_ak_real/$2" ]; then return 3; fi
+    mkdir "$_ak_real/$2" 2>/dev/null || return 4
+    log "folder created: $_ak_shown/$2"
+    printf '{"ok":true,"path":%s}\n' "$(json_str "$_ak_shown/$2")"
+}
+
+# ak_rename PATH NAME gives the folder PATH (checked by ak_resolve) the
+# name NAME in the same parent folder and prints the new path as JSON.
+# Return: 1 bad PATH, 2 bad NAME, 3 NAME exists, 4 rename failed,
+# 5 PATH is fixed (AK_US_ROOT or one of AK_FIXED_DIRS). Nothing is
+# overwritten; a change of case only (FAT: the same folder) works.
+ak_rename() {
+    ak_resolve "$1" || return 1
+    ak_valid_name "$2" || return 2
+    ak_is_fixed "$_ak_shown" && return 5
+    _ak_from=$_ak_real
+    _ak_to=${_ak_real%/*}/$2
+    [ "$_ak_from" = "$_ak_to" ] && { printf '{"ok":true,"path":%s}\n' "$(json_str "$_ak_shown")"; return 0; }
+    if [ -e "$_ak_to" ] || [ -L "$_ak_to" ]; then
+        # FAT ignores case: "books" -> "Books" finds the folder itself.
+        [ "$_ak_to" -ef "$_ak_from" ] || return 3
+        _ak_tmp=${_ak_real%/*}/.ak-rename-$$
+        mv "$_ak_from" "$_ak_tmp" 2>/dev/null || return 4
+        mv "$_ak_tmp" "$_ak_to" 2>/dev/null || { mv "$_ak_tmp" "$_ak_from" 2>/dev/null; return 4; }
+    else
+        mv "$_ak_from" "$_ak_to" 2>/dev/null || return 4
+    fi
+    log "folder renamed: $_ak_shown -> ${_ak_shown%/*}/$2"
+    printf '{"ok":true,"path":%s}\n' "$(json_str "${_ak_shown%/*}/$2")"
 }

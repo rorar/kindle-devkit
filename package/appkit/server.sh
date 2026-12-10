@@ -150,5 +150,39 @@ reply_dirs() {
     reply "200 OK" "$_rj"
 }
 
+# reply_mkdir and reply_rename create a folder and rename one for the
+# "New folder" and "Rename" buttons of AK.folderPicker (o.edit). An app
+# offers them with two lines in app_route:
+#   mkdir) reply_mkdir ;;
+#   rename) reply_rename ;;
+# p (hex) is the parent folder (mkdir) or the folder (rename), n (hex) the
+# name. They answer {"ok":true,"path":NEW_PATH}, or 400 "path" / "name",
+# 403 "fixed" (a folder of the Kindle, see AK_FIXED_DIRS), 409 "exists",
+# 500 "failed". Nothing is overwritten; only folders below /mnt/us.
+_reply_folder_rc() {
+    case $1 in
+        0) reply "200 OK" "$2" ;;
+        1) fail "400 Bad Request" "path" ;;
+        2) fail "400 Bad Request" "name" ;;
+        3) fail "409 Conflict" "exists" ;;
+        5) fail "403 Forbidden" "fixed" ;;
+        *) fail "500 Internal Server Error" "failed" ;;
+    esac
+}
+
+reply_mkdir() {
+    _rp=$(param_hex p) || fail "400 Bad Request" "path"
+    _rn=$(param_hex n) || fail "400 Bad Request" "name"
+    _rj=$(ak_mkdir "$_rp" "$_rn")
+    _reply_folder_rc $? "$_rj"
+}
+
+reply_rename() {
+    _rp=$(param_hex p) || fail "400 Bad Request" "path"
+    _rn=$(param_hex n) || fail "400 Bad Request" "name"
+    _rj=$(ak_rename "$_rp" "$_rn")
+    _reply_folder_rc $? "$_rj"
+}
+
 app_route "$ACTION"
 fail "404 Not Found" "action"

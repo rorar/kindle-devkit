@@ -3,8 +3,8 @@
   "id": "kindle-devkit",
   "name": "Kindle Devkit",
   "author": "rorar",
-  "description": "Development helper with the app Kindle Devkit: keep the Kindle awake so Wi-Fi and SSH stay up (timed, until a time of day or infinite, with battery guard and frontlight dimming, optionally remembered across a restart), controlled from the app, the library or remotely.",
-  "version": [0, 5, 0],
+  "description": "Development helper with the app Kindle Devkit: keep the Kindle awake so Wi-Fi and SSH stay up (timed, until a time of day or infinite, with battery guard and frontlight dimming, optionally remembered across a restart), closes known blocking dialogs; controlled from the app, the library or remotely.",
+  "version": [0, 6, 0],
   "dependencies": [],
   "supported_platforms": ["kindlepw2", "kindlehf"]
 }

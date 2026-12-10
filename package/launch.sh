@@ -38,20 +38,31 @@
 #                            refresh, ui-restart. The app entry always stays.
 #   reset                    keep-awake off, light back, settings.txt new from
 #                            settings.default (the language stays), state.txt
-#                            and the autostart job removed, quick actions off
+#                            and the autostart job removed, quick actions off,
+#                            dialog watcher off
+#   dismiss                  close the known blocking dialogs on the screen
+#                            once ("Cloud ist nicht verfügbar", "Softwarefehler",
+#                            see dialogs.sh). One line per modal window:
+#                            dismissed NAME, failed NAME or unknown KIND W H X Y.
+#                            Exit code 0 closed, 1 none there, 2 only unknown
+#                            ones, 3 a known one did not close
+#   dialogs on|off|status    on: a watcher closes "Cloud ist nicht verfügbar"
+#                            whenever it appears, also after a restart (the
+#                            autostart job); off: the watcher stops
 #   boot-restore             run by the autostart job once per boot: brings
 #                            back the remembered mode and light level
 #
 # Internal: watch (the watcher), awake-pause and awake-resume (upgrade),
-# app-watch (the app session watcher), power-run (a delayed power action).
+# app-watch (the app session watcher), power-run (a delayed power action),
+# dialog-watch (the dialog watcher).
 #
 # The battery guard (setting battery_min, default 15 %) ends every mode
 # when the battery falls below the threshold and no charger is connected.
 # The frontlight settings (light_awake, light_dim_after, light_dim) apply
 # while a mode runs; when it ends, the user's level comes back.
 # Nothing is written outside /tmp and the package and data folders, with
-# one exception: remember=on writes the upstart job
-# /etc/upstart/kindle-devkit.conf. Without it a restart ends the mode.
+# one exception: remember=on or auto_dismiss_dialogs=on writes the upstart
+# job /etc/upstart/kindle-devkit.conf. Without it a restart ends the mode.
 
 PKG_DIR=${PKG_DIR:-$(cd "$(dirname "$0")" && pwd)}
 # shellcheck source=package/lib.sh
@@ -169,6 +180,47 @@ do_status() {
     if ak_autostart_enabled; then echo "autostart=on"; else echo "autostart=off"; fi
     ak_autostart_allowed || echo "no_autostart=true"
     echo "quick_actions=$(ak_quick_selected | tr '\n' ',' | sed 's/,$//')"
+    dialog_lines
+}
+
+# dialog_lines prints the dialog setting, whether its watcher runs, and the
+# last dismissal.
+dialog_lines() {
+    echo "auto_dismiss_dialogs=$(get auto_dismiss_dialogs)"
+    if dialog_watcher_running; then echo "dialog_watcher=on"; else echo "dialog_watcher=off"; fi
+    echo "dialogs_dismissed=$(cat "$DLG_COUNT" 2>/dev/null || echo 0)"
+    _dl=$(cat "$DLG_LAST" 2>/dev/null)
+    [ -n "$_dl" ] && echo "dialog_last=$(hm_of "${_dl%% *}") ${_dl#* }"
+    return 0
+}
+
+# do_dismiss closes the known dialogs once (see dialogs.sh).
+do_dismiss() {
+    _out=$(dlg_dismiss)
+    _rc=$?
+    [ -n "$_out" ] && echo "$_out"
+    [ "$_rc" = 1 ] && echo "none"
+    return "$_rc"
+}
+
+# do_dialogs on|off|status switches the dialog watcher. on also writes the
+# autostart job, so the watcher starts after a restart. 1: the job could
+# not be written (the setting stays off).
+do_dialogs() {
+    case "${1:-status}" in
+        status) dialog_lines; return 0 ;;
+        on|off) set_setting auto_dismiss_dialogs "$1" || return 1 ;;
+        *) msg bad_dialogs "$1"; return 2 ;;
+    esac
+    if ! remember_apply; then
+        set_setting auto_dismiss_dialogs off
+        remember_apply
+        dialogs_apply
+        msg dialogs_failed
+        return 1
+    fi
+    dialogs_apply
+    if [ "$1" = on ]; then msg dialogs_on; else msg dialogs_off; fi
 }
 
 # ---------------------------------------------------------------- remember
@@ -211,6 +263,7 @@ do_reset() {
     _lang=$(get lang)
     do_awake_off >/dev/null
     light_restore force >/dev/null
+    stop_dialog_watcher
     ak_autostart_off
     rm -f "$STATE_FILE"
     mkdir -p "$AK_DATA_DIR"
@@ -235,9 +288,14 @@ do_boot_restore() {
         log "boot-restore: kill switch NO_AUTOSTART, nothing done"
         return 0
     fi
-    if ! remember_on; then
-        log "boot-restore: remember is off, removing the autostart job"
+    dialogs_apply
+    if ! autostart_wanted; then
+        log "boot-restore: remember and auto_dismiss_dialogs are off, removing the autostart job"
         ak_autostart_off
+        rm -f "$STATE_FILE"
+        return 0
+    fi
+    if ! remember_on; then
         rm -f "$STATE_FILE"
         return 0
     fi
@@ -514,6 +572,9 @@ case "${1:-}" in
     quick) do_quick "${2:-}" ;;
     reset) do_reset ;;
     boot-restore) do_boot_restore ;;
+    dismiss) do_dismiss ;;
+    dialogs) do_dialogs "${2:-status}" ;;
+    dialog-watch) do_dialog_watch ;;
     watch) do_watch ;;
     *) msg usage; exit 2 ;;
 esac

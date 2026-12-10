@@ -122,7 +122,8 @@ function page(opts) {
     vm.createContext(ctx);
     vm.runInContext(source + "\nthis.AK = AK;", ctx);
     if (opts.app) {
-        var idre = /<([a-zA-Z]+)[^>]*\bid="([^"]+)"/g, im;
+        var idre = /<([a-zA-Z]+)[^>]*\bid="([^"]+)"/g, im, bodyClass = /<body class="([^"]*)"/.exec(opts.app.html);
+        if (bodyClass) { body.className = bodyClass[1]; }
         while ((im = idre.exec(opts.app.html)) !== null) { if (!ids[im[2]]) { new Elem(im[1].toUpperCase(), im[2]); } }
         vm.runInContext(opts.app.js, ctx);
     }
@@ -304,6 +305,28 @@ function page(opts) {
     check("without name and icon there is no loading screen", !p.ids["ak-loading"] && !p.AK.isLoading());
 }());
 
+(function () {
+    // The page has the loading screen in its HTML (body class ak-busy).
+    var p = page(), box = new p.Elem("DIV", "ak-loading"), dots = new p.Elem("TABLE", "ak-dots"), title = new p.Elem("DIV", "ak-ltitle");
+    box.className = "loading";
+    dots.className = "ldots step0";
+    title.textContent = "Test App";
+    p.body.className = "ak-busy";
+    p.AK.init({ appId: "x", name: "Test App" });
+    check("a loading screen in the HTML is kept, not drawn again", p.AK.isLoading() && box.html === "" && /ak-busy/.test(p.body.className) &&
+          !/hidden/.test(box.className) && title.textContent === "Test App");
+    p.advance(600);
+    check("the dots of the HTML loading screen step too", dots.className === "ldots step1");
+    p.AK.online();
+    check("the first answer ends the HTML loading screen", !/ak-busy/.test(p.body.className) && /hidden/.test(box.className));
+    var q = page(), b2 = new q.Elem("DIV", "ak-loading"), t2 = new q.Elem("DIV", "ak-ltitle");
+    new q.Elem("TABLE", "ak-dots");
+    t2.textContent = "Old";
+    q.body.className = "ak-busy";
+    q.AK.init({ appId: "x" });
+    check("body class ak-busy alone starts the loading state", q.AK.isLoading() && b2.html === "" && t2.textContent === "Old");
+}());
+
 // ------------------------------------------------------------ hex
 
 (function () {
@@ -357,6 +380,31 @@ function page(opts) {
     p.AK.quickDialog(["a"], {}, [], function (list) { saved = list; });
     p.tap("ak-quick-ok");
     check("Save with nothing on passes an empty list", saved.length === 0);
+}());
+
+// ------------------------------------------------------------ cancel callbacks
+
+(function () {
+    var p = page({ session: { port: 45000, token: "abc" } }), c = 0, picked = 0;
+    p.AK.langDialog({ setting: "auto", systemLang: "en_US", title: "L", autoLabel: "A", cancel: "C",
+                      onPick: function () { picked++; }, onCancel: function () { c++; } });
+    p.tap("ak-lang-cancel");
+    check("langDialog: Cancel calls onCancel and closes", c === 1 && picked === 0 && !p.AK.dialogOpen());
+    p.AK.langDialog({ setting: "auto", systemLang: "en_US", title: "L", autoLabel: "A", cancel: "C",
+                      onPick: function () { picked++; }, onCancel: function () { c++; } });
+    p.tap("ak-lang-auto");
+    check("langDialog: a pick does not call onCancel", c === 1 && picked === 1);
+    p.AK.langDialog({ setting: "auto", systemLang: "en_US", title: "L", autoLabel: "A", cancel: "C", onPick: function () {} });
+    check("langDialog: Cancel without onCancel still closes", p.tap("ak-lang-cancel") && !p.AK.dialogOpen());
+    p.AK.quickDialog(["a"], {}, [], function () { picked++; }, { onCancel: function () { c++; } });
+    p.tap("ak-quick-cancel");
+    check("quickDialog: Cancel calls onCancel", c === 2 && picked === 1 && !p.AK.dialogOpen());
+    p.AK.quickDialog(["a"], {}, [], function () { picked++; }, { onCancel: function () { c++; } });
+    p.tap("ak-quick-ok");
+    check("quickDialog: Save does not call onCancel", c === 2 && picked === 2);
+    p.AK.folderPicker("", function () { picked++; }, { onCancel: function () { c++; } });
+    p.tap("ak-folder-cancel");
+    check("folderPicker: Cancel calls onCancel, also before the list is there", c === 3 && picked === 2 && !p.AK.dialogOpen());
 }());
 
 // ------------------------------------------------------------ folder picker
@@ -425,6 +473,89 @@ function page(opts) {
     check("cancel closes, and a late answer does not open it again", !p.AK.dialogOpen() && picked === null);
 }());
 
+// ------------------------------------------------------------ folder picker: new folder and rename
+
+(function () {
+    var p = page({ session: { port: 45000, token: "abc" } }), ov, n;
+    function last() { return p.requests[p.requests.length - 1]; }
+    function url() { return last().url.replace(/^http:\/\/127\.0\.0\.1:45000\/api\//, "").replace(/[?&]t=abc&n=[0-9]+$/, ""); }
+    p.AK.folderPicker("", function () {}, {});
+    last().answer(200, { ok: true, path: "/mnt/us", parent: null, fixed: true, dirs: ["documents"], more: false });
+    check("folderPicker without edit has no New folder and Rename", !p.ids["ak-folder-new"] && !p.ids["ak-folder-rename"]);
+    p.tap("ak-folder-cancel");
+
+    p.AK.folderPicker("/mnt/us", function () {}, { edit: true });
+    last().answer(200, { ok: true, path: "/mnt/us", parent: null, fixed: true, dirs: ["documents"], more: false });
+    ov = p.ids["ak-overlay"];
+    check("edit: New folder and Rename buttons with icons", p.ids["ak-folder-new"] && p.ids["ak-folder-rename"] &&
+          /icons\/folder-new\.svg/.test(ov.innerHTML) && /icons\/edit\.svg/.test(ov.innerHTML));
+    check("edit: Rename is inactive at /mnt/us", /inactive/.test(p.ids["ak-folder-rename"].className) &&
+          !/inactive/.test(p.ids["ak-folder-new"].className));
+    n = p.requests.length;
+    p.tap("ak-folder-rename");
+    check("edit: an inactive Rename does nothing", p.requests.length === n && !p.ids["ak-folder-name"]);
+    p.tap("ak-folder-new");
+    check("edit: New folder shows a name field and the folder", p.ids["ak-folder-name"] && p.ids["ak-folder-name"].attrs.value === "" &&
+          /fpath">\/mnt\/us</.test(p.ids["ak-overlay"].innerHTML));
+    p.ids["ak-folder-name"].value = "../x";
+    p.tap("ak-folder-name-ok");
+    check("edit: a bad name shows an error and sends nothing", p.requests.length === n && /folderNameBad/.test(p.ids["ak-overlay"].innerHTML) &&
+          p.ids["ak-folder-name"].attrs.value === "../x");
+    p.ids["ak-folder-name"].value = "";
+    p.tap("ak-folder-name-ok");
+    check("edit: an empty name shows an error", p.requests.length === n && /folderNameEmpty/.test(p.ids["ak-overlay"].innerHTML));
+    p.ids["ak-folder-name"].value = new Array(23).join("\u20ac");
+    p.tap("ak-folder-name-ok");
+    check("edit: a name over 64 bytes shows an error", p.requests.length === n && /folderNameLong/.test(p.ids["ak-overlay"].innerHTML));
+    p.ids["ak-folder-name"].value = "Hörbücher";
+    p.tap("ak-folder-name-ok");
+    check("edit: Create asks mkdir with folder and name in hex", url() === "mkdir?p=" + p.AK.hex("/mnt/us") + "&n=" + p.AK.hex("Hörbücher"));
+    last().answer(409, { ok: false, error: "exists" });
+    check("edit: an existing name shows its error and keeps the field", /folderExists/.test(p.ids["ak-overlay"].innerHTML) &&
+          p.ids["ak-folder-name"].attrs.value === "Hörbücher");
+    p.tap("ak-folder-name-ok");
+    last().answer(200, { ok: true, path: "/mnt/us/Hörbücher" });
+    check("edit: after Create the picker opens the new folder", url() === "dirs?p=" + p.AK.hex("/mnt/us/Hörbücher"));
+    last().answer(200, { ok: true, path: "/mnt/us/Hörbücher", parent: "/mnt/us", fixed: false, dirs: [], more: false });
+    check("edit: Rename is active below /mnt/us", !/inactive/.test(p.ids["ak-folder-rename"].className) &&
+          /fpath">\/mnt\/us\/Hörbücher</.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-folder-rename");
+    check("edit: Rename shows the name of the folder", p.ids["ak-folder-name"].attrs.value === "Hörbücher");
+    n = p.requests.length;
+    p.ids["ak-folder-name"].value = "Hörbücher";
+    p.tap("ak-folder-name-ok");
+    check("edit: Rename to the same name only closes the name dialog", p.requests.length === n && /id="ak-folder-rename"/.test(p.ids["ak-overlay"].innerHTML) &&
+          !/id="ak-folder-name"/.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-folder-rename");
+    p.ids["ak-folder-name"].value = "Audio";
+    p.tap("ak-folder-name-ok");
+    check("edit: Rename asks rename with folder and name", url() === "rename?p=" + p.AK.hex("/mnt/us/Hörbücher") + "&n=" + p.AK.hex("Audio"));
+    last().answer(403, { ok: false, error: "fixed" });
+    check("edit: a fixed folder shows its error", /folderFixed/.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-folder-name-ok");
+    last().answer(500, null);
+    check("edit: no answer shows a general error", /folderFailed/.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-folder-name-ok");
+    last().answer(200, { ok: true, path: "/mnt/us/Audio" });
+    check("edit: after Rename the picker shows the renamed folder", url() === "dirs?p=" + p.AK.hex("/mnt/us/Audio"));
+    last().answer(200, { ok: true, path: "/mnt/us/Audio", parent: "/mnt/us", fixed: false, dirs: [], more: false });
+    p.tap("ak-folder-rename");
+    p.tap("ak-folder-name-cancel");
+    check("edit: Cancel in the name dialog goes back to the list", /id="ak-folder-ok"/.test(p.ids["ak-overlay"].innerHTML) &&
+          !/id="ak-folder-name"/.test(p.ids["ak-overlay"].innerHTML) && p.AK.dialogOpen());
+    p.AK.folderPicker("/mnt/us/documents", function () {}, { edit: true, mkdirAction: "md", renameAction: "mv" });
+    last().answer(200, { ok: true, path: "/mnt/us/documents", parent: "/mnt/us", fixed: true, dirs: [], more: false });
+    check("edit: a fixed folder has an inactive Rename", /inactive/.test(p.ids["ak-folder-rename"].className));
+    p.tap("ak-folder-new");
+    p.ids["ak-folder-name"].value = "x";
+    p.tap("ak-folder-name-ok");
+    check("edit: mkdirAction replaces the action name", /^md\?/.test(url()));
+    check("folderNameError follows ak_valid_name", p.AK.folderNameError("a.b") === "" && p.AK.folderNameError(" a") === "folderNameBad" &&
+          p.AK.folderNameError("a.") === "folderNameBad" && p.AK.folderNameError("a|b") === "folderNameBad" &&
+          p.AK.folderNameError("a\tb") === "folderNameBad" && p.AK.folderNameError(new Array(65).join("n")) === "" &&
+          p.AK.folderNameError(new Array(66).join("n")) === "folderNameLong");
+}());
+
 // ------------------------------------------------------------ app page of kindle-devkit
 
 if (process.argv[3]) {
@@ -436,11 +567,14 @@ if (process.argv[3]) {
                    battery: 65, charging: false, battery_min: "15", wifi_ip: "", ssh: false, ssh_port: "", light: 15,
                    light_max: 24, light_user: null, light_dimmed: false, light_awake: "keep", light_dim_after: "off",
                    light_dim: "0", touch_detect: true, remember: "off", autostart: false, no_autostart: false,
-                   quick_actions: "awake-4h,awake-off" };
+                   quick_actions: "awake-4h,awake-off", auto_dismiss_dialogs: "off", dialogs_dismissed: 0, dialog_last: "" };
         function last() { return p.requests[p.requests.length - 1]; }
         function path() { return last().url.replace(/^http:\/\/127\.0\.0\.1:45000\/api\//, "").replace(/[?&]t=abc&n=[0-9]+$/, ""); }
         check("app: the page asks for the status first", path() === "status");
+        check("app: until the first status only the loading screen shows", /ak-busy/.test(p.body.className) && p.AK.isLoading() &&
+              /Kindle Devkit/.test(html) && html.indexOf('id="ak-loading"') < html.indexOf('class="phead"'));
         last().answer(200, st);
+        check("app: the first status ends the loading screen", !/ak-busy/.test(p.body.className) && !p.AK.isLoading());
         check("app: the quick actions row names the chosen actions",
               /awake-4h/.test(p.ids["s-quick"].textContent) && /awake-off/.test(p.ids["s-quick"].textContent));
         check("app: the remember row shows off", /sel/.test(p.ids["c-remember-off"].className) && !/sel/.test(p.ids["c-remember-on"].className));
@@ -475,6 +609,17 @@ if (process.argv[3]) {
         check("app: remember on sends set remember", path() === "set?k=remember&v=on");
         last().answer(500, { ok: false, error: "autostart" });
         check("app: a job that cannot be written shows a note", /errAutostart/.test(p.ids.note.textContent) && !/hidden/.test(p.ids.note.className));
+        p.advance(1500);
+        last().answer(200, st);
+        check("app: the dialogs row shows off", /sel/.test(p.ids["c-dialogs-off"].className) && /dialogsSub/.test(p.ids["s-dialogs"].textContent));
+        p.tap("c-dialogs-on");
+        check("app: dialogs on sends set auto_dismiss_dialogs", path() === "set?k=auto_dismiss_dialogs&v=on");
+        st.auto_dismiss_dialogs = "on";
+        st.dialogs_dismissed = 2;
+        st.dialog_last = "11:02 cloud-not-available-de";
+        last().answer(200, st);
+        check("app: the dialogs row counts the closed dialogs", /sel/.test(p.ids["c-dialogs-on"].className) &&
+              /dialogsLast/.test(p.ids["s-dialogs"].textContent));
     }());
 }
 

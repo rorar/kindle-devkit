@@ -70,10 +70,15 @@ input.textin { width: 100%; height: 90px; font-size: 32px; border: 3px solid #00
 /* loading screen: app icon, name and three dots. One class change per
    step (ldots step0..step3: that many dots are big), no animation. */
 /* While body has the class ak-busy, only the loading screen shows. No fixed
-   overlay: WebKit 534 painted the page over it during the page load. */
+   overlay: WebKit 534 painted the page over it during the page load.
+   A page that starts with <body class="ak-busy"> and the loading block in
+   its HTML shows it from the first paint (docs/appkit.md, Loading screen);
+   the heights below center it without a script. */
+html { height: 100%; }
+body.ak-busy { height: 100%; padding-top: 0; padding-bottom: 0; }
 body.ak-busy > * { display: none; }
-body.ak-busy > #ak-loading { display: block; }
-table.lbox { width: 100%; border-collapse: collapse; }
+body.ak-busy > #ak-loading { display: block; height: 100%; }
+table.lbox { width: 100%; height: 100%; border-collapse: collapse; }
 table.lbox td { text-align: center; vertical-align: middle; }
 img.licon { width: 240px; height: 240px; }
 .ltitle { font-size: 48px; font-weight: bold; margin: 24px 0 36px 0; }
@@ -103,3 +108,6 @@ button.lrow.ok.inactive { background: #fff; color: #666; }
 button.lrow.fup { text-align: center; }
 .flist { border-top: 2px solid #000; border-bottom: 2px solid #000; padding-top: 12px; margin-bottom: 12px; }
 button.lrow.fdir { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* New folder and Rename: icon and text, centered */
+button.lrow.fedit { text-align: center; font-size: 32px; padding: 0 12px; }
+img.ficon { width: 48px; height: 48px; vertical-align: middle; margin-right: 14px; }

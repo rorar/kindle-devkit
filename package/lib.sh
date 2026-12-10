@@ -15,13 +15,16 @@ KT_ROOT=${KT_ROOT:-}
 AK_APP=kindle-devkit
 AK_WAF_ID=io.github.rorar.kindledevkit
 PKG_DIR=${PKG_DIR:-$KT_ROOT/mnt/us/kmc/kpm/packages/$AK_APP}
-AK_DEFAULTS="lang=auto battery_min=15 light_awake=keep light_dim_after=off light_dim=0 remember=off quick_actions=off"
+AK_DEFAULTS="lang=auto battery_min=15 light_awake=keep light_dim_after=off light_dim=0 remember=off quick_actions=off auto_dismiss_dialogs=off"
 # Quick actions: library entries scriptlets/kdev-NAME.sh next to the app entry.
 AK_QUICK_ACTIONS="awake-1h awake-4h awake-inf awake-off refresh ui-restart"
 # The app may stay open for a long session while the Kindle is kept awake.
 AK_APP_MAX_SECONDS=${AK_APP_MAX_SECONDS:-28800}
 # shellcheck source=package/appkit/appkit.sh
 . "$PKG_DIR/appkit/appkit.sh"
+# Known blocking dialogs of the Kindle and their watcher.
+# shellcheck source=package/dialogs.sh
+. "$PKG_DIR/dialogs.sh"
 
 RUN=$AK_RUN_DIR
 UNTIL=$RUN/awake.until     # deadline in epoch seconds, or "inf"
@@ -66,7 +69,7 @@ app_valid_setting() {
             for _s in $DIM_STEPS; do [ "$2" = "$_s" ] && return 0; done
             return 1 ;;
         light_dim) light_level "$2"; return ;;
-        remember) [ "$2" = on ] || [ "$2" = off ]; return ;;
+        remember|auto_dismiss_dialogs) [ "$2" = on ] || [ "$2" = off ]; return ;;
     esac
     return 1
 }
@@ -413,17 +416,22 @@ state_get() {
     clean_text "$STATE_FILE" | sed -n "s/^$1=//p" | tail -n 1
 }
 
-# remember_apply makes the autostart job and STATE_FILE follow the setting:
-# on: job written (or already there), state saved; off: both removed.
-# Returns 1 if the job could not be written.
+# autostart_wanted returns 0 if something must run at every start of the
+# Kindle: remember=on (bring the state back) or auto_dismiss_dialogs=on
+# (start the dialog watcher). Both use the one job, launch.sh boot-restore.
+autostart_wanted() { remember_on || [ "$(get auto_dismiss_dialogs)" = on ]; }
+
+# remember_apply makes the autostart job and STATE_FILE follow the
+# settings: the job exists while autostart_wanted; STATE_FILE is saved with
+# remember=on and removed with off. Returns 1 if the job could not be
+# written.
 remember_apply() {
-    if remember_on; then
+    if autostart_wanted; then
         ak_autostart_on boot-restore || return 1
-        state_save
     else
         ak_autostart_off
-        rm -f "$STATE_FILE"
     fi
+    if remember_on; then state_save; else rm -f "$STATE_FILE"; fi
     return 0
 }
 

@@ -40,3 +40,13 @@ remember=off
 # "kpm launch kindle-devkit quick LIST"; a change here applies at the next
 # install. Default: off
 quick_actions=off
+
+# Close blocking dialogs: on closes the dialog "Cloud ist nicht verfügbar"
+# ("Cloud Not Available") whenever it appears. The Kindle shows it each
+# time the library opens while the Kindle is not registered with an Amazon
+# account. Only this dialog, recognized by its exact place and text
+# (German and English), is closed, and each time is logged. on also writes
+# the upstart job /etc/upstart/kindle-devkit.conf, so this works after a
+# restart. Change it in the app or with
+# "kpm launch kindle-devkit dialogs on|off". off or on. Default: off
+auto_dismiss_dialogs=off

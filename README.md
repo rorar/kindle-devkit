@@ -11,9 +11,9 @@ Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ 
 | Teil | Wo | Aufgabe |
 | --- | --- | --- |
 | KPM-Paket `kindle-devkit` | `package/` | Wach-Modus auf dem Kindle: kein Bildschirmschoner, kein Ruhezustand |
-| App „Kindle Devkit“ | Bibliothek | Status und Bedienung des Wach-Modus, Akku-Schutz, Licht, Merken nach Neustart, Quick Actions, Sprache, Zurücksetzen, Ein/Aus-Menü |
-| Quick Actions | Bibliothek | wählbare Einzeleinträge: wach 1 h, 4 h, unendlich, aus, Bildschirm auffrischen, Oberfläche neu starten (Standard: keine) |
-| `kdev` | `host/kdev` | Steuerung vom Computer per SSH: Wach-Modus, Status, Merken, Quick Actions, Zurücksetzen, Ein/Aus, Screenshot, Dateien kopieren, KPM-Pakete installieren, Bibliothek neu einlesen, Logs |
+| App „Kindle Devkit“ | Bibliothek | Status und Bedienung des Wach-Modus, Akku-Schutz, Licht, Merken nach Neustart, störende Dialoge schließen, Quick Actions, Sprache, Zurücksetzen, Ein/Aus-Menü |
+| Quick Actions | Bibliothek | wählbare Einzeleinträge mit eigener Kachel: wach 1 h, 4 h, unendlich, aus, Bildschirm auffrischen, Oberfläche neu starten (Standard: keine) |
+| `kdev` | `host/kdev` | Steuerung vom Computer per SSH: Wach-Modus, Status, Merken, Dialoge schließen, Quick Actions, Zurücksetzen, Ein/Aus, Screenshot, Dateien kopieren, KPM-Pakete installieren, Bibliothek neu einlesen, Logs |
 | App-Baukasten | `package/appkit/` | gemeinsamer Teil für Kindle-Apps, siehe [docs/appkit.md](docs/appkit.md) |
 
 ## Die App „Kindle Devkit“
@@ -29,13 +29,14 @@ Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ 
 - **Licht im Wach-Modus:** „Wie bisher“, „Aus“ oder eine Stufe (4, 8, 12; in den Einstellungen 1 bis 24). Gilt ab dem Start des Wach-Modus; ändert sich die Einstellung während des Wach-Modus, gilt sie sofort. Endet der Wach-Modus, kommt die Helligkeit von vorher zurück. Siehe [Licht](#licht).
 - **Dimmen ohne Berührung:** Aus, 1, 5 oder 15 min. Nach dieser Zeit ohne Berührung geht das Licht auf die Stufe **Dimmen auf** (Standard: aus); die nächste Berührung holt es zurück.
 - **Nach Neustart merken:** Aus oder An. Bei An kommen Wach-Modus und Licht nach einem Neustart des Kindle zurück, siehe [Nach Neustart merken](#nach-neustart-merken). Standard: Aus.
-- **Quick Actions:** **Wählen …** öffnet eine Liste mit Häkchen: wach 1 h, wach 4 h, wach unendlich, Wach-Modus aus, Bildschirm auffrischen, Oberfläche neu starten. Jede gewählte Aktion erscheint als eigener Eintrag in der Bibliothek und läuft mit einem Tippen, ohne App. Die Zeile nennt die gewählten Aktionen. Standard: keine, nur die App.
+- **Störende Dialoge schließen:** Aus oder An. Bei An schließt der Kindle den Dialog „Cloud ist nicht verfügbar“ selbst, sobald er erscheint, siehe [Störende Dialoge](#störende-dialoge). Die Zeile zählt, wie oft er seit dem Start geschlossen wurde. Standard: Aus.
+- **Quick Actions:** **Wählen …** öffnet eine Liste mit Häkchen: wach 1 h, wach 4 h, wach unendlich, Wach-Modus aus, Bildschirm auffrischen, Oberfläche neu starten. Jede gewählte Aktion erscheint als eigener Eintrag in der Bibliothek und läuft mit einem Tippen, ohne App. Ihre Kachel zeigt das Symbol der Aktion groß (Auge für wach, geschlossenes Auge für aus, Kindle mit Pfeil für auffrischen, Pfeil im Kreis für Oberfläche neu starten), darunter einen kurzen Namen („1 h“, „4 h“, „always“, „off“, „Refresh“, „Restart UI“) und unten rechts klein das Devkit-Symbol. Die Zeile nennt die gewählten Aktionen. Standard: keine, nur die App.
 - **Sprache:** Deutsch oder Englisch, Standard wie der Kindle.
 - **Über** (unten): inoffizieller Hinweis, Marken, MIT-Lizenz und Version.
 - **Zurücksetzen** (Knopf mit dem Pfeil im Kreis oben rechts, links vom Ein/Aus-Knopf): siehe [Zurücksetzen](#zurücksetzen).
 - **Ein/Aus** (Knopf mit dem Ein/Aus-Symbol oben rechts): siehe [Ein/Aus](#einaus).
 
-Beim Öffnen zeigt die App das App-Symbol mit drei wachsenden Punkten, bis der Kindle den ersten Status liefert. „Keine Verbindung“ erscheint erst, wenn nach 10 Sekunden keine Antwort kam oder der Server später nicht mehr antwortet. Die Seite folgt beim Wischen dem Finger; ein Knopf löst erst beim Loslassen aus und nur, wenn der Finger nicht gewischt hat.
+Beim Öffnen zeigt die App sofort das App-Symbol mit drei wachsenden Punkten, bis der Kindle den ersten Status liefert; erst dann erscheint die fertige Seite. „Keine Verbindung“ erscheint erst, wenn nach 10 Sekunden keine Antwort kam oder der Server später nicht mehr antwortet. Die Seite folgt beim Wischen dem Finger; ein Knopf löst erst beim Loslassen aus und nur, wenn der Finger nicht gewischt hat.
 
 Der Wach-Modus läuft unabhängig von der App weiter, auch wenn du sie schließt. „Unendlich“ endet nur durch **Ausschalten**, den Akku-Schutz oder einen Neustart des Kindle. Ein Neustart beendet den Wach-Modus, außer **Nach Neustart merken** ist an.
 
@@ -123,6 +124,18 @@ Ein Update mit `kdev install-devkit` unterbricht einen laufenden Wach-Modus nich
 
 Quick Actions beim Update von 0.4.0: Bis 0.4.0 standen immer **Dev: keep awake on (4 h)** und **Dev: keep awake off** in der Bibliothek. Ein Update von 0.4.0 behält genau diese beiden (`quick_actions=awake-4h,awake-off`; der Eintrag heißt jetzt **Dev: keep awake 4 h**). Eine neue Installation legt nur die App an.
 
+### Störende Dialoge
+
+Ein Kindle ohne Amazon-Konto (nicht angemeldet) zeigt bei jedem Öffnen der Bibliothek den Dialog „Cloud ist nicht verfügbar – Du musst deinen Kindle anmelden, um Inhalte aus der Cloud anzuzeigen oder herunterzuladen“ mit **Abbrechen** und **Anmelden**. Er bleibt auch über dem Startbildschirm stehen, bis jemand **Abbrechen** tippt; Screenshots und Tests hängen dann an ihm.
+
+So entsteht er: Die Bibliotheks-App des Kindle (`KPPMainApp`, React Native) zeigt ihn als eigenes X-Fenster („Modal Window“, 864 × 371 Pixel). Kein Log-Eintrag und kein lipc-Ereignis nennt ihn. Unterdrücken ließe er sich nur durch Anmelden des Kindle oder durch eine Änderung an der Firmware-App; das tut kindle-devkit nicht. Es schließt ihn stattdessen:
+
+- **Störende Dialoge schließen** (`auto_dismiss_dialogs=on`) startet einen Wächter. Er sieht alle 5 Sekunden in der Fensterliste nach (`xwininfo`). Nur wenn ein modales Fenster der Bibliotheks-App genau an dieser Stelle und in dieser Größe steht und die Pixel seines Titels und Textes genau denen von „Cloud ist nicht verfügbar“ (Deutsch) oder „Cloud Not Available“ (Englisch) gleichen, tippt er auf **Abbrechen**: Er schreibt einen Fingertipp auf das Touch-Gerät, wie ihn der Finger erzeugt. Ist der Dialog danach noch da, tippt er einmal nach und wartet sonst eine Minute. Jedes Schließen steht im Log `/tmp/kindle-devkit/kindle-devkit.log`.
+- Damit der Wächter auch nach einem Neustart läuft, legt **An** denselben Autostart-Job an wie **Nach Neustart merken**.
+- `kdev dismiss` schließt die bekannten Dialoge einmal, auch „Softwarefehler“ (die Meldung, dass eine App nicht starten konnte); diesen schließt der Wächter nicht, weil er einen Absturz melden kann. Andere Dialoge bleiben, `kdev dismiss` nennt nur ihr Fenster (`unknown …`).
+
+Ein Dialog, den kindle-devkit nicht genau so kennt (andere Sprache, andere Firmware, anderer Text), wird nie angetippt.
+
 ## Benutzen vom Computer
 
 ```sh
@@ -144,13 +157,15 @@ kdev power poweroff -y     # Kindle ausschalten, ohne zu fragen
 kdev remember on            # Wach-Modus und Licht nach einem Neustart zurückholen
 kdev remember               # Einstellung, Job und gemerkter Zustand
 kdev quick awake-4h,awake-off  # diese Quick Actions in die Bibliothek (off, on oder Liste)
+kdev dismiss                # bekannte störende Dialoge einmal schließen
+kdev dialogs on             # „Cloud ist nicht verfügbar“ immer selbst schließen
 kdev reset                  # alles auf Anfang, Sprache bleibt (fragt „Really? [y/N]“)
 kdev help                   # alle Befehle
 ```
 
-`kdev status` gibt eine Zeile `name=wert` pro Angabe aus, zum Beispiel `awake=on`, `awake_mode=timed` oder `infinite`, `awake_left_min=95` oder `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. Nach dem Ende eines Wach-Modus steht dort `awake_ended=time`, `battery` oder `off`. Zum Licht: `light=15`, `light_max=24`, `light_user=15` (die gemerkte Stufe, nur wenn kindle-devkit das Licht verändert hat), `light_dimmed=true` oder `false`, `light_awake`, `light_dim_after`, `light_dim` und `touch_detect=true` (der Kindle meldet Berührungen). Am Ende: `remember=on` oder `off`, `autostart=on` oder `off` (der Job existiert), `no_autostart=true` (nur, wenn der Notschalter existiert) und `quick_actions=awake-4h,awake-off` (die Einträge in der Bibliothek).
+`kdev status` gibt eine Zeile `name=wert` pro Angabe aus, zum Beispiel `awake=on`, `awake_mode=timed` oder `infinite`, `awake_left_min=95` oder `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. Nach dem Ende eines Wach-Modus steht dort `awake_ended=time`, `battery` oder `off`. Zum Licht: `light=15`, `light_max=24`, `light_user=15` (die gemerkte Stufe, nur wenn kindle-devkit das Licht verändert hat), `light_dimmed=true` oder `false`, `light_awake`, `light_dim_after`, `light_dim` und `touch_detect=true` (der Kindle meldet Berührungen). Am Ende: `remember=on` oder `off`, `autostart=on` oder `off` (der Job existiert), `no_autostart=true` (nur, wenn der Notschalter existiert) und `quick_actions=awake-4h,awake-off` (die Einträge in der Bibliothek), dann `auto_dismiss_dialogs=on` oder `off`, `dialog_watcher=on` oder `off` (der Wächter läuft), `dialogs_dismissed=2` (seit dem Start geschlossen) und `dialog_last=11:02 cloud-not-available-de`.
 
-Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff`, `remember on`, `remember off`, `remember status`, `quick LIST`, `reset` und `status`.
+Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff`, `remember on`, `remember off`, `remember status`, `quick LIST`, `dismiss`, `dialogs on`, `dialogs off`, `dialogs status`, `reset` und `status`.
 
 ## Einstellungen
 
@@ -165,6 +180,7 @@ Die App ändert die Einstellungen selbst. Du kannst sie auch in `/mnt/us/kindle-
 | `light_dim` | `0` (aus) bis `24` | `0` |
 | `remember` | `off`, `on` (Wach-Modus und Licht nach Neustart zurück) | `off` |
 | `quick_actions` | `off`, `on` (alle) oder eine Liste mit Kommas aus `awake-1h`, `awake-4h`, `awake-inf`, `awake-off`, `refresh`, `ui-restart` | `off` |
+| `auto_dismiss_dialogs` | `off`, `on` („Cloud ist nicht verfügbar“ selbst schließen) | `off` |
 
 Ungültige Werte gelten als Standard. Beim Deinstallieren bleibt die Datei erhalten. `remember` und `quick_actions` ändern Job und Bibliothek, wenn du sie in der App, mit `kdev` oder `kpm launch kindle-devkit remember|quick` änderst; von Hand in der Datei geändert gelten sie ab der nächsten Installation (`remember=off` auch beim nächsten Start).
 
@@ -175,12 +191,12 @@ Ungültige Werte gelten als Standard. Beim Deinstallieren bleibt die Datei erhal
 | `/mnt/us/kmc/kpm/packages/kindle-devkit/` | das Paket (KPM) |
 | `/mnt/us/kindle-devkit/settings.txt` | Einstellungen |
 | `/mnt/us/kindle-devkit/state.txt` | gemerkter Zustand, nur bei `remember=on` |
-| `/etc/upstart/kindle-devkit.conf` | Autostart-Job für `boot-restore`, nur bei `remember=on` |
+| `/etc/upstart/kindle-devkit.conf` | Autostart-Job für `boot-restore`, nur bei `remember=on` oder `auto_dismiss_dialogs=on` |
 | `/mnt/us/documents/kdev-*.sh` | die Einträge in der Bibliothek: `kdev-app.sh` und die gewählten Quick Actions |
 | `/var/local/mesquite/kindle-devkit/` und ein Eintrag in `/var/local/appreg.db` | die App-Seite und ihre Anmeldung beim Kindle (wie bei jeder Kindle-Web-App) |
 | `/tmp/kindle-devkit/` | Wach-Modus, gemerkte Lichtstufe, Log, App-Sitzung; weg nach jedem Neustart |
 
-Ins Root-Dateisystem und nach `/etc` schreibt das Paket nur eine Datei, und nur bei `remember=on`: den Job `/etc/upstart/kindle-devkit.conf`. Dafür macht es das Root-Dateisystem kurz beschreibbar (`mntroot rw`) und gleich wieder schreibgeschützt, liest den Job zurück und entfernt ihn wieder, wenn er nicht stimmt. `remember=off`, **Zurücksetzen** und das Deinstallieren entfernen den Job; ein Update behält ihn. Notschalter: die Datei `/mnt/us/kindle-devkit/NO_AUTOSTART` (über USB anlegbar); dann tut der Job nichts. Beim Deinstallieren endet der Wach-Modus, das Licht kommt auf die Stufe von vorher zurück, und App, Bibliothekseinträge, Job und `state.txt` verschwinden.
+Ins Root-Dateisystem und nach `/etc` schreibt das Paket nur eine Datei, und nur bei `remember=on` oder `auto_dismiss_dialogs=on`: den Job `/etc/upstart/kindle-devkit.conf`. Dafür macht es das Root-Dateisystem kurz beschreibbar (`mntroot rw`) und gleich wieder schreibgeschützt, liest den Job zurück und entfernt ihn wieder, wenn er nicht stimmt. Sind beide aus, entfernt kindle-devkit den Job; ebenso **Zurücksetzen** und das Deinstallieren; ein Update behält ihn. Notschalter: die Datei `/mnt/us/kindle-devkit/NO_AUTOSTART` (über USB anlegbar); dann tut der Job nichts. Beim Deinstallieren endet der Wach-Modus, das Licht kommt auf die Stufe von vorher zurück, und App, Bibliothekseinträge, Job und `state.txt` verschwinden.
 
 ## Licht
 
@@ -222,6 +238,7 @@ Laufende Programme wie Tailscale laufen dabei weiter.
 - Die Berührung, die gedimmtes Licht zurückholt, wirkt auch auf dem Bildschirm, zum Beispiel auf einen Knopf der App.
 - **Neustart** und **Ausschalten** sind am Code des Kindle (upstart, powerd) und mit Stand-ins in den Tests geprüft, aber nicht auf dem Gerät ausgelöst worden. **Oberfläche neu starten** und **Bildschirm auffrischen** sind auf einem Paperwhite 4 geprüft.
 - `boot-restore` ist auf einem Paperwhite 4 ohne echten Neustart geprüft: Wächter beendet, Zustand in `/tmp` gelöscht, dann `launch.sh boot-restore`. Dass upstart den Job beim Start ausführt, ist mit dem Kit-Test des Job-Skripts geprüft.
+- Das Schließen von Dialogen kennt nur den Paperwhite 4 mit Firmware 5.18.1 in Deutsch und Englisch; Fenster und Pixel stammen aus dem Emulator mit der Original-Firmware. Auf anderen Modellen, Firmwares oder Sprachen erkennt es die Dialoge nicht und tippt nichts an.
 - Die Erkennung von Berührungen ist nur auf dem Paperwhite 4 geprüft. Andere Kindle-Modelle haben andere Touch-Controller; ihre Namen sind geraten (`cyttsp`, `zforce`, `elan`, `goodix`).
 
 ## Tests
@@ -230,7 +247,8 @@ Laufende Programme wie Tailscale laufen dabei weiter.
 sh tests/run.sh             # Gerätelogik, App-Server, Sitzung, Texte; auch auf dem Kindle lauffähig
 sh tests/check-i18n.sh      # Sprachdateien vollständig
 node tests/kit-web.js package/appkit/web/appkit.js package/app/waf/app.js package/app/waf/index.html   # Touch und Ladebildschirm des Baukastens, Knöpfe der App
-shellcheck host/kdev tools/build.sh
+sh tools/icons.sh           # alle Kacheln und app.png neu aus tools/icons/ (braucht Pillow und rsvg-convert)
+shellcheck host/kdev tools/build.sh tools/icons.sh
 shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/scriptlets/*.sh tests/*.sh
 ```
 

@@ -13,6 +13,11 @@ Makes, from one symbol source (SVG or PNG, black on white or transparent):
               (the library entry).
   --square    a square app icon, 240 x 240 px, symbol only, for the
               loading screen of the app (app/waf/icons/app.png).
+  --badge     (with --tile or --scriptlet) a tile of a quick action: the
+              action symbol large on top, the name below on the left, and
+              the BADGE symbol (the app's icon) small at the bottom right,
+              above the check mark and menu dots that the library draws
+              over the lowest part of a tile.
 
 Both are greyscale PNGs (mode L, white background) with the 16 grey levels
 of the e-ink screen. The output is deterministic: the same input and the
@@ -44,6 +49,21 @@ TILE_TEXT_WIDTH = 477 - 2 * 30
 TEXT_MAX, TEXT_MIN, TEXT_TWO_LINES_BELOW = 92, 36, 66
 SQUARE = 240
 SQUARE_SYMBOL = 220
+# Quick action tile (--badge). The library draws over a portrait tile, in
+# tile pixels (measured on a Paperwhite 4, 5.18.1, from a screenshot: the
+# tile is shown at 0.577): a check mark at x 19-105, y 624-710, menu dots
+# at x 425-456, y 629-711, and a reading flag at x 338-450, y 0-92. The
+# badge sits above the menu dots, the name left of the badge.
+QUICK_SYMBOL = 380
+QUICK_SYMBOL_TOP = 40
+QUICK_BADGE = 130
+QUICK_BADGE_LEFT = 477 - 18 - 130     # 329..459
+QUICK_BADGE_TOP = 610 - 130           # 480..610, above y 624
+QUICK_TEXT_LEFT = 22
+QUICK_TEXT_RIGHT = QUICK_BADGE_LEFT - 12
+QUICK_TEXT_TOP = 440
+QUICK_TEXT_BOTTOM = 610
+QUICK_TEXT_MAX = 150                  # short names ("1 h", "off") as large as fits
 ICON_LIMIT = 60 * 1024         # bytes of base64 in the scriptlet header
 
 FONT_NAMES = ["DejaVuSerif-Bold.ttf", "LiberationSerif-Bold.ttf"]
@@ -111,14 +131,24 @@ def text_size(font, text):
     return right - left, bottom - top
 
 
-def layout(name, font_file):
+def layout(name, font_file, width=TILE_TEXT_WIDTH, height=None, largest=TEXT_MAX):
     """Lines and font for the name: one line as large as fits, or two lines
     if one line would be smaller than TEXT_TWO_LINES_BELOW. A name that does
-    not fit in TEXT_MIN px is an error."""
+    not fit in TEXT_MIN px is an error. height (optional) limits the
+    height of all lines together."""
+    def fits(font, lines):
+        if not all(text_size(font, ln)[0] <= width for ln in lines):
+            return False
+        if height is None:
+            return True
+        ascent, descent = font.getmetrics()
+        line_h = ascent + descent
+        return len(lines) * line_h + (len(lines) - 1) * round(line_h * 0.1) <= height
+
     def fit(lines):
-        for size in range(TEXT_MAX, TEXT_MIN - 1, -1):
+        for size in range(largest, TEXT_MIN - 1, -1):
             font = ImageFont.truetype(font_file, size)
-            if all(text_size(font, ln)[0] <= TILE_TEXT_WIDTH for ln in lines):
+            if fits(font, lines):
                 return size
         return 0
     best = ([name], fit([name]))
@@ -152,6 +182,27 @@ def tile(src, name, font_file):
     for ln in lines:
         w = draw.textlength(ln, font=font)
         draw.text(((TILE_W - w) / 2, y), ln, font=font, fill=0)
+        y += line_h + gap
+    return eink(img)
+
+
+def quick_tile(src, name, font_file, badge):
+    """Tile of a quick action: action symbol large on top, the name below
+    on the left, the app's symbol (badge) small at the bottom right."""
+    img = Image.new("L", (TILE_W, TILE_H), 255)
+    img.paste(symbol(src, QUICK_SYMBOL), ((TILE_W - QUICK_SYMBOL) // 2, QUICK_SYMBOL_TOP))
+    img.paste(symbol(badge, QUICK_BADGE), (QUICK_BADGE_LEFT, QUICK_BADGE_TOP))
+    width = QUICK_TEXT_RIGHT - QUICK_TEXT_LEFT
+    lines, font = layout(name, font_file, width, QUICK_TEXT_BOTTOM - QUICK_TEXT_TOP, QUICK_TEXT_MAX)
+    draw = ImageDraw.Draw(img)
+    ascent, descent = font.getmetrics()
+    line_h = ascent + descent
+    gap = round(line_h * 0.1)
+    total = len(lines) * line_h + (len(lines) - 1) * gap
+    y = QUICK_TEXT_TOP + (QUICK_TEXT_BOTTOM - QUICK_TEXT_TOP - total) // 2
+    for ln in lines:
+        w = draw.textlength(ln, font=font)
+        draw.text((QUICK_TEXT_LEFT + (width - w) / 2, y), ln, font=font, fill=0)
         y += line_h + gap
     return eink(img)
 
@@ -208,6 +259,7 @@ def main():
     ap.add_argument("--square", help="output: square app icon, 240 x 240")
     ap.add_argument("--scriptlet", help="scriptlet whose # Icon: line gets the tile")
     ap.add_argument("--font", help="TrueType font file (default: DejaVu Serif Bold)")
+    ap.add_argument("--badge", help="quick action tile: this symbol (the app's) small at the bottom right")
     a = ap.parse_args()
     if not os.path.isfile(a.symbol):
         fail("symbol not found: " + a.symbol)
@@ -215,8 +267,13 @@ def main():
         fail("--name is needed for the tile")
     if not (a.tile or a.square or a.scriptlet):
         fail("nothing to do: give --tile, --square or --scriptlet")
+    if a.badge and not os.path.isfile(a.badge):
+        fail("badge symbol not found: " + a.badge)
     if a.tile or a.scriptlet:
-        data = png_bytes(tile(a.symbol, a.name, find_font(a.font)))
+        if a.badge:
+            data = png_bytes(quick_tile(a.symbol, a.name, find_font(a.font), a.badge))
+        else:
+            data = png_bytes(tile(a.symbol, a.name, find_font(a.font)))
         if a.tile:
             write_if_changed(a.tile, data)
             print("tile    %s  %d bytes" % (a.tile, len(data)))

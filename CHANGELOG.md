@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.6.0] - 2026-12-10
+
+### Added
+
+- **Close blocking dialogs.** Setting `auto_dismiss_dialogs` (`off`, `on`; default `off`), app row **Close blocking dialogs**, `launch.sh dialogs on|off|status`, `kdev dialogs`. With `on` a watcher closes "Cloud ist nicht verfügbar" / "Cloud Not Available" whenever it appears: the library app (KPPMainApp) shows this dialog each time the library opens on a Kindle that is not registered with an Amazon account, and it stays on top across views. The watcher runs at every start through the autostart job, which now exists while `remember` or `auto_dismiss_dialogs` is on.
+- `launch.sh dismiss` and `kdev dismiss` close the known dialogs once, also "Softwarefehler" / "Application Error" of pillowd (only by command, not by the watcher: it can report a crash). Output per modal window: `dismissed NAME`, `failed NAME`, `skipped NAME` or `unknown KIND W H X Y`; exit code 0 closed, 1 none, 2 only unknown, 3 did not close.
+- `package/dialogs.sh`: a dialog is known only by the kind of its X window (owner and modal name from `xwininfo`), its exact size and place, and the MD5 sum of the framebuffer pixels of its title (cloud dialog: title and text), in German and English. Anything else is left alone. The close button is tapped by writing a multitouch protocol B touch to the touch screen device that X uses; after the tap the dialog must be gone (one second tap, then `failed`). Each dismissal is logged and counted (`dialogs_dismissed`, `dialog_last` in `status` and in the app).
+- Library tiles for the quick actions: the action symbol large, a short name, and the Devkit symbol small at the bottom right, above the check mark and menu dots that the library draws over a tile (measured on a Paperwhite 4). Symbols `tools/icons/qa-*.svg`; `tools/icons.sh` makes all tiles and `app.png`.
+- `tools/make-icon.py --badge APP_SYMBOL`: quick action tiles, deterministic like the other pictures.
+- App kit 2: loading screen in the HTML (`<body class="ak-busy">` with the loading block), so the loading screen shows from the first paint until the first status, and the page never shows unloaded; the devkit page uses it.
+- App kit 2: cancel callbacks `onCancel` for `AK.langDialog`, `AK.quickDialog` and `AK.folderPicker`.
+- App kit 2: folder picker with **New folder** and **Rename** (`AK.folderPicker(..., {edit: true})`, icon `icons/folder-new.svg`), server helpers `reply_mkdir`, `reply_rename`, shell `ak_mkdir`, `ak_rename`, `ak_valid_name`, `ak_resolve`, `ak_is_fixed`, `AK_FIXED_DIRS`. Only below `/mnt/us`; names 1-64 bytes, no control characters, none of `/ \ : * ? " < > |`, no dot or space at the start or end; nothing is overwritten; the folders of the Kindle directly in `/mnt/us` are not renamed. The `dirs` answer has the new field `fixed`.
+- Tests: the dialog module with stand-ins (window list, framebuffer, touch device: known, unknown by place and by one pixel, the written touch events, failed, manual, the watcher, autostart, boot, upgrade, reset), the build (no `./` members, owner 0/0, two builds equal), the quick tiles (`tools/icons.sh` against the committed files, badge place, determinism), `ak_mkdir`/`ak_rename`/`ak_valid_name` and the server helpers, and in `tests/kit-web.js` the HTML loading screen, cancel callbacks, new folder and rename, the dialogs row of the app.
+
+### Fixed
+
+- `tools/build.sh` packed the members as `./manifest.json` etc. KPM 0.2.2, which the jailbreak jb.sh 2.2.1 installs, refuses that ("Could not load manifest ... (8)"); KPM 0.2.3 and later accept both. The members are now named without `./`, and the build checks it. Found with the emulator.
+- The app showed its unloaded page for a moment before the loading screen.
+
+### Changed
+
+- The autostart job `/etc/upstart/kindle-devkit.conf` exists while `remember=on` or `auto_dismiss_dialogs=on` (same text as in 0.5.0, so existing jobs stay). `boot-restore` starts the dialog watcher first, then restores the state only with `remember=on`.
+- `docs/appkit.md`: kit versions, the HTML loading screen, cancel callbacks, new folder and rename, the badge tiles.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added
