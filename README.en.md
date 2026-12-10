@@ -238,7 +238,7 @@ Running programs such as Tailscale keep running.
 - The touch that brings back a dimmed light also acts on the screen, for example on a button of the app.
 - **Restart** and **Shut down** are checked against the Kindle's code (upstart, powerd) and with stand-ins in the tests, but were not triggered on a device. **Restart user interface** and **Refresh screen** are checked on a Paperwhite 4.
 - `boot-restore` is checked on a Paperwhite 4 without a real restart: watcher stopped, state in `/tmp` deleted, then `launch.sh boot-restore`. That upstart runs the job at the start is checked by the kit test of the job script.
-- Closing dialogs knows only the Paperwhite 4 with firmware 5.18.1 in German and English; windows and pixels come from the emulator with the stock firmware. On other models, firmwares or languages it does not recognize the dialogs and taps nothing.
+- Closing dialogs knows only the Paperwhite 4 with firmware 5.18.1 in German and English; windows and pixels come from the emulator with the stock firmware; the German "Cloud ist nicht verfügbar" was recognized and closed on a Paperwhite 4. On other models, firmwares or languages it does not recognize the dialogs and taps nothing.
 - Touch detection is checked only on a Paperwhite 4. Other Kindle models have other touch controllers; their names are guesses (`cyttsp`, `zforce`, `elan`, `goodix`).
 
 ## Tests

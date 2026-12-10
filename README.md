@@ -238,7 +238,7 @@ Laufende Programme wie Tailscale laufen dabei weiter.
 - Die Berührung, die gedimmtes Licht zurückholt, wirkt auch auf dem Bildschirm, zum Beispiel auf einen Knopf der App.
 - **Neustart** und **Ausschalten** sind am Code des Kindle (upstart, powerd) und mit Stand-ins in den Tests geprüft, aber nicht auf dem Gerät ausgelöst worden. **Oberfläche neu starten** und **Bildschirm auffrischen** sind auf einem Paperwhite 4 geprüft.
 - `boot-restore` ist auf einem Paperwhite 4 ohne echten Neustart geprüft: Wächter beendet, Zustand in `/tmp` gelöscht, dann `launch.sh boot-restore`. Dass upstart den Job beim Start ausführt, ist mit dem Kit-Test des Job-Skripts geprüft.
-- Das Schließen von Dialogen kennt nur den Paperwhite 4 mit Firmware 5.18.1 in Deutsch und Englisch; Fenster und Pixel stammen aus dem Emulator mit der Original-Firmware. Auf anderen Modellen, Firmwares oder Sprachen erkennt es die Dialoge nicht und tippt nichts an.
+- Das Schließen von Dialogen kennt nur den Paperwhite 4 mit Firmware 5.18.1 in Deutsch und Englisch; Fenster und Pixel stammen aus dem Emulator mit der Original-Firmware; der deutsche Dialog „Cloud ist nicht verfügbar“ ist auf einem Paperwhite 4 erkannt und geschlossen worden. Auf anderen Modellen, Firmwares oder Sprachen erkennt es die Dialoge nicht und tippt nichts an.
 - Die Erkennung von Berührungen ist nur auf dem Paperwhite 4 geprüft. Andere Kindle-Modelle haben andere Touch-Controller; ihre Namen sind geraten (`cyttsp`, `zforce`, `elan`, `goodix`).
 
 ## Tests

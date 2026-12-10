@@ -473,7 +473,7 @@ The Kindle font has no glyph for some characters, see [Touch rules](#touch-rules
 - `AK_AUTOTEST=id1,id2` for `launch.sh app`: the page taps these elements one after the other (`mousedown` and `mouseup`), 4 seconds after loading and then every 3 seconds. `scroll-N` scrolls the page to N px instead, to see the lower part of a long page in a screenshot. Only `A-Z a-z 0-9 , -` are accepted. Dialog buttons and segmented buttons have ids for this.
 - `tests/kit-web.js` runs `appkit.js` in `node` with a small stand-in for the page and a virtual clock: taps, swipes, the wheel tick, text fields, dialogs and the loading screen. `tests/run.sh` calls it when `node` is installed.
 
-On-device UI tests of a kit page use `AK_AUTOTEST`. (An earlier note here said that touch events written to `/dev/input/event*` do not reach the page; in the emulator with the stock 5.18.1 firmware a tap written as multitouch protocol B with a slot and a tracking id does reach X and closes system dialogs, see `package/dialogs.sh` of kindle-devkit. Page tests stay with `AK_AUTOTEST`, which needs no coordinates.)
+On-device UI tests of a kit page use `AK_AUTOTEST`. (An earlier note here said that touch events written to `/dev/input/event*` do not reach the page; in the emulator with the stock 5.18.1 firmware and on a Paperwhite 4 with 5.18.1, a tap written to the touch screen device (`goodix-ts`) as multitouch protocol B with a slot and a tracking id does reach X and closes system dialogs, see `package/dialogs.sh` of kindle-devkit. Page tests stay with `AK_AUTOTEST`, which needs no coordinates.)
 
 ## Adopting the kit in kindle-tailscale
 

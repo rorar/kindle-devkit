@@ -3,7 +3,8 @@
 # Sourced by lib.sh. POSIX sh only (busybox ash on the Kindle).
 #
 # How the dialogs appear (Paperwhite 4, firmware 5.18.1, found in the
-# emulator with the stock firmware):
+# emulator with the stock firmware; the German cloud dialog was then
+# recognized and closed on a Paperwhite 4 with the same window and pixels):
 #
 #   "Cloud ist nicht verfügbar" / "Cloud Not Available" is drawn by the
 #   home and library app KPPMainApp (React Native, /app/KPPMainApp) as its
