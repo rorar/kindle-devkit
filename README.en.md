@@ -236,6 +236,15 @@ shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/
 
 `tests/run.sh` checks the JavaScript files with `node` if it is installed, and then also runs `tests/kit-web.js`.
 
+Emulator tests run the package on emulated Kindles with Amazon's firmware and a real jailbreak. The emulator and the firmware are not in this repository; `tests/emulator/setup.sh` fetches them at pinned versions into `~/.cache/kindle-emu`:
+
+```sh
+tests/emulator/setup.sh     # once, about 20 min
+tests/emulator/run.sh       # about 10 min, exit 0 = all passed
+```
+
+Requirements, scenarios and the firmware matrix: `tests/emulator/README.md`.
+
 ## Legal
 
 "Kindle Devkit" is an unofficial developer helper. It is not an official Kindle or Amazon development kit, and it is not made, endorsed, or supported by Amazon.
