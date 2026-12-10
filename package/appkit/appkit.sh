@@ -74,6 +74,33 @@ sys() {
     fi
 }
 
+# ak_spawn CMD [ARG ...] starts CMD in its own session (setsid) in the
+# background, detached from the caller: stdin, stdout and stderr are
+# /dev/null, and no other descriptor of the caller stays open in it. A
+# program that runs on after an action (a watcher, a keeper) must start this
+# way. Two traps of busybox ash make the obvious forms keep the caller's
+# output open, so a library tile, whose launcher reads the output to the
+# end, does not finish while the program runs:
+#   - "sys setsid CMD ... &": a function in the background runs in a forked
+#     shell that waits for CMD with a saved copy of the caller's output.
+#   - busybox 1.28 (firmware 5.12, 5.13) saves descriptors for every
+#     redirection without close-on-exec, also in the forked child, so even
+#     "setsid CMD </dev/null >/dev/null 2>&1 &" passes copies to CMD.
+# So the child closes descriptors 3 to 19 itself and then replaces itself
+# with setsid (or the stand-in in KT_STUBS). $! is the PID of CMD.
+ak_spawn() {
+    _ak_sid=setsid
+    [ -n "${KT_STUBS:-}" ] && [ -x "$KT_STUBS/setsid" ] && _ak_sid=$KT_STUBS/setsid
+    command -v "$_ak_sid" >/dev/null 2>&1 || _ak_sid=""
+    (
+        for _ak_fd in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19; do
+            eval "exec $_ak_fd>&-"
+        done
+        exec </dev/null >/dev/null 2>&1
+        exec ${_ak_sid:+"$_ak_sid"} "$@"
+    ) &
+}
+
 # log TEXT appends one line to the app log in tmpfs.
 log() {
     mkdir -p "$AK_RUN_DIR" 2>/dev/null
@@ -164,12 +191,16 @@ msg() {
     [ -z "$_ak_t" ] && _ak_t=$_ak_key
     _ak_i=1
     for _ak_a in "$@"; do
+        # The placeholder goes into a variable first: busybox ash 1.28
+        # (firmware 5.12 and 5.13: Paperwhite 2 and 3, Voyage, Kindle 7)
+        # misreads "{$_ak_i}" inside ${...%%...} and printed the raw text.
+        _ak_p="{$_ak_i}"
         _ak_out=""
         while :; do
             case "$_ak_t" in
-                *"{$_ak_i}"*)
-                    _ak_out=$_ak_out${_ak_t%%"{$_ak_i}"*}$_ak_a
-                    _ak_t=${_ak_t#*"{$_ak_i}"} ;;
+                *"$_ak_p"*)
+                    _ak_out=$_ak_out${_ak_t%%"$_ak_p"*}$_ak_a
+                    _ak_t=${_ak_t#*"$_ak_p"} ;;
                 *) break ;;
             esac
         done
@@ -462,7 +493,9 @@ app_open() {
     sys lipc-set-prop com.lab126.appmgrd start "app://$AK_WAF_ID" >/dev/null 2>&1
     log "app: open on port $_ak_port"
 
-    sys setsid sh "$AK_LAUNCH" app-watch "$(cat "$APP_SERVER_PID")" "$_ak_port" </dev/null >/dev/null 2>&1 &
+    # ak_spawn, not "sys setsid ... &": the library launcher reads the
+    # output of the tile to the end, and the watcher must not hold it.
+    ak_spawn sh "$AK_LAUNCH" app-watch "$(cat "$APP_SERVER_PID")" "$_ak_port"
 
     # Stay until the app is in front. The scriptlet launcher returns to the
     # home screen as soon as this script ends.

@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- App kit 2.1: `msg` printed the raw text with `{1}` on busybox ash 1.28 (Kindle firmware 5.12 and 5.13: Paperwhite 2 and 3, Voyage, Kindle 7, found in the emulator with kindle-tailscale's "kernel too old" message): that ash misreads `"{$i}"` inside `${var%%…}`. The placeholder is now in a variable. A test checks the pattern, runs `msg` with characters of shell patterns in the argument, and with `BUSYBOX=<busybox>` also in that shell.
+- App kit 2.1: `app_open` started the session watcher with `sys setsid … &`. busybox ash runs a function in the background in a forked shell that kept a copy of the caller's output while the watcher ran, so the library tile of the app did not finish (an orphaned `fbink` stayed, seen in the emulator). busybox 1.28 also passes saved descriptors to every background program, even without a function. New kit function `ak_spawn CMD ARGS`: a subshell closes the descriptors 3 to 19, sets stdin, stdout and stderr to `/dev/null` and execs `setsid CMD`; `app_open` starts the watcher with it. Checked with busybox 1.28.1 and 1.36.1. A test runs `launch.sh app` through a pipe with busybox ash and checks that no script starts a shell function in the background. `docs/appkit.md`: "Background programs".
+
 ## [0.6.0] - 2026-12-10
 
 ### Added

@@ -10,6 +10,7 @@ The kit grew out of the app of kindle-tailscale: server rules, session watcher, 
 | --- | --- | --- |
 | 1 | kindle-devkit 0.5.0 | first version |
 | 2 | kindle-devkit 0.6.0 | loading screen in the HTML (`<body class="ak-busy">` and the block, see [Loading screen](#loading-screen)); cancel callbacks `onCancel` of `AK.langDialog`, `AK.quickDialog`, `AK.folderPicker`; folder picker `o.edit` with **New folder** and **Rename** (`mkdir) reply_mkdir ;;`, `rename) reply_rename ;;`), `ak_mkdir`, `ak_rename`, `ak_valid_name`, `ak_name_chars`, `ak_resolve`, `ak_is_fixed`, `AK_FIXED_DIRS`, `AK_NAME_MAX`, field `fixed` in the `dirs` answer; folder names up to 40 characters with a live counter (`AK.NAME_MAX`); icon `folder-new.svg`; 14 kit texts; `make-icon.py --badge`. Nothing of kit 1 was removed or renamed. |
+| 2.1 | kindle-devkit after 0.6.0 (unreleased) | Fixes only, no change of the API: `msg` fills `{1}`, `{2}` also in busybox ash 1.28 (firmware 5.12 and 5.13, for example Paperwhite 2 and 3, Voyage, Kindle 7), which printed the raw text before; new `ak_spawn CMD ARGS` starts a program detached from the caller's output; `app_open` starts the session watcher with it, so `launch.sh app` no longer keeps the caller's output open while the watcher runs. See [Background programs](#background-programs). |
 
 ## Files
 
@@ -124,13 +125,14 @@ Test and development variables: `AK_AUTOTEST` (see [Test hooks](#test-hooks)), `
 | `sys CMD ARGS` | runs a system tool, or `$KT_STUBS/CMD` if it exists. busybox ash runs its applets before `PATH`, so tests need this hook. |
 | `log TEXT` | one time-stamped line in `$AK_RUN_DIR/$AK_APP.log`; the log is emptied above 64 KB |
 | `run_limited SECONDS CMD` | runs CMD and kills it after SECONDS |
+| `ak_spawn CMD ARGS` | starts CMD with `setsid` in the background, stdin, stdout and stderr `/dev/null`, no other descriptor of the caller (kit 2.1), see [Background programs](#background-programs) |
 | `random_hex BYTES` | random hex digits from `/dev/urandom` |
 | `package_version` | version from `manifest.json`, e.g. `0.2.0` |
 | `rescan_library` | asks the Kindle to index `documents/` again |
 | `system_lang` | Kindle language from `/var/local/system/locale`, e.g. `de_DE` |
 | `resolve_lang CODE` | best language file: `de_AT`, else `de`, else `en` |
 | `lang` | language in use (setting `lang`, `auto` follows the Kindle) |
-| `msg KEY ARGS` | prints the text of KEY with `{1}`, `{2}` replaced; a key the app lacks comes from the kit's language file; falls back to English, then to KEY |
+| `msg KEY ARGS` | prints the text of KEY with `{1}`, `{2}` replaced (also in busybox ash 1.28 since kit 2.1); a key the app lacks comes from the kit's language file; falls back to English, then to KEY |
 | `languages` | one line per language file: code, flag, name |
 | `write_i18n_js` | all language files as `var AK_I18N = {...}`; the kit texts first, a key of the app wins |
 | `setting NAME DEFAULT` | raw value from the settings file (never sourced; BOM and CR removed) |
@@ -186,6 +188,22 @@ The kit uses the message key `setting_is_invalid_using_default` (placeholders `{
 6. Waits up to 15 seconds until the app is in front, because the scriptlet launcher shows the home screen as soon as the script ends.
 
 `app_watch` waits up to 20 seconds for the app to come to the front, then checks every 2 seconds. When another app is in front, after `AK_APP_MAX_SECONDS`, or when a newer session replaced its own, it stops its server and removes `session.js` only if it still belongs to its session.
+
+### Background programs
+
+A program that keeps running after the action ends (a watcher, a keeper) must start with `ak_spawn` (kit 2.1):
+
+```sh
+ak_spawn sh "$AK_LAUNCH" app-watch "$pid" "$port"                                   # right
+sys setsid sh "$AK_LAUNCH" app-watch "$pid" "$port" </dev/null >/dev/null 2>&1 &   # wrong
+```
+
+The library launcher of the jailbreak reads the output of a tile to the end (`sh -l tile.sh 2>&1 | fbink …`). A program that holds a copy of that output keeps the tile from finishing. busybox ash makes such copies in two ways:
+
+- A function in the background (`sys … &`) runs in a forked shell that waits for the program with a saved copy of the caller's stdout.
+- busybox 1.28 (firmware 5.12 and 5.13) saves a descriptor for every redirection without close-on-exec, also in the forked child: even `setsid prog </dev/null >/dev/null 2>&1 &` passes copies to `prog`. busybox 1.34 (firmware 5.16 and later) and 1.36 do not.
+
+`ak_spawn` forks a subshell that closes the descriptors 3 to 19, sets stdin, stdout and stderr to `/dev/null` and replaces itself with `setsid prog` (with `KT_STUBS`, the stand-in). `$!` is the PID of the program. bash shows neither trap, so the test needs busybox: `tests/run.sh` runs `launch.sh app` through a pipe with busybox ash if one is found (`BUSYBOX`, `busybox` on `PATH`, `/usr/lib/initcpio/busybox`; set `BUSYBOX` to a busybox 1.28 to check the second trap), and it checks that no package script starts `sys`, `msg`, `log` or `get` in the background.
 
 ## Server API (`server.sh`)
 

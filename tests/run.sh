@@ -353,6 +353,24 @@ printf 'lang=de\n' >"$R/settings.t"
 check "msg falls back to English for a missing key" '[ "$(AK_SETTINGS_FILE=$R/settings.t I18N_DIR=$R/i18n lib msg only_en)" = English ]'
 check "msg in German" '[ "$(AK_SETTINGS_FILE=$R/settings.t I18N_DIR=$R/i18n lib msg greet A B)" = "Hallo B und A" ]'
 check "msg falls back to the kit texts" '[ "$(AK_SETTINGS_FILE=$R/settings.t I18N_DIR=$R/i18n lib msg kit.save)" = Speichern ]'
+check "msg keeps characters of shell patterns in an argument" '[ "$(I18N_DIR=$R/i18n lib msg greet "a*b}%c" "[x]")" = "Hello a*b}%c and [x], a*b}%c" ]'
+# busybox ash 1.28 (Kindle firmware 5.12 and 5.13) misreads "{$i}" inside
+# ${var%%...}: msg printed "Kernel {1} is too old...*}3.0.35...". The
+# placeholder must be in a variable. With BUSYBOX=<busybox 1.28> (or any
+# busybox on PATH) msg also runs in that shell.
+# ak_spawn: the program gets no descriptor of the caller (busybox 1.28
+# passed saved copies even to "prog >/dev/null 2>&1 &").
+printf '#!/bin/sh\nexec sleep 3\n' >"$R/slow"; chmod 755 "$R/slow"
+printf '. "$PKG_DIR/lib.sh"\nf() { ak_spawn "%s"; }\nf >/dev/null 2>&1\nak_spawn "%s"\necho "$!" >"%s"\n' "$R/slow" "$R/slow" "$R/spawn.pid" >"$R/spawn.sh"
+BB=${BUSYBOX:-$(command -v busybox 2>/dev/null)}
+[ -n "$BB" ] || { [ -x /usr/lib/initcpio/busybox ] && BB=/usr/lib/initcpio/busybox; }
+T0=$(date +%s); ${BB:+"$BB"} sh "$R/spawn.sh" 2>&1 | cat >/dev/null; T1=$(date +%s)
+check "ak_spawn leaves the caller's output alone${BB:+ (busybox ash)} and \$! is the program" '[ $((T1 - T0)) -lt 2 ] && kill -0 "$(cat "$R/spawn.pid")" 2>/dev/null && ls -l /proc/"$(cat "$R/spawn.pid")"/fd 2>/dev/null | grep -q "1 -> /dev/null"'
+check "msg puts no {\$ inside a parameter expansion (busybox 1.28)" '! grep -nE "[%#][%#]?\"\{\\$|[%#]\*\"\{\\$" "$REPO/package/appkit/appkit.sh"'
+BB=${BUSYBOX:-$(command -v busybox 2>/dev/null)}
+if [ -n "$BB" ] && [ -x "$BB" ]; then
+    check "msg fills placeholders in busybox ash ($("$BB" 2>&1 | head -n 1 | cut -d" " -f2))" '[ "$(I18N_DIR=$R/i18n PKG_DIR=$PKG_DIR "$BB" sh -c ". \"\$PKG_DIR/lib.sh\"; msg greet 3.0.35-lab126 B")" = "Hello 3.0.35-lab126 and B, 3.0.35-lab126" ]'
+fi
 printf 'kit.save=Keep\n' >>"$R/i18n/en.txt"
 I18N_DIR=$R/i18n lib write_i18n_js >"$R/i18n.js"
 check "i18n.js has the kit texts, and a key of the app wins once" '[ "$(grep -o "\"kit.save\":\"[A-Za-z]*\"" "$R/i18n.js" | tr "\n" " ")" = "\"kit.save\":\"Speichern\" \"kit.save\":\"Keep\" " ] && grep -q "\"en\":{\"kit.cancel\":\"Cancel\"" "$R/i18n.js"'
@@ -1236,6 +1254,22 @@ kill "$NEW_PID" 2>/dev/null
 echo io.github.rorar.kindledevkit >"$STATE/active_app"
 AK_APP_MAX_SECONDS=2 AK_WATCH_WAIT=1 $L app-watch "$NEW_PID" "$(sed -n 's/.*"port": \([0-9]*\).*/\1/p' "$SESSION")" >/dev/null 2>&1
 check "the session ends after the time limit even in front" '[ ! -e "$SESSION" ]'
+# The library tile reads the output of "launch.sh app" to the end; the
+# session watcher runs on, so it must not hold that output (it did through
+# "sys setsid ... &": busybox ash keeps the caller's output in the shell it
+# forks for a function in the background).
+check "no shell function is started in the background in the kit and the package scripts" '! grep -nE "^[[:space:]]*(\[.*\] && )?(sys|msg|log|get) [^|]*&[[:space:]]*$" "$REPO"/package/*.sh "$REPO"/package/appkit/*.sh "$REPO"/package/app/*.sh'
+BB=${BUSYBOX:-$(command -v busybox 2>/dev/null)}
+[ -n "$BB" ] || { [ -x /usr/lib/initcpio/busybox ] && BB=/usr/lib/initcpio/busybox; }
+if [ -n "$BB" ] && [ -x "$BB" ]; then
+    rm -f "$R/piped"
+    ( AK_WATCH_WAIT=30 "$BB" sh "$PKG_DIR/launch.sh" app 2>&1 | cat >/dev/null; : >"$R/piped" ) &
+    n=0
+    while [ ! -e "$R/piped" ] && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
+    check "launch.sh app through a pipe ends while the session watcher runs (busybox ash)" '[ -e "$R/piped" ] && ps -eo args 2>/dev/null | grep -q "[l]aunch.sh app-watch"'
+    kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+    for _w in $(ps -eo pid,args 2>/dev/null | grep "[l]aunch.sh app-watch" | grep -F "$PKG_DIR" | awk "{print \$1}"); do kill "$_w" 2>/dev/null; done
+fi
 $L awake-off >/dev/null
 
 # ---------------------------------------------------------------- page and texts
