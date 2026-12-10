@@ -24,6 +24,25 @@ import matrix  # noqa: E402
 
 KEY = "pw4-5.18.1"
 
+# Two package bugs as known-quirks.tsv listed them while they were open. Both
+# are fixed (tools/build.sh packs without "./", msg of the app kit 2.1), so
+# the repository file no longer has them; the classification tests use them
+# as examples, added to the lines of the repository file.
+EXAMPLE_QUIRKS = (
+    "kpm022-dot-slash\tPACKAGE-KNOWN\tkpkg\tkpm~^0\\.2\\.2$\t^kpkg from tools/build\\.sh installs with KPM\t"
+    "example: KPM 0.2.2 cannot read archive members named ./manifest.json\n"
+    "msg-param-busybox-128\tPACKAGE-KNOWN\tts_oldkernel\tbusybox~v1\\.28\\.\t^the message names the kernel \\(no \\{1\\} left\\)\t"
+    "example: msg does not replace {1} with busybox 1.28\n")
+
+
+def load_example_quirks():
+    path = Path(TMP.name) / "quirks.tsv"
+    path.write_text(classify.QUIRKS_TSV.read_text().rstrip("\n") + "\n" + EXAMPLE_QUIRKS)
+    return classify.load_quirks(path)
+
+
+QUIRKS = load_example_quirks()
+
 
 def make_row(base, summary=None, checks=None, facts="kpm=0.2.2\nbusybox=BusyBox v1.34.1 (2023) multi-call binary.\n",
              setup_log="setup: done\n", setup_files=None, run="run", scen_logs=None):
@@ -78,7 +97,7 @@ class Quirks(unittest.TestCase):
 
 class Classify(unittest.TestCase):
     def c(self, d, repo="kindle-tailscale"):
-        return classify.classify(d, KEY, repo)
+        return classify.classify(d, KEY, repo, quirks=QUIRKS)
 
     def test_pass(self):
         d = make_row(TMP.name, [f"{KEY} env PASS 7s"], {"env": [(True, "KPM present (jailbreak)")]})
@@ -212,7 +231,7 @@ class Classify(unittest.TestCase):
         (d / "run" / "other-1.0").mkdir()
         (d / "run" / "other-1.0" / "facts.txt").write_text("kpm=0.2.4\n")
         self.assertEqual(self.c(d)["class"], "KNOWN")
-        other = classify.classify(d, "other-1.0", "kindle-tailscale")
+        other = classify.classify(d, "other-1.0", "kindle-tailscale", quirks=QUIRKS)
         self.assertEqual((other["class"], other["failed"], other["fixed"]), ("PASS", [], []))
 
     def test_colour_codes_are_ignored(self):

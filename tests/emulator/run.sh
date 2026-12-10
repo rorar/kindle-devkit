@@ -59,20 +59,16 @@ prepare_packages() {
     mkdir -p "$WORK"
     DK_KPKG=$(build_tree "$REPO" "$WORK/dk") || { echo "build failed, see $WORK/dk.build.log" >&2; return 1; }
     DK_VER=$(manifest_version "$WORK/dk/package/manifest.json")
-    repack "$DK_KPKG" "$WORK/dk-repacked.kpkg" || return 1
     make_repo "$WORK/repos/dk-built" t-dk-built "$DK_KPKG"
-    make_repo "$WORK/repos/dk-repacked" t-dk-repacked "$WORK/dk-repacked.kpkg"
     local rev dirty=""
     rev=$(git -C "$REPO" rev-parse --short HEAD)
     [ -n "$(git -C "$REPO" status --porcelain)" ] && dirty=" + uncommitted changes"
     say "built kindle-devkit $DK_VER from the working tree ($rev$dirty)"
 }
 
-# dk_repo: KPM 0.2.3 and newer read the package as tools/build.sh packs it;
-# KPM 0.2.2 gets the same files without "./" (scenario kpkg tests the original).
-dk_repo() {
-    if [ -n "$GUEST_KPM" ] && version_ge "$GUEST_KPM" 0.2.3; then echo dk-built; else echo dk-repacked; fi
-}
+# dk_repo: the repository the scenarios install from: the package exactly
+# as tools/build.sh packs it (members without "./", which KPM 0.2.2 needs).
+dk_repo() { echo dk-built; }
 
 app_code() {
     local port=$1 path=$2

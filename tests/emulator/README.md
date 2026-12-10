@@ -63,9 +63,9 @@ The two default instances are Paperwhite 4 with firmware 5.18.1:
 | `pw4-5.18.1-jb260` | jb.sh 2.6.0, run over SSH in the booted system (umask 022), with its own reboot | 0.2.4 (reads `./manifest.json`) |
 | `pw4-5.18.1` | the emulator's `--jbsh` (jb.sh 2.2.1), before the framework starts | 0.2.2 |
 
-The scenario `kpkg` installs the package exactly as `tools/build.sh` packs it.
-KPM 0.2.2 cannot read archive members named `./manifest.json`; for the other
-scenarios on that instance the runner packs the same files without `./`.
+All scenarios install the package exactly as `tools/build.sh` packs it. KPM
+0.2.2 cannot read archive members named `./manifest.json`, so the build names
+them without `./`; the scenario `kpkg` on `pw4-5.18.1` checks that.
 
 The guest network is QEMU user mode with `restrict=on`: the guest reaches no
 Internet and no LAN.

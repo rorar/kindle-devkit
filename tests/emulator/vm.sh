@@ -75,6 +75,7 @@ free_port() {
 # two runs never boot the same disk at once. The emulator does not allow
 # dots in names: the instance of "pw4-5.18.1" is "pw4-5_18_1".
 vm_use() {
+    # shellcheck disable=SC2034 # VM_ROW is read by run.sh
     VM_ROW=$1
     VM_NAME=${1//./_}
     VM_MDIR=$EINK_DIR/machines/$VM_NAME

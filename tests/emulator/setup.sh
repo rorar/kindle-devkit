@@ -246,7 +246,8 @@ main() {
     PATH=$KINDLE_EMU_CACHE/bin:$PATH
     [ "${1:-}" = --tools ] && { say "tools ready in $EINK_DIR"; exit 0; }
     local m
-    for m in ${*:-$DEFAULT_MACHINES}; do create_machine "$m"; done
+    [ $# -gt 0 ] || set -- $DEFAULT_MACHINES
+    for m in "$@"; do create_machine "$m"; done
     say "done; logs in $LOG_DIR"
 }
 

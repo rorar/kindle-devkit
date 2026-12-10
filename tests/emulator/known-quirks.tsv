@@ -19,7 +19,3 @@ qemu-killed	INFRA	infra	-	SIGKILL	QEMU was killed (memory cap or OOM)
 boot-timeout	INFRA	infra	-	boot did not reach the framework	boot did not reach the framework in time
 instance-busy	INFRA	infra	-	instance missing or busy	the instance is missing or another run uses it
 jailbreak-incomplete	UNSUPPORTED	env	-	\(jailbreak\)$	jb.sh did not give KPM and an executable /mnt/us in the emulator
-kpm022-dot-slash	PACKAGE-KNOWN	kpkg	kpm~^0\.2\.2$	^kpkg from tools/build\.sh installs with KPM	KPM 0.2.2 cannot read archive members named ./manifest.json; KPM 0.2.3 and newer can
-launcher-pipe-held	PACKAGE-KNOWN	ts_launcher	-	^mode=auto: the launcher's run of kts-start\.sh still runs	the DNS keeper keeps the launcher's pipe open in TUN mode
-launcher-app-fbink	PACKAGE-KNOWN	dk_launcher	-	^kdev-app\.sh: the launcher's run still runs	app-watch keeps the launcher's fbink reader alive
-msg-param-busybox-128	PACKAGE-KNOWN	ts_oldkernel	busybox~v1\.28\.	^the message names the kernel \(no \{1\} left\)	appkit msg() does not replace {1} with busybox 1.28
