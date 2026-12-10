@@ -278,7 +278,7 @@ function poll() {
 - `AK.offline()` returns `false` while the loading screen shows and `lostAfter` (default 10 s) has not passed: the app tries again and shows no error. It returns `true` after `lostAfter` without any answer, or at once when the server stops answering after it had answered.
 - `onLost` runs when `lostAfter` passes while still loading, also when a request hangs and never returns.
 
-The icon `app/waf/icons/app.png` is 240 x 240 px. kindle-devkit 0.4.0 uses the same image as in the `# Icon:` line of the library entry, and `tests/run.sh` checks that both are the same image. [`tools/make-icon.py`](#icon) makes both from one symbol: the square icon without text for the loading screen, and a portrait tile with the name for the library.
+The icon `app/waf/icons/app.png` is 240 x 240 px. Since 0.5.0, kindle-devkit makes it and the portrait tile in the `# Icon:` line of the library entry from one symbol, `tools/icons/kindle-devkit.svg`, and `tests/run.sh` checks that a new run of `make-icon.py` gives the same bytes as the committed files. [`tools/make-icon.py`](#icon) makes both from one symbol: the square icon without text for the loading screen, and a portrait tile with the name for the library.
 
 ### Styles (`appkit.css`)
 

@@ -1,9 +1,17 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-10
 
 ### Added
 
+- App: **Reset** button (circular arrow of the kit, top right next to the power button). It asks once, with the buttons low on the screen, away from the button: keep-awake ends, the light goes back, `settings.txt` is made new from `settings.default` keeping only `lang`, the remembered state and the autostart job are removed, the quick actions leave the library. `launch.sh reset`, app server action `reset`, `kdev reset [-y]` (asks "Really? [y/N]" unless `-y`).
+- Setting `remember` (`off`, `on`; default `off`) and app row **Remember after restart**. With `on`, every change of keep-awake and of the user's light level writes `/mnt/us/kindle-devkit/state.txt` (`awake=inf|until EPOCH|off`, `awake_label`, `light_user`; written to a file per process, then renamed). `on` also writes the upstart job `/etc/upstart/kindle-devkit.conf` through the kit's autostart; `off` removes job and file. A job that cannot be written leaves `remember` off (app: 500 `autostart`).
+- `launch.sh boot-restore`, run detached by the job once per boot: kill switch `NO_AUTOSTART` first; removes the job if `remember` is off by now; waits at most 120 s for powerd (`KDEV_BOOT_WAIT`); puts the light back to `light_user`; brings back "infinite", and a timed mode only if its end still lies ahead (same end, never extended, not if more than 24 h ahead). The battery guard applies. Each step is logged.
+- **Restart** and **Shut down** keep the remembered state, so the mode comes back after the start; the confirmation says so when `remember` is on.
+- Quick actions to choose: setting `quick_actions` (`off`, `on` or a comma list of `awake-1h`, `awake-4h`, `awake-inf`, `awake-off`, `refresh`, `ui-restart`), app row **Quick Actions** with the kit's quick dialog, app server action `quick?v=`, `launch.sh quick`, `kdev quick`. Only the app entry and the chosen entries are in the library; the library is scanned again after a change.
+- `launch.sh remember on|off|status`, `kdev remember`; `status` prints `remember`, `autostart`, `no_autostart` and `quick_actions`; the app status has the same fields.
+- Library tile "Devkit" from `tools/make-icon.py` and the symbol `tools/icons/kindle-devkit.svg` (terminal window): portrait 477 x 729 with the name in a serif font, like the Jobman entry. One word in one line: the library draws its check mark and menu dots over the lower part of a tile, and the second line of "Kindle Devkit" ran under them. The loading screen shows the square icon of the same symbol.
+- Tests: remember and boot-restore (infinite, timed ahead, timed over, more than 24 h ahead, damaged file, battery guard, powerd late and missing, kill switch, `remember=off` by hand, power reboot keeps the state), install and uninstall with the job, the upgrade from 0.4.0, quick actions and reset in `launch.sh`, server and `kdev`, the icon files against a new run of `make-icon.py`.
 - App kit: autostart. `ak_autostart_on RUN_ACTION` writes the upstart job `/etc/upstart/<app>.conf` (`start on framework_ready`, no `respawn`, runs `launch.sh RUN_ACTION` detached). It does nothing if the kill switch `/mnt/us/<app>/NO_AUTOSTART` exists or the package is gone. The root file system is writable only for the write; a trap sets it back to read-only also on exit, HUP, INT and TERM. The job is read back and removed again if it is not exactly the text. Also `ak_autostart_off`, `ak_autostart_enabled`, `ak_autostart_allowed`, `ak_remove_upstart_job`, `ak_autostart_job_text`, `mntroot_rw`, `mntroot_ro`. For kindle-tailscale's values the job is byte for byte the job that kindle-tailscale writes today (test fixture `tests/fixtures/kts-autostart.conf`).
 - App kit: quick actions. `AK_QUICK_ACTIONS`, the setting `quick_actions` (`on`, `off` or a comma list, checked by the kit), `ak_quick_selected`, `ak_quick_valid`, and `install_scriptlets PREFIX LIST`: the app entry `PREFIXapp.sh` always, the chosen quick actions, the others removed with their `.sdr` folders. In the page `AK.quickDialog(list, labels, selected, onSave)`, a checkbox list.
 - App kit: folder picker. `ak_list_dirs PATH` lists the subfolders below `/mnt/us` as JSON (no `..`, no hidden folders, no symbolic links out of `/mnt/us`, at most 200, sorted). The server helper `reply_dirs` answers it for an app with one line `dirs) reply_dirs ;;`. In the page `AK.folderPicker(start, onPick)`: path, one level up, a list that scrolls with the finger, choose this folder.
@@ -16,6 +24,9 @@
 
 ### Changed
 
+- A new install puts only the app entry into the library (`quick_actions=off`). An update from 0.4.0 keeps the two entries it had: `quick_actions=awake-4h,awake-off` is written once into the settings, and `kdev-awake-on.sh` becomes `kdev-awake-4h.sh` ("Dev: keep awake 4 h").
+- The package writes to `/etc` only with `remember=on`, and only the job `/etc/upstart/kindle-devkit.conf`. A full uninstall removes it and `state.txt`; an update keeps both. `install.sh` writes the job again if `remember` is on and it is missing or has an older text.
+- `launch.sh`: the start of a mode is the function `awake_start UNTIL LABEL`, shared by `awake-on` and `boot-restore`.
 - `install_scriptlets PREFIX` without a list works as before.
 - `docs/appkit.md`: sections Autostart, Quick actions, Icon, Folder picker, Hex parameters; the kit texts; the steps for kindle-tailscale.
 

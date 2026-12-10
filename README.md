@@ -11,14 +11,14 @@ Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ 
 | Teil | Wo | Aufgabe |
 | --- | --- | --- |
 | KPM-Paket `kindle-devkit` | `package/` | Wach-Modus auf dem Kindle: kein Bildschirmschoner, kein Ruhezustand |
-| App „Kindle Devkit“ | Bibliothek | Status und Bedienung des Wach-Modus, Akku-Schutz, Licht, Sprache, Ein/Aus-Menü |
-| Quick Actions | Bibliothek | **Dev: keep awake on (4 h)** und **Dev: keep awake off** |
-| `kdev` | `host/kdev` | Steuerung vom Computer per SSH: Wach-Modus, Status, Ein/Aus, Screenshot, Dateien kopieren, KPM-Pakete installieren, Bibliothek neu einlesen, Logs |
+| App „Kindle Devkit“ | Bibliothek | Status und Bedienung des Wach-Modus, Akku-Schutz, Licht, Merken nach Neustart, Quick Actions, Sprache, Zurücksetzen, Ein/Aus-Menü |
+| Quick Actions | Bibliothek | wählbare Einzeleinträge: wach 1 h, 4 h, unendlich, aus, Bildschirm auffrischen, Oberfläche neu starten (Standard: keine) |
+| `kdev` | `host/kdev` | Steuerung vom Computer per SSH: Wach-Modus, Status, Merken, Quick Actions, Zurücksetzen, Ein/Aus, Screenshot, Dateien kopieren, KPM-Pakete installieren, Bibliothek neu einlesen, Logs |
 | App-Baukasten | `package/appkit/` | gemeinsamer Teil für Kindle-Apps, siehe [docs/appkit.md](docs/appkit.md) |
 
 ## Die App „Kindle Devkit“
 
-Öffne in der Bibliothek den Eintrag **Kindle Devkit**.
+Öffne in der Bibliothek den Eintrag **Kindle Devkit** (Kachel mit Terminal-Symbol und „Devkit“ darunter).
 
 - **Status:** Wach-Modus an oder aus mit Symbol, verbleibende Zeit und Ende („Noch 3 h 12 min · bis 19:16“) oder „Unendlich“, Akku in Prozent, ob er lädt, WLAN-Adresse, ob der SSH-Server von Jobman läuft und auf welchem Port. Nach dem Ende steht dort, warum der Modus endete: Zeit abgelaufen, Akku-Schutz oder von Hand.
 - **Wach halten:** 15 min, 1 h, 4 h, 8 h, 24 h oder „Unendlich“. Der gewählte Knopf ist schwarz.
@@ -28,13 +28,51 @@ Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ 
 - **Akku-Schutz:** Aus, 10, 15, 20 oder 30 %. Unter dieser Grenze endet jeder Wach-Modus, auch „Unendlich“, aber nur, wenn kein Ladegerät angeschlossen ist. Ist der Akku schon zu schwach, lehnt der Kindle den Wach-Modus ab. Standard: 15 %.
 - **Licht im Wach-Modus:** „Wie bisher“, „Aus“ oder eine Stufe (4, 8, 12; in den Einstellungen 1 bis 24). Gilt ab dem Start des Wach-Modus; ändert sich die Einstellung während des Wach-Modus, gilt sie sofort. Endet der Wach-Modus, kommt die Helligkeit von vorher zurück. Siehe [Licht](#licht).
 - **Dimmen ohne Berührung:** Aus, 1, 5 oder 15 min. Nach dieser Zeit ohne Berührung geht das Licht auf die Stufe **Dimmen auf** (Standard: aus); die nächste Berührung holt es zurück.
+- **Nach Neustart merken:** Aus oder An. Bei An kommen Wach-Modus und Licht nach einem Neustart des Kindle zurück, siehe [Nach Neustart merken](#nach-neustart-merken). Standard: Aus.
+- **Quick Actions:** **Wählen …** öffnet eine Liste mit Häkchen: wach 1 h, wach 4 h, wach unendlich, Wach-Modus aus, Bildschirm auffrischen, Oberfläche neu starten. Jede gewählte Aktion erscheint als eigener Eintrag in der Bibliothek und läuft mit einem Tippen, ohne App. Die Zeile nennt die gewählten Aktionen. Standard: keine, nur die App.
 - **Sprache:** Deutsch oder Englisch, Standard wie der Kindle.
 - **Über** (unten): inoffizieller Hinweis, Marken, MIT-Lizenz und Version.
+- **Zurücksetzen** (Knopf mit dem Pfeil im Kreis oben rechts, links vom Ein/Aus-Knopf): siehe [Zurücksetzen](#zurücksetzen).
 - **Ein/Aus** (Knopf mit dem Ein/Aus-Symbol oben rechts): siehe [Ein/Aus](#einaus).
 
 Beim Öffnen zeigt die App das App-Symbol mit drei wachsenden Punkten, bis der Kindle den ersten Status liefert. „Keine Verbindung“ erscheint erst, wenn nach 10 Sekunden keine Antwort kam oder der Server später nicht mehr antwortet. Die Seite folgt beim Wischen dem Finger; ein Knopf löst erst beim Loslassen aus und nur, wenn der Finger nicht gewischt hat.
 
-Der Wach-Modus läuft unabhängig von der App weiter, auch wenn du sie schließt. „Unendlich“ endet nur durch **Ausschalten**, den Akku-Schutz oder einen Neustart des Kindle. Jeder Neustart beendet den Wach-Modus.
+Der Wach-Modus läuft unabhängig von der App weiter, auch wenn du sie schließt. „Unendlich“ endet nur durch **Ausschalten**, den Akku-Schutz oder einen Neustart des Kindle. Ein Neustart beendet den Wach-Modus, außer **Nach Neustart merken** ist an.
+
+### Zurücksetzen
+
+Der Knopf mit dem Pfeil im Kreis fragt einmal nach und nennt die Folgen; die Knöpfe zum Bestätigen liegen unten, weit weg vom Knopf oben. Dann:
+
+- endet der Wach-Modus, und das Licht geht auf die Stufe von vorher zurück,
+- entsteht `settings.txt` neu aus `settings.default`; nur die Sprache bleibt,
+- verschwinden der gemerkte Zustand (`state.txt`) und der Autostart-Job,
+- verschwinden die Quick Actions aus der Bibliothek; die App bleibt.
+
+Der Notschalter `NO_AUTOSTART` bleibt, wenn du ihn angelegt hast. Vom Computer: `kdev reset` (fragt „Really? [y/N]“, `-y` ohne Frage).
+
+### Nach Neustart merken
+
+Ist **Nach Neustart merken** an (`remember=on`), schreibt kindle-devkit bei jeder Änderung von Wach-Modus und Licht die Datei `/mnt/us/kindle-devkit/state.txt`:
+
+```
+awake=inf               # oder: until 1765400000 (Ende in Epoch-Sekunden), oder: off
+awake_label=inf         # was gewählt war, für die App
+light_user=15           # deine Helligkeit, wenn kindle-devkit das Licht verändert hat
+```
+
+Die Datei entsteht erst als eigene Datei und wird dann umbenannt; sie ist nie halb geschrieben. Die Dimm-Einstellungen stehen ohnehin in `settings.txt`.
+
+Dazu legt kindle-devkit den upstart-Job `/etc/upstart/kindle-devkit.conf` an. Er läuft einmal je Start, wenn die Kindle-Oberfläche bereit ist (`framework_ready`), und startet `launch.sh boot-restore` im Hintergrund, damit er den Start nicht aufhält. `boot-restore`:
+
+1. tut nichts, wenn die Datei `/mnt/us/kindle-devkit/NO_AUTOSTART` existiert (Notschalter, über USB anlegbar),
+2. entfernt Job und `state.txt`, wenn `remember` inzwischen `off` ist,
+3. wartet höchstens 120 Sekunden, bis `powerd` antwortet,
+4. setzt das Licht auf `light_user` zurück,
+5. schaltet „Unendlich“ wieder ein. Ein Wach-Modus mit Ende läuft nur weiter, wenn das Ende noch in der Zukunft liegt, und endet zur selben Zeit wie vorher; er wird nie verlängert. Liegt das Ende mehr als 24 Stunden in der Zukunft (falsche Uhr), bleibt er aus. Der Akku-Schutz gilt auch hier.
+
+Läuft der Wach-Modus wieder, setzt er das Licht des Wach-Modus (`light_awake`) wie bei jedem Start. Jeder Schritt steht im Log `/tmp/kindle-devkit/kindle-devkit.log`.
+
+**Neustart** und **Ausschalten** im Ein/Aus-Menü beenden den Wach-Modus vorher wie bisher, lassen den gemerkten Zustand aber stehen: Nach dem Start kommt er zurück. Bei **Aus** entfernt kindle-devkit Job und `state.txt` sofort.
 
 ### Ein/Aus
 
@@ -59,6 +97,8 @@ So macht es der Kindle (Paperwhite 4, Firmware 5.18.1):
 | Neustart | die powerd-Eigenschaft `deviceRestart` (so startet das Update-Programm des Kindle neu, `ota-update.conf`); hat nach 30 Sekunden kein Herunterfahren begonnen, `reboot` |
 | Ausschalten | `poweroff` ohne `-f`: upstart führt `shutdown -h -P now` aus |
 
+Mit **Nach Neustart merken** nennt die Rückfrage zusätzlich, dass Wach-Modus und Licht nach dem Start zurückkommen.
+
 Neustart und Ausschalten laufen damit über den upstart-Job `shutdown` des Kindle: Er zeigt das Bild zum Herunterfahren, beendet die Dienste, schreibt die Dateisysteme fertig und endet mit `reboot -f` oder `poweroff -f` (wie beim Abschalten mit leerem Akku).
 
 ## Einrichten
@@ -79,7 +119,9 @@ Neustart und Ausschalten laufen damit über den upstart-Job `shutdown` des Kindl
 
 Optional: Lege `host/kdev` in deinen `PATH`, zum Beispiel mit `ln -s "$PWD/host/kdev" ~/.local/bin/kdev`.
 
-Ein Update mit `kdev install-devkit` unterbricht einen laufenden Wach-Modus nicht.
+Ein Update mit `kdev install-devkit` unterbricht einen laufenden Wach-Modus nicht. Der Autostart-Job und `state.txt` bleiben bei einem Update erhalten.
+
+Quick Actions beim Update von 0.4.0: Bis 0.4.0 standen immer **Dev: keep awake on (4 h)** und **Dev: keep awake off** in der Bibliothek. Ein Update von 0.4.0 behält genau diese beiden (`quick_actions=awake-4h,awake-off`; der Eintrag heißt jetzt **Dev: keep awake 4 h**). Eine neue Installation legt nur die App an.
 
 ## Benutzen vom Computer
 
@@ -99,12 +141,16 @@ kdev power refresh         # Bildschirm einmal voll auffrischen
 kdev power ui              # Oberfläche neu starten (fragt, wenn sie läuft)
 kdev power reboot          # Kindle neu starten (fragt „Really? [y/N]“)
 kdev power poweroff -y     # Kindle ausschalten, ohne zu fragen
+kdev remember on            # Wach-Modus und Licht nach einem Neustart zurückholen
+kdev remember               # Einstellung, Job und gemerkter Zustand
+kdev quick awake-4h,awake-off  # diese Quick Actions in die Bibliothek (off, on oder Liste)
+kdev reset                  # alles auf Anfang, Sprache bleibt (fragt „Really? [y/N]“)
 kdev help                   # alle Befehle
 ```
 
-`kdev status` gibt eine Zeile `name=wert` pro Angabe aus, zum Beispiel `awake=on`, `awake_mode=timed` oder `infinite`, `awake_left_min=95` oder `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. Nach dem Ende eines Wach-Modus steht dort `awake_ended=time`, `battery` oder `off`. Zum Licht: `light=15`, `light_max=24`, `light_user=15` (die gemerkte Stufe, nur wenn kindle-devkit das Licht verändert hat), `light_dimmed=true` oder `false`, `light_awake`, `light_dim_after`, `light_dim` und `touch_detect=true` (der Kindle meldet Berührungen).
+`kdev status` gibt eine Zeile `name=wert` pro Angabe aus, zum Beispiel `awake=on`, `awake_mode=timed` oder `infinite`, `awake_left_min=95` oder `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. Nach dem Ende eines Wach-Modus steht dort `awake_ended=time`, `battery` oder `off`. Zum Licht: `light=15`, `light_max=24`, `light_user=15` (die gemerkte Stufe, nur wenn kindle-devkit das Licht verändert hat), `light_dimmed=true` oder `false`, `light_awake`, `light_dim_after`, `light_dim` und `touch_detect=true` (der Kindle meldet Berührungen). Am Ende: `remember=on` oder `off`, `autostart=on` oder `off` (der Job existiert), `no_autostart=true` (nur, wenn der Notschalter existiert) und `quick_actions=awake-4h,awake-off` (die Einträge in der Bibliothek).
 
-Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff` und `status`.
+Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff`, `remember on`, `remember off`, `remember status`, `quick LIST`, `reset` und `status`.
 
 ## Einstellungen
 
@@ -117,8 +163,10 @@ Die App ändert die Einstellungen selbst. Du kannst sie auch in `/mnt/us/kindle-
 | `light_awake` | `keep` (wie bisher), `off`, `1` bis `24` | `keep` |
 | `light_dim_after` | `off`, `1`, `5`, `15` (Minuten) | `off` |
 | `light_dim` | `0` (aus) bis `24` | `0` |
+| `remember` | `off`, `on` (Wach-Modus und Licht nach Neustart zurück) | `off` |
+| `quick_actions` | `off`, `on` (alle) oder eine Liste mit Kommas aus `awake-1h`, `awake-4h`, `awake-inf`, `awake-off`, `refresh`, `ui-restart` | `off` |
 
-Ungültige Werte gelten als Standard. Beim Deinstallieren bleibt die Datei erhalten.
+Ungültige Werte gelten als Standard. Beim Deinstallieren bleibt die Datei erhalten. `remember` und `quick_actions` ändern Job und Bibliothek, wenn du sie in der App, mit `kdev` oder `kpm launch kindle-devkit remember|quick` änderst; von Hand in der Datei geändert gelten sie ab der nächsten Installation (`remember=off` auch beim nächsten Start).
 
 ## Was das Paket auf dem Kindle anlegt
 
@@ -126,11 +174,13 @@ Ungültige Werte gelten als Standard. Beim Deinstallieren bleibt die Datei erhal
 | --- | --- |
 | `/mnt/us/kmc/kpm/packages/kindle-devkit/` | das Paket (KPM) |
 | `/mnt/us/kindle-devkit/settings.txt` | Einstellungen |
-| `/mnt/us/documents/kdev-*.sh` | die Einträge in der Bibliothek |
+| `/mnt/us/kindle-devkit/state.txt` | gemerkter Zustand, nur bei `remember=on` |
+| `/etc/upstart/kindle-devkit.conf` | Autostart-Job für `boot-restore`, nur bei `remember=on` |
+| `/mnt/us/documents/kdev-*.sh` | die Einträge in der Bibliothek: `kdev-app.sh` und die gewählten Quick Actions |
 | `/var/local/mesquite/kindle-devkit/` und ein Eintrag in `/var/local/appreg.db` | die App-Seite und ihre Anmeldung beim Kindle (wie bei jeder Kindle-Web-App) |
 | `/tmp/kindle-devkit/` | Wach-Modus, gemerkte Lichtstufe, Log, App-Sitzung; weg nach jedem Neustart |
 
-Das Paket schreibt nichts ins Root-Dateisystem und nichts nach `/etc`. Beim Deinstallieren endet der Wach-Modus, das Licht kommt auf die Stufe von vorher zurück, und App und Bibliothekseinträge verschwinden.
+Ins Root-Dateisystem und nach `/etc` schreibt das Paket nur eine Datei, und nur bei `remember=on`: den Job `/etc/upstart/kindle-devkit.conf`. Dafür macht es das Root-Dateisystem kurz beschreibbar (`mntroot rw`) und gleich wieder schreibgeschützt, liest den Job zurück und entfernt ihn wieder, wenn er nicht stimmt. `remember=off`, **Zurücksetzen** und das Deinstallieren entfernen den Job; ein Update behält ihn. Notschalter: die Datei `/mnt/us/kindle-devkit/NO_AUTOSTART` (über USB anlegbar); dann tut der Job nichts. Beim Deinstallieren endet der Wach-Modus, das Licht kommt auf die Stufe von vorher zurück, und App, Bibliothekseinträge, Job und `state.txt` verschwinden.
 
 ## Licht
 
@@ -171,6 +221,7 @@ Laufende Programme wie Tailscale laufen dabei weiter.
 - Der Wach-Modus nutzt die Eigenschaft `preventScreenSaver` des Kindle-Dienstes `powerd`. Getestet auf einem Paperwhite 4 mit Firmware 5.18.1.
 - Die Berührung, die gedimmtes Licht zurückholt, wirkt auch auf dem Bildschirm, zum Beispiel auf einen Knopf der App.
 - **Neustart** und **Ausschalten** sind am Code des Kindle (upstart, powerd) und mit Stand-ins in den Tests geprüft, aber nicht auf dem Gerät ausgelöst worden. **Oberfläche neu starten** und **Bildschirm auffrischen** sind auf einem Paperwhite 4 geprüft.
+- `boot-restore` ist auf einem Paperwhite 4 ohne echten Neustart geprüft: Wächter beendet, Zustand in `/tmp` gelöscht, dann `launch.sh boot-restore`. Dass upstart den Job beim Start ausführt, ist mit dem Kit-Test des Job-Skripts geprüft.
 - Die Erkennung von Berührungen ist nur auf dem Paperwhite 4 geprüft. Andere Kindle-Modelle haben andere Touch-Controller; ihre Namen sind geraten (`cyttsp`, `zforce`, `elan`, `goodix`).
 
 ## Tests
@@ -178,7 +229,7 @@ Laufende Programme wie Tailscale laufen dabei weiter.
 ```sh
 sh tests/run.sh             # Gerätelogik, App-Server, Sitzung, Texte; auch auf dem Kindle lauffähig
 sh tests/check-i18n.sh      # Sprachdateien vollständig
-node tests/kit-web.js package/appkit/web/appkit.js   # Touch und Ladebildschirm des Baukastens
+node tests/kit-web.js package/appkit/web/appkit.js package/app/waf/app.js package/app/waf/index.html   # Touch und Ladebildschirm des Baukastens, Knöpfe der App
 shellcheck host/kdev tools/build.sh
 shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/scriptlets/*.sh tests/*.sh
 ```

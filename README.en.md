@@ -11,14 +11,14 @@ Development helper for a jailbroken Kindle. The app "Kindle Devkit" keeps the Ki
 | Part | Where | Purpose |
 | --- | --- | --- |
 | KPM package `kindle-devkit` | `package/` | keep-awake mode on the Kindle: no screen saver, no sleep |
-| App "Kindle Devkit" | library | status and control of the keep-awake mode, battery guard, light, language, power menu |
-| Quick actions | library | **Dev: keep awake on (4 h)** and **Dev: keep awake off** |
-| `kdev` | `host/kdev` | control over SSH from your computer: keep-awake, status, power, screenshot, copy files, install KPM packages, rescan the library, logs |
+| App "Kindle Devkit" | library | status and control of the keep-awake mode, battery guard, light, remember after restart, quick actions, language, reset, power menu |
+| Quick actions | library | single entries to choose: awake 1 h, 4 h, infinite, off, refresh screen, restart user interface (default: none) |
+| `kdev` | `host/kdev` | control over SSH from your computer: keep-awake, status, remember, quick actions, reset, power, screenshot, copy files, install KPM packages, rescan the library, logs |
 | App kit | `package/appkit/` | shared part for Kindle apps, see [docs/appkit.md](docs/appkit.md) |
 
 ## The app "Kindle Devkit"
 
-Open the entry **Kindle Devkit** in the library.
+Open the entry **Kindle Devkit** in the library (a tile with a terminal symbol and "Devkit" below it).
 
 - **Status:** keep-awake on or off with an icon, time left and end ("3 h 12 min left · until 19:16") or "Infinite", battery in percent, whether it charges, Wi-Fi address, whether the SSH server of Jobman runs and on which port. After the end it says why the mode ended: time was up, battery guard, or by hand.
 - **Keep awake:** 15 min, 1 h, 4 h, 8 h, 24 h or "Infinite". The chosen button is black.
@@ -28,13 +28,51 @@ Open the entry **Kindle Devkit** in the library.
 - **Battery guard:** Off, 10, 15, 20 or 30 %. Below this level every mode ends, also "Infinite", but only when no charger is connected. If the battery is already too low, the Kindle refuses the mode. Default: 15 %.
 - **Light while awake:** "Unchanged", "Off" or a level (4, 8, 12; 1 to 24 in the settings file). Applied when keep-awake starts; a change during keep-awake applies at once. When keep-awake ends, the level from before comes back. See [Light](#light).
 - **Dim when not touched:** Off, 1, 5 or 15 min. After this time without a touch, the light goes to the level **Dim to** (default: off); the next touch brings it back.
+- **Remember after restart:** Off or On. With On, keep-awake and the light come back after a restart of the Kindle, see [Remember after restart](#remember-after-restart). Default: Off.
+- **Quick Actions:** **Choose …** opens a list with check boxes: keep awake 1 h, keep awake 4 h, keep awake infinite, keep awake off, refresh screen, restart user interface. Each chosen action becomes its own entry in the library and runs with one tap, without the app. The row names the chosen actions. Default: none, only the app.
 - **Language:** German or English, by default like the Kindle.
 - **Info** (at the foot): unofficial note, trademarks, MIT license and version.
+- **Reset** (button with the circular arrow, top right, left of the power button): see [Reset](#reset).
 - **Power** (button with the power symbol, top right): see [Power](#power).
 
 When the app opens, it shows the app icon with three growing dots until the Kindle sends the first status. "No connection" shows only when no answer came within 10 seconds, or when the server stops answering later. The page follows the finger when you swipe; a button acts only when the finger lifts, and only if the finger did not swipe.
 
-Keep-awake runs on without the app, also after you close it. "Infinite" ends only with **Turn off**, the battery guard or a restart of the Kindle. Every restart ends keep-awake.
+Keep-awake runs on without the app, also after you close it. "Infinite" ends only with **Turn off**, the battery guard or a restart of the Kindle. A restart ends keep-awake, unless **Remember after restart** is on.
+
+### Reset
+
+The button with the circular arrow asks once and names what happens; the confirm buttons sit low on the screen, far from the button at the top. Then:
+
+- keep-awake ends, and the light goes back to the level from before,
+- `settings.txt` is made new from `settings.default`; only the language stays,
+- the remembered state (`state.txt`) and the autostart job are removed,
+- the quick actions leave the library; the app stays.
+
+The kill switch `NO_AUTOSTART` stays if you created it. From the computer: `kdev reset` (asks "Really? [y/N]", `-y` without asking).
+
+### Remember after restart
+
+With **Remember after restart** on (`remember=on`), kindle-devkit writes the file `/mnt/us/kindle-devkit/state.txt` on every change of keep-awake and the light:
+
+```
+awake=inf               # or: until 1765400000 (end in epoch seconds), or: off
+awake_label=inf         # what was chosen, for the app
+light_user=15           # your level, if kindle-devkit changed the light
+```
+
+The file is written as a file of its own and then renamed, so it is never half written. The dim settings are in `settings.txt` anyway.
+
+kindle-devkit also writes the upstart job `/etc/upstart/kindle-devkit.conf`. It runs once per start, when the Kindle interface is ready (`framework_ready`), and starts `launch.sh boot-restore` in the background, so it does not hold up the start. `boot-restore`:
+
+1. does nothing if the file `/mnt/us/kindle-devkit/NO_AUTOSTART` exists (kill switch, can be created over USB),
+2. removes the job and `state.txt` if `remember` is `off` by now,
+3. waits at most 120 seconds until `powerd` answers,
+4. puts the light back to `light_user`,
+5. turns "Infinite" on again. A mode with an end only goes on if the end still lies ahead, and ends at the same time as before; it is never extended. If the end lies more than 24 hours ahead (wrong clock), it stays off. The battery guard applies here too.
+
+When keep-awake runs again, it sets the light of the mode (`light_awake`) as at every start. Each step is in the log `/tmp/kindle-devkit/kindle-devkit.log`.
+
+**Restart** and **Shut down** in the power menu end keep-awake first as before, but keep the remembered state: it comes back after the start. With **Off**, kindle-devkit removes the job and `state.txt` at once.
 
 ### Power
 
@@ -59,6 +97,8 @@ How the Kindle does it (Paperwhite 4, firmware 5.18.1):
 | Restart | the powerd property `deviceRestart` (the Kindle's update job restarts this way, `ota-update.conf`); if no shutdown has begun after 30 seconds, `reboot` |
 | Shut down | `poweroff` without `-f`: upstart runs `shutdown -h -P now` |
 
+With **Remember after restart** on, the question also says that keep-awake and the light come back after the start.
+
 Restart and shutdown therefore go through the Kindle's upstart job `shutdown`: it shows the shutdown picture, stops the services, finishes writing the file systems and ends with `reboot -f` or `poweroff -f` (as on a shutdown with an empty battery).
 
 ## Setup
@@ -79,7 +119,9 @@ Restart and shutdown therefore go through the Kindle's upstart job `shutdown`: i
 
 Optional: put `host/kdev` into your `PATH`, for example with `ln -s "$PWD/host/kdev" ~/.local/bin/kdev`.
 
-An update with `kdev install-devkit` does not interrupt a running keep-awake mode.
+An update with `kdev install-devkit` does not interrupt a running keep-awake mode. The autostart job and `state.txt` stay over an update.
+
+Quick actions on an update from 0.4.0: up to 0.4.0, **Dev: keep awake on (4 h)** and **Dev: keep awake off** were always in the library. An update from 0.4.0 keeps exactly these two (`quick_actions=awake-4h,awake-off`; the entry is now called **Dev: keep awake 4 h**). A new install puts only the app into the library.
 
 ## Use from your computer
 
@@ -99,12 +141,16 @@ kdev power refresh         # one full refresh of the screen
 kdev power ui              # restart the user interface (asks if it runs)
 kdev power reboot          # restart the Kindle (asks "Really? [y/N]")
 kdev power poweroff -y     # shut the Kindle down without asking
+kdev remember on            # bring keep-awake and the light back after a restart
+kdev remember               # setting, job and remembered state
+kdev quick awake-4h,awake-off  # these quick actions in the library (off, on or a list)
+kdev reset                  # back to the start, the language stays (asks "Really? [y/N]")
 kdev help                   # all commands
 ```
 
-`kdev status` prints one `name=value` line per fact, for example `awake=on`, `awake_mode=timed` or `infinite`, `awake_left_min=95` or `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. After a mode ended it shows `awake_ended=time`, `battery` or `off`. For the light: `light=15`, `light_max=24`, `light_user=15` (the saved level, only when kindle-devkit changed the light), `light_dimmed=true` or `false`, `light_awake`, `light_dim_after`, `light_dim` and `touch_detect=true` (the Kindle reports touches).
+`kdev status` prints one `name=value` line per fact, for example `awake=on`, `awake_mode=timed` or `infinite`, `awake_left_min=95` or `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. After a mode ended it shows `awake_ended=time`, `battery` or `off`. For the light: `light=15`, `light_max=24`, `light_user=15` (the saved level, only when kindle-devkit changed the light), `light_dimmed=true` or `false`, `light_awake`, `light_dim_after`, `light_dim` and `touch_detect=true` (the Kindle reports touches). At the end: `remember=on` or `off`, `autostart=on` or `off` (the job exists), `no_autostart=true` (only if the kill switch exists) and `quick_actions=awake-4h,awake-off` (the entries in the library).
 
-On the Kindle itself the same works with `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff` and `status`.
+On the Kindle itself the same works with `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff`, `remember on`, `remember off`, `remember status`, `quick LIST`, `reset` and `status`.
 
 ## Settings
 
@@ -117,8 +163,10 @@ The app changes the settings itself. You can also edit `/mnt/us/kindle-devkit/se
 | `light_awake` | `keep` (unchanged), `off`, `1` to `24` | `keep` |
 | `light_dim_after` | `off`, `1`, `5`, `15` (minutes) | `off` |
 | `light_dim` | `0` (off) to `24` | `0` |
+| `remember` | `off`, `on` (keep-awake and light come back after a restart) | `off` |
+| `quick_actions` | `off`, `on` (all) or a comma list of `awake-1h`, `awake-4h`, `awake-inf`, `awake-off`, `refresh`, `ui-restart` | `off` |
 
-Invalid values count as the default. Uninstalling keeps the file.
+Invalid values count as the default. Uninstalling keeps the file. `remember` and `quick_actions` change the job and the library when you change them in the app, with `kdev` or with `kpm launch kindle-devkit remember|quick`; changed by hand in the file they apply at the next install (`remember=off` also at the next start).
 
 ## What the package creates on the Kindle
 
@@ -126,11 +174,13 @@ Invalid values count as the default. Uninstalling keeps the file.
 | --- | --- |
 | `/mnt/us/kmc/kpm/packages/kindle-devkit/` | the package (KPM) |
 | `/mnt/us/kindle-devkit/settings.txt` | settings |
-| `/mnt/us/documents/kdev-*.sh` | the library entries |
+| `/mnt/us/kindle-devkit/state.txt` | remembered state, only with `remember=on` |
+| `/etc/upstart/kindle-devkit.conf` | autostart job for `boot-restore`, only with `remember=on` |
+| `/mnt/us/documents/kdev-*.sh` | the library entries: `kdev-app.sh` and the chosen quick actions |
 | `/var/local/mesquite/kindle-devkit/` and an entry in `/var/local/appreg.db` | the app page and its registration with the Kindle (as for every Kindle web app) |
 | `/tmp/kindle-devkit/` | keep-awake mode, saved light level, log, app session; gone after every restart |
 
-The package writes nothing to the root file system and nothing to `/etc`. Uninstalling ends keep-awake, brings the light back to the level from before, and removes the app and the library entries.
+The package writes one file to the root file system and `/etc`, and only with `remember=on`: the job `/etc/upstart/kindle-devkit.conf`. For it, the root file system is writable for a moment (`mntroot rw`) and read-only again at once; the job is read back and removed again if it is wrong. `remember=off`, **Reset** and uninstalling remove the job; an update keeps it. Kill switch: the file `/mnt/us/kindle-devkit/NO_AUTOSTART` (can be created over USB); then the job does nothing. Uninstalling ends keep-awake, brings the light back to the level from before, and removes the app, the library entries, the job and `state.txt`.
 
 ## Light
 
@@ -171,6 +221,7 @@ Running programs such as Tailscale keep running.
 - Keep-awake uses the property `preventScreenSaver` of the Kindle service `powerd`. Tested on a Paperwhite 4 with firmware 5.18.1.
 - The touch that brings back a dimmed light also acts on the screen, for example on a button of the app.
 - **Restart** and **Shut down** are checked against the Kindle's code (upstart, powerd) and with stand-ins in the tests, but were not triggered on a device. **Restart user interface** and **Refresh screen** are checked on a Paperwhite 4.
+- `boot-restore` is checked on a Paperwhite 4 without a real restart: watcher stopped, state in `/tmp` deleted, then `launch.sh boot-restore`. That upstart runs the job at the start is checked by the kit test of the job script.
 - Touch detection is checked only on a Paperwhite 4. Other Kindle models have other touch controllers; their names are guesses (`cyttsp`, `zforce`, `elan`, `goodix`).
 
 ## Tests
@@ -178,7 +229,7 @@ Running programs such as Tailscale keep running.
 ```sh
 sh tests/run.sh             # device logic, app server, session, texts; also runs on the Kindle
 sh tests/check-i18n.sh      # language files complete
-node tests/kit-web.js package/appkit/web/appkit.js   # touch and loading screen of the kit
+node tests/kit-web.js package/appkit/web/appkit.js package/app/waf/app.js package/app/waf/index.html   # touch and loading screen of the kit, buttons of the app
 shellcheck host/kdev tools/build.sh
 shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/scriptlets/*.sh tests/*.sh
 ```
