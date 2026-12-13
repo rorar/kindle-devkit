@@ -155,6 +155,7 @@ kdev awake on inf           # awake until "awake off", battery guard or restart
 kdev awake on until 18:00   # awake until 18:00 Kindle time, else tomorrow
 kdev status                 # keep-awake, battery, battery guard, SSH, address
 kdev app                    # open the app on the Kindle
+kdev app reload kindle-tailscale  # load an open kit app page again
 kdev screenshot             # screen as PNG
 kdev wait                   # wait until the Kindle answers
 kdev awake off              # save power again

@@ -54,7 +54,7 @@ watchdog_failed=Could not write the autostart job /etc/upstart/kindle-devkit.con
 
 # App
 app.title=Kindle Devkit
-app.lost=No connection to the app. Close the app and open it again.
+app.lost=No connection to the app. Tap Reload, or close the app and open it again.
 app.stateOn=Staying awake
 app.stateInf=Staying awake
 app.stateOff=Keep-awake off

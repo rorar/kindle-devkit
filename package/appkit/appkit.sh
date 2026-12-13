@@ -468,9 +468,18 @@ stop_app_server() {
 }
 
 # app_running returns 0 while a mesquite process of this app runs (in front
-# or paused in the background).
+# or paused in the background). It reads the command lines in /proc: the
+# Kindle's ps (procps) lists only processes of the caller's user, and
+# mesquite runs as the user framework, so "ps | grep" never saw it when
+# the library tile ran app_open as root (kit 2.1 on a Paperwhite 4).
 app_running() {
-    sys ps 2>/dev/null | grep -q "[m]esquite -l $AK_WAF_ID"
+    for _ak_p in $(sys pidof mesquite 2>/dev/null); do
+        case "$_ak_p" in ""|*[!0-9]*) continue ;; esac
+        case " $(tr '\000' ' ' 2>/dev/null <"$KT_ROOT/proc/$_ak_p/cmdline")" in
+            *" -l $AK_WAF_ID "*) return 0 ;;
+        esac
+    done
+    return 1
 }
 
 # waf_sum prints one checksum of the page files (not session.js): it
@@ -558,6 +567,7 @@ app_open() {
     if [ -z "$_ak_j" ] || ! kill -0 "$_ak_j" 2>/dev/null; then
         rm -f "$AK_RUN_DIR/job.pid" "$AK_RUN_DIR/job.name" "$AK_RUN_DIR/job.out"
     fi
+    rm -f "$AK_RUN_DIR/reload"
     _ak_keep=false
     _ak_last=$(cat "$APP_LAST" 2>/dev/null)
     # Test hook: AK_AUTOTEST names elements that the page presses after
@@ -628,7 +638,9 @@ app_open() {
 
 # app_watch SERVER_PID PORT stops the server of one session when the app
 # leaves the screen, and after AK_APP_MAX_SECONDS at the latest. It touches
-# only its own session, so a newer session stays alive.
+# only its own session, so a newer session stays alive. A session is known
+# by its server PID ($APP_SERVER_PID), not by its port: a kept page gets
+# the same port again.
 app_watch() {
     _ak_srv=${1:-}
     _ak_port=${2:-}
@@ -642,14 +654,39 @@ app_watch() {
         sleep 2
         _ak_t=$((_ak_t + 2))
         # A newer session replaced this one: leave it alone.
-        grep -q "\"port\": $_ak_port," "$APP_SESSION" 2>/dev/null || break
+        [ "$(cat "$APP_SERVER_PID" 2>/dev/null)" = "$_ak_srv" ] || break
     done
     case "$_ak_srv" in ""|*[!0-9]*) ;; *) kill "$_ak_srv" 2>/dev/null ;; esac
-    if grep -q "\"port\": $_ak_port," "$APP_SESSION" 2>/dev/null; then
-        rm -f "$APP_SESSION"
-        [ "$(cat "$APP_SERVER_PID" 2>/dev/null)" = "$_ak_srv" ] && rm -f "$APP_SERVER_PID"
+    if [ -n "$_ak_srv" ] && [ "$(cat "$APP_SERVER_PID" 2>/dev/null)" = "$_ak_srv" ]; then
+        rm -f "$APP_SESSION" "$APP_SERVER_PID" "$AK_RUN_DIR/reload"
     fi
     log "app: session on port $_ak_port closed after ${_ak_t}s"
+}
+
+# app_reload asks the open page to load again without closing the app
+# (kit 2.1; launch action "app-reload", kdev app reload ID): the next
+# request of the page gets "205 Reset Content" from server.sh, and
+# appkit.js reloads the page, which reads session.js again. Waits up to
+# AK_RELOAD_WAIT seconds (40) for the page to ask. 0: the page got it;
+# 1: no open session; 2: the page did not ask in time (the request is
+# withdrawn).
+app_reload() {
+    _ak_srv=$(cat "$APP_SERVER_PID" 2>/dev/null)
+    case "$_ak_srv" in ""|*[!0-9]*) return 1 ;; esac
+    kill -0 "$_ak_srv" 2>/dev/null && [ -f "$APP_SESSION" ] || return 1
+    : >"$AK_RUN_DIR/reload"
+    log "app: reload of the page requested"
+    _ak_n=0
+    while [ -e "$AK_RUN_DIR/reload" ]; do
+        if [ "$_ak_n" -ge "$((${AK_RELOAD_WAIT:-40} * 2))" ]; then
+            rm -f "$AK_RUN_DIR/reload"
+            log "app: the page did not ask within ${AK_RELOAD_WAIT:-40}s; reload withdrawn"
+            return 2
+        fi
+        sys usleep 500000 2>/dev/null || sleep 1
+        _ak_n=$((_ak_n + 1))
+    done
+    return 0
 }
 
 # ---------------------------------------------------------------- scriptlets

@@ -104,7 +104,7 @@ leftover_pids() {
     for _d in /proc/[0-9]*; do
         _lp=${_d#/proc/}
         [ "$_lp" = "$$" ] && continue
-        case "$(tr '\000' ' ' <"$_d/cmdline" 2>/dev/null)" in *"$TMP_BASE"*) echo "$_lp" ;; esac
+        case "$(tr '\000' ' ' 2>/dev/null <"$_d/cmdline")" in *"$TMP_BASE"*) echo "$_lp" ;; esac
     done
 }
 
@@ -1545,6 +1545,7 @@ if command -v bash >/dev/null 2>&1 && env -u KINDLE_HOST true 2>/dev/null; then
     check "kdev reset stops without a yes" 'out=$(echo n | $KD reset 2>&1); [ $? = 1 ] && echo "$out" | grep -q "Not confirmed" && out=$($KD reset </dev/null 2>&1); [ $? = 1 ]'
     check "kdev reset -y and a yes go on to the Kindle" '$KD reset -y 2>&1 | grep -q "KINDLE_HOST is not set" && echo y | $KD reset 2>&1 | grep -q "KINDLE_HOST is not set"'
     check "kdev dismiss and dialogs check arguments" '$KD dismiss now 2>&1 | grep -q "usage: kdev dismiss" && $KD dialogs maybe 2>&1 | grep -q "usage: kdev dialogs" && $KD dismiss 2>&1 | grep -q "KINDLE_HOST is not set" && $KD help | grep -q "kdev dismiss"'
+    check "kdev app and app reload check their arguments" '$KD app "a;b" 2>&1 | grep -q "usage: kdev app" && $KD app reload x y 2>&1 | grep -q "usage: kdev app" && $KD app reload kindle-tailscale 2>&1 | grep -q "KINDLE_HOST is not set" && $KD help | grep -q "kdev app reload \[ID\]"'
     check "kdev reset refuses other arguments" '$KD reset now 2>&1 | grep -q "usage: kdev reset"'
     check "kdev quick and remember check their arguments" '$KD quick "on;id" 2>&1 | grep -q "usage: kdev quick" && $KD quick awake-2h 2>&1 | grep -q "usage: kdev quick" && $KD quick 2>&1 | grep -q "usage: kdev quick" && $KD remember yes 2>&1 | grep -q "usage: kdev remember" && $KD quick awake-1h,refresh 2>&1 | grep -q "KINDLE_HOST is not set" && $KD remember on 2>&1 | grep -q "KINDLE_HOST is not set"'
     check "kdev help lists reset, remember and quick" '$KD help | grep -q "kdev reset \[-y\]" && $KD help | grep -q "kdev remember on|off" && $KD help | grep -q "kdev quick off|on|LIST"'
@@ -1574,6 +1575,19 @@ echo io.github.rorar.kindledevkit >"$STATE/active_app"
 AK_AUTOTEST=b-custom,d-ok $L app >/dev/null 2>&1
 check "app writes an allowed autotest list" 'grep -q "\"autotest\": \"b-custom,d-ok\"" "$SESSION"'
 NEW_PID=$(cat "$RUNDIR/app-server.pid")
+# app-reload: the next request of the page gets 205, exactly one.
+NEW_TOKEN=$(sed -n 's/.*"token": "\([0-9a-f]*\)".*/\1/p' "$SESSION")
+NEW_PORT=$(sed -n 's/.*"port": \([0-9]*\).*/\1/p' "$SESSION")
+areq() { printf 'GET /api/status?t=%s&_=1 HTTP/1.1\r\nHost: 127.0.0.1:%s\r\n\r\n' "${1:-$NEW_TOKEN}" "$NEW_PORT" | AK_TOKEN=$NEW_TOKEN AK_PORT=$NEW_PORT AK_API="$PKG_DIR/app/api.sh" sh "$PKG_DIR/appkit/server.sh" | head -n 1 | cut -d" " -f2; }
+( n=0; while [ ! -e "$RUNDIR/reload" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+  areq 0000 >"$R/reload.bad"; areq >"$R/reload.1"; areq >"$R/reload.2" ) &
+AK_RELOAD_WAIT=5 $L app-reload >/dev/null 2>&1; RC=$?
+wait
+check "app-reload: a wrong token does not take the reload" '[ "$(cat "$R/reload.bad")" = 403 ]'
+check "app-reload: the next request of the page gets 205, the one after it 200" '[ "$RC" = 0 ] && [ "$(cat "$R/reload.1")" = 205 ] && [ "$(cat "$R/reload.2")" = 200 ] && [ ! -e "$RUNDIR/reload" ]'
+check "app-reload is logged" 'grep -q "app: reload of the page requested" "$RUNDIR/kindle-devkit.log" && grep -q "app: page asked to reload" "$RUNDIR/kindle-devkit.log"'
+AK_RELOAD_WAIT=1 $L app-reload >/dev/null 2>&1; RC=$?
+check "app-reload: a page that does not ask in time: exit 2, the request withdrawn" '[ "$RC" = 2 ] && [ ! -e "$RUNDIR/reload" ] && [ "$(areq)" = 200 ]'
 # The app stays in front: the watcher of the new session must keep it.
 AK_WATCH_WAIT=1 $L app-watch "$OLD_PID" "$OLD_PORT" >/dev/null 2>&1
 check "an old watcher leaves a newer session alone" '[ -f "$SESSION" ] && kill -0 "$NEW_PID" 2>/dev/null'
@@ -1581,6 +1595,8 @@ kill "$NEW_PID" 2>/dev/null
 echo io.github.rorar.kindledevkit >"$STATE/active_app"
 AK_APP_MAX_SECONDS=2 AK_WATCH_WAIT=1 $L app-watch "$NEW_PID" "$(sed -n 's/.*"port": \([0-9]*\).*/\1/p' "$SESSION")" >/dev/null 2>&1
 check "the session ends after the time limit even in front" '[ ! -e "$SESSION" ]'
+$L app-reload >/dev/null 2>&1; RC=$?
+check "app-reload without an open app: exit 1, nothing asked" '[ "$RC" = 1 ] && [ ! -e "$RUNDIR/reload" ]'
 # The library tile reads the output of "launch.sh app" to the end; the
 # session watcher runs on, so it must not hold that output (it did through
 # "sys setsid ... &": busybox ash keeps the caller's output in the shell it
@@ -1606,7 +1622,19 @@ setup reopen
 ID=io.github.rorar.kindledevkit
 SESSION=$R/var/local/mesquite/kindle-devkit/session.js
 mkdir -p "$R/var/log"; : >"$R/var/log/messages"
-printf '#!/bin/sh\ncat "$STATE/ps" 2>/dev/null\nexit 0\n' >"$R/stubs/ps"
+# The Kindle's ps (procps), run as root by the library tile, lists only
+# root's processes; mesquite runs as the user framework (9000). The kit
+# finds it with pidof and /proc/PID/cmdline (2026-12-13: "ps | grep" never
+# saw the page, so a kept page held an old session).
+printf '#!/bin/sh\necho "  PID TTY          TIME CMD"\necho "    1 ?        00:00:48 init.exe"\nexit 0\n' >"$R/stubs/ps"
+printf '#!/bin/sh\n[ "$1" = mesquite ] && cat "$STATE/mesquite" 2>/dev/null && exit 0\nexit 1\n' >"$R/stubs/pidof"
+# mesq ID PID: a mesquite process of app ID runs; mesq_off: none runs.
+mesq() {
+    mkdir -p "$R/proc/$2"
+    printf '/usr/bin/mesquite\000-l\000%s\000-c\000file:///var/local/mesquite/kindle-devkit/\000' "$1" >"$R/proc/$2/cmdline"
+    echo "$2" >>"$STATE/mesquite"
+}
+mesq_off() { rm -f "$STATE/mesquite"; }
 # appmgrd: "start" brings the app to the front, unless $STATE/fail_starts
 # is above 0: then it logs the lipc timeout, as on 2026-12-13 16:15:30.
 cat >"$R/stubs/lipc-set-prop" <<'EOS'
@@ -1621,18 +1649,20 @@ if [ "$2" = start ]; then
         echo "${3#app://}" >"$STATE/active_app"
     fi
 fi
-[ "$2" = stop ] && { echo com.lab126.booklet.home >"$STATE/active_app"; rm -f "$STATE/ps"; }
+[ "$2" = stop ] && { echo com.lab126.booklet.home >"$STATE/active_app"; rm -f "$STATE/mesquite"; }
 exit 0
 EOS
-chmod 755 "$R/stubs/ps" "$R/stubs/lipc-set-prop"
+chmod 755 "$R/stubs/ps" "$R/stubs/pidof" "$R/stubs/lipc-set-prop"
 export AK_FRONT_WAIT=3
 echo com.lab126.booklet.home >"$STATE/active_app"
 $L app >/dev/null 2>&1
 P1=$(sed -n 's/.*"port": \([0-9]*\), "token": "\([0-9a-f]*\)".*/\1 \2/p' "$SESSION")
 check "a first opening starts the app without a stop" '! grep -q "appmgrd stop" "$STATE/calls" && grep -q "appmgrd start app://$ID" "$STATE/calls"'
 kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
-# The user closed the app: it is paused, mesquite still runs.
-echo "1234 9000 S /usr/bin/mesquite -l $ID -c file:///var/local/mesquite/kindle-devkit/" >"$STATE/ps"
+# The user closed the app: it is paused, mesquite still runs (as another
+# user: ps does not list it). Another app's mesquite runs too.
+mesq com.lab126.stored 29463
+mesq "$ID" 1234
 echo com.lab126.booklet.home >"$STATE/active_app"
 : >"$STATE/calls"
 $L app >/dev/null 2>&1
@@ -1640,23 +1670,24 @@ P2=$(sed -n 's/.*"port": \([0-9]*\), "token": "\([0-9a-f]*\)".*/\1 \2/p' "$SESSI
 check "a paused page is kept: no stop, same port and token, the app in front" '! grep -q "appmgrd stop" "$STATE/calls" && [ "$P1" = "$P2" ] && grep -q "app: open on port .* (page kept)" "$RUNDIR/kindle-devkit.log" && [ "$(cat "$STATE/active_app")" = "$ID" ]'
 kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
 echo "// new" >>"$PKG_DIR/app/waf/app.js"
-echo "1234 9000 S /usr/bin/mesquite -l $ID -c file:///var/local/mesquite/kindle-devkit/" >"$STATE/ps"
+mesq "$ID" 1234
 echo com.lab126.booklet.home >"$STATE/active_app"
 : >"$STATE/calls"
 $L app >/dev/null 2>&1
 check "changed page files: the old page is stopped, then started" 'grep -q "appmgrd stop app://$ID" "$STATE/calls" && [ "$(grep -n "appmgrd stop" "$STATE/calls" | cut -d: -f1)" -lt "$(grep -n "appmgrd start" "$STATE/calls" | cut -d: -f1)" ] && ! grep -q "(page kept)" "$(tail -n 1 "$RUNDIR/kindle-devkit.log" >"$STATE/last"; echo "$STATE/last")"'
 kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
 # The stop does not end the old mesquite: the start waits AK_STOP_WAIT.
-cat >"$R/stubs/ps" <<'EOS'
+cat >"$R/stubs/pidof" <<'EOS'
 #!/bin/sh
-echo "1234 9000 S /usr/bin/mesquite -l io.github.rorar.kindledevkit -c x"
+[ "$1" = mesquite ] && echo 1234
 EOS
+mesq "$ID" 1234
 echo "// newer" >>"$PKG_DIR/app/waf/app.js"
 : >"$STATE/calls"
 $L app >/dev/null 2>&1
 check "an earlier instance that does not end is waited for and logged" 'grep -q "app: the earlier instance did not end within 1s" "$RUNDIR/kindle-devkit.log"'
 kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
-printf '#!/bin/sh\ncat "$STATE/ps" 2>/dev/null\nexit 0\n' >"$R/stubs/ps"; rm -f "$STATE/ps"
+printf '#!/bin/sh\n[ "$1" = mesquite ] && cat "$STATE/mesquite" 2>/dev/null && exit 0\nexit 1\n' >"$R/stubs/pidof"; mesq_off
 # A start that appmgrd reports as failed: close the alert, start once more.
 echo com.lab126.booklet.home >"$STATE/active_app"
 echo 1 >"$STATE/fail_starts"
@@ -1674,10 +1705,41 @@ $L app >/dev/null 2>&1
 check "never more than two starts" '[ "$(grep -c "appmgrd start" "$STATE/calls")" = 2 ] && grep -q "app: the second start failed too; not trying again" "$RUNDIR/kindle-devkit.log"'
 kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
 rm -f "$STATE/fail_starts"
-echo "1234 9000 S /usr/bin/mesquite -l $ID -c x" >"$STATE/ps"
+mesq "$ID" 1234
 AK_AUTOTEST=b-x $L app >/dev/null 2>&1
 check "with AK_AUTOTEST the page always loads again" 'tail -n 1 "$RUNDIR/kindle-devkit.log" | grep -q "app: open on port" && ! tail -n 1 "$RUNDIR/kindle-devkit.log" | grep -q "page kept"'
 kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+# Only this app's mesquite counts (not another app, not a longer id).
+mesq_off
+mesq "${ID}x" 2222
+mesq com.lab126.stored 29463
+echo com.lab126.booklet.home >"$STATE/active_app"
+: >"$STATE/calls"
+$L app >/dev/null 2>&1
+check "the mesquite of another app is not this app's page" '! grep -q "appmgrd stop" "$STATE/calls" && ! tail -n 1 "$RUNDIR/kindle-devkit.log" | grep -q "page kept"'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+# 2026-12-13 19:35 on a Paperwhite 4, five times: close and open again.
+# Every time the page that runs must hold the session that session.js
+# names, and the server must run on that port.
+mesq_off
+: >"$RUNDIR/kindle-devkit.log"
+n=0; ok_all=true
+while [ "$n" -lt 5 ]; do
+    $L app >/dev/null 2>&1
+    S=$(sed -n 's/.*"port": \([0-9]*\), "token": "\([0-9a-f]*\)".*/\1 \2/p' "$SESSION")
+    [ "$n" = 0 ] && PAGE=$S
+    # The page loaded only when no page ran before: then it read session.js.
+    grep -q "appmgrd stop" "$STATE/calls" && PAGE=$S
+    [ "$S" = "$PAGE" ] || ok_all=false
+    grep -q "tcpsvd -c 4 -E 127.0.0.1 ${S%% *} " "$STATE/calls" || ok_all=false
+    kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+    # Closed: paused in the background.
+    [ -s "$STATE/mesquite" ] || mesq "$ID" 1234
+    echo com.lab126.booklet.home >"$STATE/active_app"
+    : >"$STATE/calls"
+    n=$((n + 1))
+done
+check "five reopenings: the running page always holds the session of session.js" '$ok_all && [ "$(grep -c "(page kept)" "$RUNDIR/kindle-devkit.log")" = 4 ]'
 unset AK_FRONT_WAIT
 cleanup_watchers
 # shellcheck disable=SC2009 # the PKG_DIR filter needs the full command line

@@ -72,7 +72,12 @@ Keep awake (needs the kindle-devkit package on the Kindle)
                            stay awake until 18:00 in the Kindle's time (the
                            clock in its title bar), tomorrow if it has passed
   kdev awake off           normal power saving
-  kdev app                 open the app "Kindle Devkit" on the Kindle
+  kdev app [ID]            open the app of package ID on the Kindle (default
+                           kindle-devkit, the app "Kindle Devkit")
+  kdev app reload [ID]     load the open app page of package ID again
+                           without closing the app (app kit 2.1: it reads its
+                           session anew); exit 1 if the app is not open, 2 if
+                           the page did not ask within 40 s
   kdev install-devkit      build and install the kindle-devkit package
   The battery guard (app or settings.txt, default 15 %) ends every mode when
   the battery falls below it and no charger is connected.
@@ -489,6 +494,24 @@ cmd_reset() {
 # cmd_dismiss: close known blocking dialogs once. The exit code follows
 # the lines of the Kindle (kpm launch does not pass exit codes on):
 # 0 closed, 1 none, 2 only unknown dialogs, 3 a known one did not close.
+cmd_app() {
+    local reload=false id
+    if [[ ${1:-} == reload ]]; then reload=true; shift; fi
+    [[ $# -le 1 ]] || die "usage: kdev app [reload] [ID]"
+    id=${1:-kindle-devkit}
+    [[ $id =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "usage: kdev app [reload] [ID] (ID: a package id like kindle-tailscale)"
+    if ! $reload; then k "$KPM launch $id app 2>/dev/null"; return; fi
+    local rc=0
+    k "$KPM launch $id app-reload >/dev/null 2>&1" || rc=$?
+    case $rc in
+        0) echo "reloaded: the page of $id loads again" ;;
+        1) echo "not open: $id has no open app session (or no app-reload, app kit 2.1)" >&2 ;;
+        2) echo "no request: the page of $id did not ask within 40 s" >&2 ;;
+        *) echo "failed: kpm launch $id app-reload ended with $rc" >&2 ;;
+    esac
+    return "$rc"
+}
+
 cmd_dismiss() {
     [[ $# -eq 0 ]] || die "usage: kdev dismiss"
     local out
@@ -535,7 +558,7 @@ case "${1:-help}" in
     kpm-install) shift; cmd_kpm_install "$@" ;;
     install-devkit) cmd_install_devkit ;;
     launch) shift; [[ $# -ge 2 ]] || die "usage: kdev launch ID ACTION [ARG ...]"; k "$KPM launch $* 2>/dev/null" ;;
-    app) k "$KPM launch kindle-devkit app 2>/dev/null" ;;
+    app) shift; cmd_app "$@" ;;
     rescan) k 'lipc-set-prop com.lab126.scanner doFullScan 1' ;;
     home) k 'lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home' ;;
     crashes) k 'grep -c "exitcode=139" /var/log/messages || true' ;;

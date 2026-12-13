@@ -89,6 +89,15 @@ param_hex() {
 
 [ -n "${AK_TOKEN:-}" ] && [ "$(param t)" = "$AK_TOKEN" ] || fail "403 Forbidden" "token"
 
+# app_reload (kit 2.1) asked the page to load again: exactly one request
+# (mv is atomic) gets "205 Reset Content", and appkit.js reloads the page.
+if [ -e "$AK_RUN_DIR/reload" ] && mv "$AK_RUN_DIR/reload" "$AK_RUN_DIR/reload.$$" 2>/dev/null; then
+    rm -f "$AK_RUN_DIR/reload.$$"
+    log "app: page asked to reload"
+    printf 'HTTP/1.0 205 Reset Content\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+    exit 0
+fi
+
 ACTION=${PATH_PART#/api/}
 [ "$ACTION" != "$PATH_PART" ] || fail "404 Not Found" "path"
 case "$ACTION" in ""|*[!a-z0-9-]*) fail "404 Not Found" "action" ;; esac

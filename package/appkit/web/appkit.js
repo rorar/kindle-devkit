@@ -259,19 +259,94 @@ var AK = (function () {
     // done(data, httpStatus); data is null if the answer is not JSON.
     // It adds the token t and a cache buster "_"; an app's own parameters
     // use other names (the server refuses a name given twice).
+    //
+    // A page can outlive its session: a closed app stays paused, and the
+    // next opening may write a new session.js (port and token) and start a
+    // new server. A page that still held the old one asked a dead port and
+    // showed its connection error for good (kit 2.1 on a Paperwhite 4).
+    // So when a request gets no answer (status 0) or the server refuses
+    // the token, the kit reads session.js again; if it holds another
+    // session, the page loads again (reload(true), at most once in 30 s),
+    // or, within those 30 s, takes the new port and token at once and sends
+    // the request again. Answer 205 (app_reload) reloads the page.
     function api(path, done) {
         if (!session) { done(null, 0); return; }
+        send(path, done, false);
+    }
+
+    function send(path, done, again) {
         var x = new XMLHttpRequest();
         var sep = path.indexOf("?") < 0 ? "?" : "&";
         x.onreadystatechange = function () {
             if (x.readyState !== 4) { return; }
             var data = null;
+            if (x.status === 205 && reload(false)) { return; }
             try { data = JSON.parse(x.responseText); } catch (e) { data = null; }
+            if (!again && (x.status === 0 || (x.status === 403 && data && data.error === "token"))) {
+                readSession(function (fresh) {
+                    if (!fresh || (fresh.port === session.port && fresh.token === session.token)) {
+                        done(data, x.status);
+                        return;
+                    }
+                    if (reload(true)) { return; }
+                    session.port = fresh.port;
+                    session.token = fresh.token;
+                    send(path, done, true);
+                });
+                return;
+            }
             done(data, x.status);
         };
         x.open("GET", "http://127.0.0.1:" + session.port + "/api/" + path + sep +
-               "t=" + session.token + "&_=" + new Date().getTime(), true);
+               "t=" + session.token + "&_=" + now(), true);
         x.send(null);
+    }
+
+    // readSession(cb) loads session.js once more, past any cache, and calls
+    // cb(session) with what it holds, or cb(null) if it is missing (the app
+    // closed) or does not load within 3 s. window.AK_SESSION keeps the
+    // session the page uses.
+    function readSession(cb) {
+        var el = null, finished = false, timer = null;
+        function end(ok) {
+            if (finished) { return; }
+            finished = true;
+            if (timer) { clearTimeout(timer); }
+            var fresh = ok ? window.AK_SESSION : null;
+            window.AK_SESSION = session;
+            if (el && el.parentNode) { el.parentNode.removeChild(el); }
+            cb(fresh && fresh.port && fresh.token ? fresh : null);
+        }
+        try {
+            window.AK_SESSION = null;
+            el = document.createElement("script");
+            el.type = "text/javascript";
+            el.onload = function () { end(true); };
+            el.onerror = function () { end(false); };
+            timer = setTimeout(function () { end(false); }, 3000);
+            el.src = "session.js?_=" + now();
+            document.body.appendChild(el);
+        } catch (e) { end(false); }
+    }
+
+    // reload(auto) loads the page again, so it reads session.js, its texts
+    // and scripts anew; true if it did. An automatic reload (auto true)
+    // happens at most once in RELOAD_GAP_MS: window.name keeps its time
+    // across the reload (no storage needed), so a page that still gets an
+    // old session after its reload cannot loop. AK.reload() (a button,
+    // app_reload) always reloads.
+    var RELOAD_GAP_MS = 30000;
+    function reload(auto) {
+        var m = /^ak-reload:([0-9]+)$/.exec(String(window.name || "")), t = now(), last;
+        if (auto && m) {
+            last = parseInt(m[1], 10);
+            if (t >= last && t - last < RELOAD_GAP_MS) { return false; }
+        }
+        if (auto) { window.name = "ak-reload:" + t; }
+        try {
+            window.location.reload(true);
+            return true;
+        } catch (e) { return false; }
     }
 
     // hex(text) encodes text as UTF-8 bytes in hex digits, for values that
@@ -771,7 +846,8 @@ var AK = (function () {
         addClass: addClass, removeClass: removeClass,
         t: t, kt: kt, lang: lang, setLang: setLang, langName: langName, flagImg: flagImg,
         languages: languages, systemLangCode: systemLangCode,
-        api: api, hex: hex, chrome: chrome, segmented: segmented, iconImg: iconImg, setIcon: setIcon,
+        api: api, reload: function () { return reload(false); }, readSession: readSession,
+        hex: hex, chrome: chrome, segmented: segmented, iconImg: iconImg, setIcon: setIcon,
         dialog: dialog, closeDialog: closeDialog, dialogOpen: dialogOpen, button: button,
         buttonPair: buttonPair, langDialog: langDialog, langButton: langButton,
         quickDialog: quickDialog, folderPicker: folderPicker, folderNameError: folderNameError, NAME_MAX: NAME_MAX,

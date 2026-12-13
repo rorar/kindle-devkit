@@ -24,7 +24,7 @@ function check(name, ok) {
 // creates the elements with an id of html and runs js after the kit.
 function page(opts) {
     opts = opts || {};
-    var clock = 1000000, timers = [], seq = 0, ids = {}, scrolls = [], requests = [];
+    var clock = 1000000, timers = [], seq = 0, ids = {}, scrolls = [], requests = [], scripts = [], reloads = [];
     var docCapture = {}, docBubble = {}, winListeners = {};
 
     function Elem(tag, id) {
@@ -66,7 +66,12 @@ function page(opts) {
     Elem.prototype.addEventListener = function (type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); };
     Elem.prototype.getAttribute = function (n) { return this.attrs.hasOwnProperty(n) ? this.attrs[n] : null; };
     Elem.prototype.setAttribute = function (n, v) { this.attrs[n] = String(v); };
-    Elem.prototype.appendChild = function (c) { if (c.id) { ids[c.id] = c; } };
+    Elem.prototype.appendChild = function (c) {
+        if (c.id) { ids[c.id] = c; }
+        c.parentNode = this;
+        if (c.tagName === "SCRIPT") { scripts.push(c); }
+    };
+    Elem.prototype.removeChild = function (c) { c.parentNode = null; c.removed = true; };
     Elem.prototype.getElementsByTagName = function (tag) {
         return this.all.filter(function (e) { return e.tagName === tag.toUpperCase(); });
     };
@@ -97,6 +102,8 @@ function page(opts) {
     };
     var window = {
         pageYOffset: 0, innerHeight: 1000, AK_SESSION: opts.session || null, AK_I18N: opts.i18n || { en: {} },
+        name: opts.windowName || "",
+        location: { reload: function (force) { reloads.push({ at: clock, force: force, name: window.name }); } },
         scrollTo: function (x, y) { scrolls.push(y); window.pageYOffset = y; },
         addEventListener: function (type, fn) { (winListeners[type] = winListeners[type] || []).push(fn); }
     };
@@ -156,8 +163,19 @@ function page(opts) {
         advance(300);
         return true;
     }
+    // loadScript(i, session) lets the i-th script that the page added
+    // load: session.js with this AK_SESSION, or a missing file (null).
+    function loadScript(i, sess) {
+        var el = scripts[i];
+        if (!el) { return false; }
+        if (sess === null) { el.onerror(); return true; }
+        window.AK_SESSION = sess;
+        el.onload();
+        return true;
+    }
     return { AK: ctx.AK, Elem: Elem, body: body, window: window, scrolls: scrolls, advance: advance,
-             mouse: mouse, ids: ids, requests: requests, tap: tap };
+             mouse: mouse, ids: ids, requests: requests, tap: tap, scripts: scripts, reloads: reloads,
+             loadScript: loadScript, now: function () { return clock; } };
 }
 
 // ------------------------------------------------------------ buttons
@@ -644,6 +662,126 @@ function page(opts) {
     check("counter: the server answer long shows the same message", /Too long\. Shorten it to 40 characters\./.test(p.ids["ak-overlay"].innerHTML));
 }());
 
+// ------------------------------------------------------------ session
+
+// The kept page of 2026-12-13: the page held port 46367 of an earlier
+// opening, the new session.js said 40919, and every request went to the
+// dead port ("No connection to the app", also after reopening).
+function sessionPage(windowName) {
+    var p = page({ session: { port: 46367, token: "old", autotest: "", lang: "de" }, windowName: windowName });
+    p.got = [];
+    p.call = function (path) { p.AK.api(path, function (d, code) { p.got.push({ d: d, code: code }); }); };
+    return p;
+}
+var NEW_SESSION = { port: 40919, token: "new", autotest: "", lang: "de" };
+
+(function () {
+    var p = sessionPage();
+    p.call("status");
+    check("session: requests go to the port of the page's session", /^http:\/\/127\.0\.0\.1:46367\/api\/status\?t=old&_=/.test(p.requests[0].url));
+    p.requests[0].answer(0, null);
+    check("session: no answer: the kit reads session.js again, past the cache",
+          p.scripts.length === 1 && /^session\.js\?_=[0-9]+$/.test(p.scripts[0].src) && p.got.length === 0);
+    p.loadScript(0, NEW_SESSION);
+    check("session: another session in session.js reloads the page (forced, once)",
+          p.reloads.length === 1 && p.reloads[0].force === true && /^ak-reload:[0-9]+$/.test(p.window.name));
+    check("session: the app does not see the failed request while the page reloads", p.got.length === 0);
+    check("session: the script element is removed and AK_SESSION is the page's again",
+          p.scripts[0].removed === true && p.window.AK_SESSION === p.AK.session);
+}());
+
+(function () {
+    // The reloaded page still got the old session (session.js from a cache):
+    // within 30 s no second reload, the page takes the new session at once.
+    var p = sessionPage("ak-reload:" + (1000000 - 5000));
+    p.call("status");
+    p.requests[0].answer(0, null);
+    p.loadScript(0, NEW_SESSION);
+    check("session: a second automatic reload within 30 s does not happen", p.reloads.length === 0);
+    check("session: instead the request goes again to the new port with the new token",
+          p.requests.length === 2 && /^http:\/\/127\.0\.0\.1:40919\/api\/status\?t=new&_=/.test(p.requests[1].url));
+    p.requests[1].answer(200, { ok: true, state: "Running" });
+    check("session: the app gets the answer of the new server", p.got.length === 1 && p.got[0].code === 200 && p.got[0].d.ok === true);
+    check("session: AK.session holds the new port and token", p.AK.session.port === 40919 && p.AK.session.token === "new");
+    p.call("status");
+    check("session: later requests use the new session", /:40919\/api\/status\?t=new&/.test(p.requests[2].url));
+}());
+
+(function () {
+    // A loop of page loads that all get the old session: one reload only.
+    var name = "", total = 0, i, p;
+    for (i = 0; i < 5; i++) {
+        p = sessionPage(name);
+        p.advance(i * 2000);
+        p.call("status");
+        p.requests[0].answer(0, null);
+        p.loadScript(0, NEW_SESSION);
+        total += p.reloads.length;
+        name = p.window.name;
+    }
+    check("session: five loads with a stale session.js reload only once", total === 1);
+    p = sessionPage("ak-reload:" + (1000000 - 31000));
+    p.call("status");
+    p.requests[0].answer(0, null);
+    p.loadScript(0, NEW_SESSION);
+    check("session: after 30 s an automatic reload is allowed again", p.reloads.length === 1);
+}());
+
+(function () {
+    var p = sessionPage();
+    p.call("status");
+    p.requests[0].answer(0, null);
+    p.loadScript(0, { port: 46367, token: "old" });
+    check("session: same session in session.js: no reload, the app sees the failure",
+          p.reloads.length === 0 && p.requests.length === 1 && p.got.length === 1 && p.got[0].code === 0);
+    p = sessionPage();
+    p.call("status");
+    p.requests[0].answer(0, null);
+    p.loadScript(0, null);
+    check("session: session.js missing (app closed): no reload, the app sees the failure",
+          p.reloads.length === 0 && p.got.length === 1 && p.got[0].code === 0);
+    p = sessionPage();
+    p.call("status");
+    p.requests[0].answer(0, null);
+    p.advance(2900);
+    check("session: no answer from session.js: the app waits up to 3 s", p.got.length === 0);
+    p.advance(200);
+    check("session: after 3 s the app sees the failure", p.got.length === 1 && p.reloads.length === 0);
+    p.loadScript(0, NEW_SESSION);
+    check("session: a late load after the 3 s changes nothing", p.got.length === 1 && p.reloads.length === 0);
+}());
+
+(function () {
+    var p = sessionPage("ak-reload:" + (1000000 - 1000));
+    p.call("status");
+    p.requests[0].answer(403, { ok: false, error: "token" });
+    check("session: a refused token also reads session.js again", p.scripts.length === 1);
+    p.loadScript(0, { port: 46367, token: "new" });
+    check("session: same port, new token: the request goes again with the new token",
+          p.requests.length === 2 && /:46367\/api\/status\?t=new&/.test(p.requests[1].url));
+    p.requests[1].answer(0, null);
+    check("session: the request goes again only once", p.scripts.length === 1 && p.got.length === 1 && p.got[0].code === 0);
+    p = sessionPage();
+    p.call("status");
+    p.requests[0].answer(403, { ok: false, error: "host" });
+    check("session: other refusals do not read session.js", p.scripts.length === 0 && p.got.length === 1 && p.got[0].code === 403);
+    p = sessionPage();
+    p.call("status");
+    p.requests[0].answer(200, { ok: true });
+    check("session: a good answer reads nothing", p.scripts.length === 0 && p.got.length === 1);
+}());
+
+(function () {
+    var p = sessionPage("ak-reload:" + (1000000 - 1000));
+    p.call("status");
+    p.requests[0].answer(205, null);
+    check("reload: answer 205 (app_reload) reloads the page, also within 30 s of an automatic one",
+          p.reloads.length === 1 && p.got.length === 0);
+    check("reload: a reload asked by the host does not count as automatic", p.window.name === "ak-reload:" + (1000000 - 1000));
+    p = sessionPage("ak-reload:" + (1000000 - 1000));
+    check("reload: AK.reload() always reloads (button)", p.AK.reload() === true && p.reloads.length === 1 && p.reloads[0].force === true);
+}());
+
 // ------------------------------------------------------------ app page of kindle-devkit
 
 if (process.argv[3]) {
@@ -708,6 +846,35 @@ if (process.argv[3]) {
         last().answer(200, st);
         check("app: the dialogs row counts the closed dialogs", /sel/.test(p.ids["c-dialogs-on"].className) &&
               /dialogsLast/.test(p.ids["s-dialogs"].textContent));
+        check("app: with a status the Reload button is hidden", /hidden/.test(p.ids["b-reload"].className));
+        p.tap("b-info");
+        check("app: the info dialog has Reload", p.AK.dialogOpen() && p.ids["d-reload"]);
+        p.tap("d-reload");
+        check("app: Reload in the info dialog reloads the page", p.reloads.length === 1);
+        p.tap("d-close");
+        // The server is gone and session.js names no other session.
+        p.advance(40000);
+        last().answer(0, null);
+        p.loadScript(p.scripts.length - 1, { port: 45000, token: "abc" });
+        check("app: without the server the page says so and shows Reload",
+              /lost/.test(p.ids["state-text"].textContent) && !/hidden/.test(p.ids["b-reload"].className) &&
+              /reload/.test(p.ids["b-reload"].textContent));
+        p.tap("b-reload");
+        check("app: the Reload button reloads the page", p.reloads.length === 2);
+    }());
+
+    // Close and open again (2026-12-13): the paused page held port 45000,
+    // the new session.js says 45111. The page finds the new session itself.
+    (function () {
+        var appJs = fs.readFileSync(process.argv[3], "utf8"), html = fs.readFileSync(process.argv[4], "utf8");
+        var p = page({ session: { port: 45000, token: "abc" }, app: { js: appJs, html: html } });
+        var st = { ok: true, "package": "0.6.1", lang: "en", awake: false, battery: 65, charging: false, quick_actions: "" };
+        function last() { return p.requests[p.requests.length - 1]; }
+        last().answer(200, st);
+        p.advance(40000);
+        last().answer(0, null);
+        p.loadScript(p.scripts.length - 1, { port: 45111, token: "def" });
+        check("app: a new session after reopening reloads the page once", p.reloads.length === 1);
     }());
 }
 

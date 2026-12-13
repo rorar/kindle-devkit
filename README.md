@@ -155,6 +155,7 @@ kdev awake on inf           # wach bis "awake off", Akku-Schutz oder Neustart
 kdev awake on until 18:00   # wach bis 18:00 Uhr Kindle-Zeit, sonst morgen
 kdev status                 # Wach-Modus, Akku, Akku-Schutz, SSH, Adresse
 kdev app                    # die App auf dem Kindle öffnen
+kdev app reload kindle-tailscale  # offene Seite einer Kit-App neu laden
 kdev screenshot             # Bildschirm als PNG
 kdev wait                   # warten, bis der Kindle antwortet
 kdev awake off              # wieder Energie sparen

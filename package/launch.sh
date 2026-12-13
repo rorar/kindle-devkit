@@ -3,6 +3,10 @@
 # "kpm launch kindle-devkit ACTION [ARG ...]".
 #
 #   app                      open the app "Kindle Devkit"
+#   app-reload               load the open app page again (it reads its
+#                            session anew), without closing the app; exit
+#                            1 if the app is not open, 2 if the page did
+#                            not ask within 40 s
 #   awake-on [DURATION]      keep the Kindle awake: no screen saver, no sleep,
 #                            so Wi-Fi and SSH stay up. DURATION: 30m, 4h, 90s
 #                            (default 4h, at most 24h)
@@ -638,6 +642,7 @@ case "${1:-}" in
         light_undim
         app_open || { msg could_not_install_the_app; exit 1; } ;;
     app-watch) app_watch "${2:-}" "${3:-}" ;;
+    app-reload) app_reload ;;
     awake-on) shift; do_awake_on "$@" ;;
     awake-off) do_awake_off ;;
     awake-pause) do_awake_pause ;;

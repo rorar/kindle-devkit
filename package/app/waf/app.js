@@ -159,10 +159,13 @@
             AK.setIcon("dot", "off");
             AK.setHtml("details", "");
             AK.show("b-off", false);
+            AK.setText("b-reload", AK.kt("reload"));
+            AK.show("b-reload", true);
             AK.setActive("b-reset", false);
             AK.setActive("b-quick", false);
             return;
         }
+        AK.show("b-reload", false);
         AK.setActive("b-reset", true);
         AK.setActive("b-quick", true);
         AK.setLang(s.lang);
@@ -405,15 +408,20 @@
         draw();
     }
 
-    // About: unofficial tool, trademarks, license, version.
+    // About: unofficial tool, trademarks, license, version; Reload.
     function openInfo() {
         var html = '<div class="dtitle">' + esc(t("infoTitle")) + "</div>" +
             '<div class="dtext">' + esc(t("infoUnofficial")) + "</div>" +
             '<div class="dtext">' + esc(t("infoTrademarks")) + "</div>" +
             '<div class="dtext">' + esc(t("infoLicense", status ? status.package : "")) + "</div>" +
             '<div class="dtext">' + esc(t("infoThirdParty")) + "</div>" +
+            AK.button("reload", esc(AK.kt("reload")), "", "d-reload") +
             AK.button("close", esc(t("close")), "cancel", "d-close");
-        AK.dialog(html, function () { AK.closeDialog(); });
+        // Reload loads the page again without closing the app (app kit 2.1).
+        AK.dialog(html, function (a) {
+            if (a === "reload") { AK.reload(); return; }
+            AK.closeDialog();
+        });
     }
 
     // ---------------------------------------------------------- power
@@ -531,6 +539,7 @@
     AK.bindPress("b-custom", openCustom);
     AK.bindPress("b-until", openUntil);
     AK.bindPress("b-info", openInfo);
+    AK.bindPress("b-reload", function () { AK.reload(); });
     AK.bindPress("b-power", openPower);
     AK.bindPress("b-reset", openReset);
     AK.bindPress("b-quick", openQuick);

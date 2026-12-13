@@ -54,7 +54,7 @@ watchdog_failed=Der Autostart-Job /etc/upstart/kindle-devkit.conf ließ sich nic
 
 # App
 app.title=Kindle Devkit
-app.lost=Keine Verbindung zur App. Schließe die App und öffne sie neu.
+app.lost=Keine Verbindung zur App. Tippe auf „Neu laden“ oder schließe die App und öffne sie neu.
 app.stateOn=Bleibt wach
 app.stateInf=Bleibt wach
 app.stateOff=Wach-Modus aus

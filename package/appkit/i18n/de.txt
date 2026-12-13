@@ -4,6 +4,7 @@
 kit.cancel=Abbrechen
 kit.save=Speichern
 kit.loading=Wird geladen …
+kit.reload=Neu laden
 kit.quickTitle=Quick Actions
 kit.quickHint=Einzelne Einträge in der Bibliothek, neben der App. Wähle aus, welche.
 kit.folderTitle=Ordner wählen
