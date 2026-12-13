@@ -83,6 +83,7 @@ Internet and no LAN.
 | `dk_light` | `light 5` reaches powerd `flIntensity`, and back; `light 99` exits 2 |
 | `dk_app` | app server token and Origin checks, `/api/light` reaches powerd, mesquite shows the page (screenshot not blank) |
 | `dk_launcher` | the tiles keep awake 1 h, keep awake off and **Kindle Devkit** opened as the library opens them (appmgrd starts the jailbreak's sh_integration launcher); the launcher's run must end |
+| `dk_rootfs` | from a read-only `/`: `ui-watchdog on` writes the autostart job and `off` removes it, and `/` is read-only after each. Where the firmware's `mntroot` greps "ro" in the options and the kernel shows `errors=remount-ro` (5.14 and older), the log shows that the app kit remounted `/` itself; elsewhere that it did not need to |
 | `dk_uninstall` | package, app and scriptlets gone, keep-awake off |
 
 kindle-devkit is plain shell, so the scenario sets `device` and `oldkernel`

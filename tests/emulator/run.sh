@@ -35,7 +35,7 @@ DK_PKG=/mnt/us/kmc/kpm/packages/kindle-devkit
 DK_WAF=io.github.rorar.kindledevkit
 DK_RUN=/tmp/kindle-devkit
 
-ALL="env kpkg dk_install dk_awake dk_light dk_app dk_launcher dk_uninstall"
+ALL="env kpkg dk_install dk_awake dk_light dk_app dk_launcher dk_rootfs dk_uninstall"
 # The instances are the rows of firmware.tsv (shared with setup.sh). Its
 # column "set" names a scenario set; kindle-devkit is plain shell, so the
 # kernel version does not matter here.
@@ -46,7 +46,7 @@ set_scenarios() {
     case "$1" in
         full) echo "$ALL" ;;
         install) echo "env kpkg dk_install dk_awake dk_launcher dk_uninstall" ;;
-        device|oldkernel) echo "env dk_install dk_awake dk_light dk_uninstall" ;;
+        device|oldkernel) echo "env dk_install dk_awake dk_light dk_rootfs dk_uninstall" ;;
         *) return 1 ;;
     esac
 }
@@ -200,6 +200,31 @@ sc_dk_launcher() {
         vm_ssh "lipc-set-prop com.lab126.appmgrd stop $LAUNCHER_ID >/dev/null 2>&1; sleep 3; true"
     done
     vm_ssh "lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; true"
+}
+
+# The autostart job from a read-only /, like a Kindle whose boot left it
+# read-only: / must be read-only again after the job is written and after
+# it is removed. On firmware whose mntroot greps "ro" in the options
+# (5.14 and older, errors=remount-ro) "mntroot ro" does nothing there and
+# the app kit remounts / itself; the log must say so.
+sc_dk_rootfs() {
+    ensure_installed
+    vm_ssh "cd /tmp; sh $DK_PKG/launch.sh ui-watchdog off >/dev/null 2>&1; : >$DK_RUN/kindle-devkit.log; mount -o remount,ro /; true"
+    g 'grep " / " /proc/mounts; grep -c "grep .ro." /usr/sbin/mntroot'
+    check "no autostart job, / read-only before" '! test -e /etc/upstart/kindle-devkit.conf && grep " / " /proc/mounts | grep -q " ro,"'
+    g "cd /tmp; sh $DK_PKG/launch.sh ui-watchdog on 2>&1"
+    check "ui-watchdog on wrote the job /etc/upstart/kindle-devkit.conf" 'grep -q "start on framework_ready" /etc/upstart/kindle-devkit.conf'
+    check "root file system read-only after the job was written" 'grep " / " /proc/mounts | grep -q " ro,"'
+    g "cd /tmp; sh $DK_PKG/launch.sh ui-watchdog off 2>&1"
+    check "ui-watchdog off removed the job" '! test -e /etc/upstart/kindle-devkit.conf'
+    check "root file system read-only after the job was removed" 'grep " / " /proc/mounts | grep -q " ro,"'
+    g "grep 'root file system' $DK_RUN/kindle-devkit.log"
+    if vm_ssh 'grep -q "grep .ro." /usr/sbin/mntroot && grep " / " /proc/mounts | grep -q "errors=remount-ro"'; then
+        check "mntroot ro did nothing; the kit remounted / read-only (log, twice)" "[ \$(grep -c 'still writable after mntroot ro: remounted read-only' $DK_RUN/kindle-devkit.log) = 2 ]"
+    else
+        check "mntroot ro was enough; the kit did not remount /" "! grep -q 'still writable after mntroot ro' $DK_RUN/kindle-devkit.log"
+    fi
+    vm_ssh "cd /tmp; sh $DK_PKG/launch.sh ui-watchdog on >/dev/null 2>&1; true"
 }
 
 sc_dk_uninstall() {

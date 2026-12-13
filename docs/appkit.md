@@ -160,7 +160,8 @@ Test and development variables: `AK_AUTOTEST` (see [Test hooks](#test-hooks)), `
 | `ak_is_quick NAME` | 0 if NAME is one of `AK_QUICK_ACTIONS` |
 | `ak_quick_valid VALUE` | 0 for `on`, `off` or a comma list of quick actions; `valid_setting` uses it for `AK_QUICK_SETTING` |
 | `ak_quick_selected` | the chosen quick actions, one per line |
-| `mntroot_rw`, `mntroot_ro` | root file system writable / read-only (`mntroot`, else `mount -o remount`) |
+| `mntroot_rw`, `mntroot_ro` | root file system writable / read-only (`mntroot`, else `mount -o remount`); `mntroot_ro` remounts `/` read-only itself if it was read-only before and `mntroot ro` left it writable |
+| `ak_root_ro` | 0 if `/` is mounted read-only (`/proc/mounts`) |
 | `ak_autostart_job_text RUN_ACTION` | prints the upstart job |
 | `ak_autostart_on RUN_ACTION` | writes the job, checks it and rolls back; 0 ok, 1 failed, 2 bad action, see [Autostart](#autostart) |
 | `ak_autostart_off` | removes the job; without a job the root file system stays untouched |
@@ -393,6 +394,7 @@ end script
 - `start on framework_ready`, no `respawn`: the action runs once, after the Kindle framework is up. It runs detached, so a slow action does not hold up the boot.
 - The job does nothing if the kill switch `NO_AUTOSTART` exists in the data folder (create it over USB, also when the Kindle no longer starts the app), or if the package is gone (the job outlives a removal that did not clean up).
 - `ak_autostart_on RUN_ACTION` makes the root file system writable (`mntroot rw`) only for the write and sets it back to read-only at once. A trap sets it back also when the script exits or gets HUP, INT or TERM; the trap replaces EXIT, HUP, INT and TERM traps of the caller. Then it reads the job back. If the job is not exactly the text, it removes the job again and returns 1. A job with the same text stays as it is, without touching the root file system. RUN_ACTION must be `a-z 0-9 -` (else 2).
+- If `/` was read-only before and is still writable after `mntroot ro`, `mntroot_ro` remounts it read-only itself (`mount -o remount,ro /`) and logs it ("root file system still writable after mntroot ro: remounted read-only", or that the remount failed). Amazon's `mntroot` of firmware 5.14 and older takes `/` for read-only when "ro" is anywhere in its options, and the kernel shows `errors=remount-ro` there, so `mntroot ro` did nothing (Paperwhite 5 with 5.14.1.1, seen in the emulator). A `/` that was writable before stays writable: the kit leaves it as it found it. `ak_root_ro` tells whether `/` is read-only (first option of the last `/` line of `/proc/mounts`).
 - `ak_autostart_off` and `ak_remove_upstart_job` touch the root file system only if there is a job. Call `ak_remove_upstart_job` in the full uninstall (not in `uninstall.sh upgrade`, so the autostart survives an upgrade).
 - `AK_AUTOSTART_NOTE` replaces the middle comment lines. The kit writes, for kindle-tailscale's values, byte for byte the job that kindle-tailscale writes today (`tests/fixtures/kts-autostart.conf`, checked by `tests/run.sh`), so the jobs on the Kindles stay valid when it moves to the kit.
 

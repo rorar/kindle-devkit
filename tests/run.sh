@@ -69,21 +69,54 @@ case "$2" in
 esac
 EOS
     printf '#!/bin/sh\necho "sqlite3 $*" >>"$STATE/calls"\nexit ${STUB_SQLITE_RC:-0}\n' >"$R/stubs/sqlite3"
-    # mntroot: rw makes etc/upstart writable, ro read-only again. Test
-    # modes: mntroot_fail (rw does nothing), mntroot_corrupt (ro damages
-    # the jobs, like a write that did not land), mntroot_slow (rw waits).
+    # The root file system in proc/mounts, as the kernel shows it on a
+    # Paperwhite 5 (errors=remount-ro). _root ro|rw changes it and
+    # etc/upstart with it (no call is recorded: it stands for the kernel).
+    printf 'rootfs / rootfs rw 0 0\n/dev/root / ext3 ro,noatime,nodiratime,errors=remount-ro,data=ordered 0 0\n' >"$R/proc/mounts"
+    cat >"$R/stubs/_root" <<'EOS'
+#!/bin/sh
+case "$1" in
+    ro) sed -i 's|^\(/dev/root / [^ ]* \)rw,|\1ro,|' "$KT_ROOT/proc/mounts"; chmod a-w "$KT_ROOT/etc/upstart" ;;
+    rw) sed -i 's|^\(/dev/root / [^ ]* \)ro,|\1rw,|' "$KT_ROOT/proc/mounts"; chmod u+w "$KT_ROOT/etc/upstart" ;;
+esac
+EOS
+    # mntroot like Amazon's: it reads the options of / and remounts only
+    # if the state differs. Firmware 5.15 and newer read the first option;
+    # with mntroot_grepro it greps "ro" anywhere, like 5.14 and older, so
+    # errors=remount-ro makes a writable / look read-only and "ro" does
+    # nothing. Test modes: mntroot_fail (rw does nothing), mntroot_corrupt
+    # (ro damages the jobs, like a write that did not land), mntroot_slow
+    # (rw waits).
     cat >"$R/stubs/mntroot" <<'EOS'
 #!/bin/sh
 echo "mntroot $*" >>"$STATE/calls"
+opts=$(awk '$2 == "/" { o = $4 } END { print o }' "$KT_ROOT/proc/mounts")
+if [ -f "$STATE/mntroot_grepro" ]; then
+    case "$opts" in *ro*) cur=ro ;; *) cur=rw ;; esac
+else
+    cur=${opts%%,*}
+fi
 case "$1" in
     rw) [ -f "$STATE/mntroot_slow" ] && sleep 3
-        [ -f "$STATE/mntroot_fail" ] || chmod u+w "$KT_ROOT/etc/upstart" ;;
+        [ -f "$STATE/mntroot_fail" ] && exit 0
+        [ "$cur" = ro ] && "$KT_STUBS/_root" rw ;;
     ro) if [ -f "$STATE/mntroot_corrupt" ]; then
             for f in "$KT_ROOT"/etc/upstart/*.conf; do [ -f "$f" ] && echo "# damaged" >>"$f"; done
         fi
-        chmod a-w "$KT_ROOT/etc/upstart" ;;
+        [ "$cur" = rw ] && "$KT_STUBS/_root" ro ;;
 esac
 exit 0
+EOS
+    # mount: only "-o remount,ro|rw /"; mount_fail makes it fail.
+    cat >"$R/stubs/mount" <<'EOS'
+#!/bin/sh
+echo "mount $*" >>"$STATE/calls"
+[ -f "$STATE/mount_fail" ] && exit 1
+case "$*" in
+    "-o remount,ro /") "$KT_STUBS/_root" ro ;;
+    "-o remount,rw /") "$KT_STUBS/_root" rw ;;
+    *) exit 1 ;;
+esac
 EOS
     printf '#!/bin/sh\necho "tcpsvd $*" >>"$STATE/calls"\nexec sleep 30\n' >"$R/stubs/tcpsvd"
     printf '#!/bin/sh\nexec "$@"\n' >"$R/stubs/setsid"
@@ -502,6 +535,52 @@ if not_root; then
 else
     skip "kit: autostart: a root file system that stays read-only" "a user other than root"
 fi
+
+# Old firmware (5.14 and older, Paperwhite 5 with 5.14.1.1): "mntroot ro"
+# leaves / writable, so the kit remounts it read-only itself, but only if
+# it was read-only before.
+root_first() { awk '$2 == "/" { o = $4 } END { split(o, a, ","); print a[1] }' "$R/proc/mounts"; }
+check "ak_root_ro reads the last / line of proc/mounts" 'lib ak_root_ro && [ "$(root_first)" = ro ]'
+sed -i 's|^\(/dev/root / [^ ]* \)ro,|\1rw,|' "$R/proc/mounts"
+check "ak_root_ro is false for a writable /" '! lib ak_root_ro'
+mv "$R/proc/mounts" "$R/proc/mounts.x"
+check "ak_root_ro is false without proc/mounts" '! lib ak_root_ro'
+mv "$R/proc/mounts.x" "$R/proc/mounts"
+"$R/stubs/_root" ro
+lib ak_autostart_off
+: >"$STATE/calls"
+lib ak_autostart_on boot-restore
+check "new firmware: mntroot ro is enough, no remount of the kit" '[ $? = 0 ] && [ -f "$JOB" ] && [ "$(root_first)" = ro ] && ! grep -q "^mount" "$STATE/calls" && ! grep -q "remounted read-only" "$RUNDIR/kindle-devkit.log"'
+lib ak_autostart_off
+touch "$STATE/mntroot_grepro"
+: >"$STATE/calls"
+lib ak_autostart_on boot-restore
+check "old firmware: autostart on leaves / read-only (the kit remounts it)" '[ $? = 0 ] && [ -f "$JOB" ] && [ "$(root_first)" = ro ] && [ "$(tr "\n" , <"$STATE/calls")" = "mntroot rw,mntroot ro,mount -o remount,ro /," ]'
+check "old firmware: the remount is in the log" 'grep -q "root file system still writable after mntroot ro: remounted read-only" "$RUNDIR/kindle-devkit.log"'
+if not_root; then
+    check "old firmware: etc/upstart is read-only again" '[ ! -w "$R/etc/upstart" ]'
+else
+    skip "kit: autostart: old firmware: etc/upstart is read-only again" "a user other than root"
+fi
+: >"$STATE/calls"
+lib ak_autostart_off
+check "old firmware: autostart off leaves / read-only (the kit remounts it)" '[ $? = 0 ] && [ ! -e "$JOB" ] && [ "$(root_first)" = ro ] && [ "$(tr "\n" , <"$STATE/calls")" = "mntroot rw,mntroot ro,mount -o remount,ro /," ]'
+"$R/stubs/_root" rw
+: >"$STATE/calls"
+lib ak_autostart_on boot-restore
+check "old firmware: a / that was writable before stays writable (no remount)" '[ $? = 0 ] && [ -f "$JOB" ] && [ "$(root_first)" = rw ] && ! grep -q "^mount" "$STATE/calls"'
+lib ak_autostart_off
+"$R/stubs/_root" ro
+touch "$STATE/mount_fail"
+: >"$RUNDIR/kindle-devkit.log"
+lib ak_autostart_on boot-restore
+check "old firmware: a failed remount is logged, the job stays" '[ $? = 0 ] && [ -f "$JOB" ] && [ "$(root_first)" = rw ] && grep -q "mount -o remount,ro / failed" "$RUNDIR/kindle-devkit.log"'
+rm -f "$STATE/mount_fail"
+lib ak_autostart_off
+check "old firmware: after a failed remount the next change finds / writable and leaves it" '[ ! -e "$JOB" ] && [ "$(root_first)" = rw ]'
+"$R/stubs/_root" ro
+rm -f "$STATE/mntroot_grepro"
+
 touch "$STATE/mntroot_slow"
 : >"$STATE/calls"
 sh -c '. "$PKG_DIR/lib.sh"; ak_autostart_on boot-restore' &

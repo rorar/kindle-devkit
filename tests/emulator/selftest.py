@@ -162,6 +162,11 @@ class Classify(unittest.TestCase):
         self.assertEqual(self.c(make_row(TMP.name, summary, checks, facts=fixed))["class"], "PACKAGE")
         # A result from before the fact existed stays PACKAGE.
         self.assertEqual(self.c(make_row(TMP.name, summary, checks))["class"], "PACKAGE")
+        # The app kit sets a read-only / back itself (scenarios *_rootfs):
+        # there the quirk does not apply, a writable / is the package's.
+        rootfs = {"ts_rootfs": [(False, "root file system read-only after the job was written")]}
+        v = self.c(make_row(TMP.name, [f"{KEY} ts_rootfs FAIL 9s (1 failed checks)"], rootfs, facts=pw5))
+        self.assertEqual(v["class"], "PACKAGE")
 
     def test_stale_quirk_is_reported(self):
         d = make_row(TMP.name, [f"{KEY} kpkg PASS 5s"], {"kpkg": [(True, "kpkg from tools/build.sh installs with KPM 0.2.2")]})

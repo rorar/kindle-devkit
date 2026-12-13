@@ -842,9 +842,18 @@ ak_quick_selected() {
 # gone. The root file system is read-only; the kit makes it writable only
 # for the change and always sets it back, also on exit or a signal.
 
+# ak_root_ro returns 0 if / is mounted read-only: the first option of the
+# last "/" line of /proc/mounts (the real root, after a "rootfs" line) is
+# "ro". An unreadable file counts as writable.
+ak_root_ro() {
+    awk '$2 == "/" { o = $4 } END { split(o, a, ","); exit (a[1] == "ro" ? 0 : 1) }' "$KT_ROOT/proc/mounts" 2>/dev/null
+}
+
 # mntroot_rw and mntroot_ro make the root file system writable and
 # read-only again (mntroot of the Kindle, else mount -o remount).
+# mntroot_rw remembers whether / was read-only before.
 mntroot_rw() {
+    if ak_root_ro; then _ak_root_was_ro=1; else _ak_root_was_ro=0; fi
     if [ -n "${KT_STUBS:-}" ] || command -v mntroot >/dev/null 2>&1; then
         sys mntroot rw >/dev/null 2>&1
     else
@@ -852,12 +861,27 @@ mntroot_rw() {
     fi
 }
 
+# mntroot_ro: if / was read-only before mntroot_rw and is still writable
+# after "mntroot ro", it remounts / read-only itself and logs it. Amazon's
+# mntroot of firmware 5.14 and older takes / for read-only when "ro" is
+# anywhere in its options, and the kernel shows "errors=remount-ro" there,
+# so "mntroot ro" did nothing (Paperwhite 5 with 5.14.1.1). Returns 1 only
+# if / stays writable although it was read-only before.
 mntroot_ro() {
     if [ -n "${KT_STUBS:-}" ] || command -v mntroot >/dev/null 2>&1; then
         sys mntroot ro >/dev/null 2>&1
     else
         mount -o remount,ro / >/dev/null 2>&1
     fi
+    [ "${_ak_root_was_ro:-0}" = 1 ] || return 0
+    ak_root_ro && return 0
+    sys mount -o remount,ro / >/dev/null 2>&1
+    if ak_root_ro; then
+        log "root file system still writable after mntroot ro: remounted read-only"
+        return 0
+    fi
+    log "root file system still writable after mntroot ro; mount -o remount,ro / failed"
+    return 1
 }
 
 # _ak_root_open and _ak_root_close bracket a change of the root file

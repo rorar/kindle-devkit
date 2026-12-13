@@ -7,6 +7,11 @@
 - **Development tools in one place.** `tools/dev-requirements.tsv` lists every tool of the checks (lowest version, version in CI, required or optional, what is skipped without it, Arch and Debian packages). `tools/dev-check.sh` shows which are there and which tests are skipped without the others; it exits with 1 if a required tool is missing. `tools/check-all.sh` runs all checks (`--fast`: lint, texts, shared files; `--full`: also `tests/run.sh` with the busybox 1.28.3 and 1.34.1 of the Kindles; `--emu`: also the emulator) and ends with a summary with the number of skipped tests; `--strict` makes every skip a failure. `tools/dev/Containerfile` (Ubuntu 24.04, fixed versions, both busybox versions built from source) runs `check-all.sh --strict` with nothing skipped; `.github/workflows/check.yml` does it on every push and pull request (not run on GitHub yet). These files are the same in kindle-tailscale; `tools/sync-devtools.sh` copies and checks them.
 - `tests/run.sh` prints `skip - GROUP: needs TOOL` for each block of tests that cannot run (before, most were left out without a word, for example as root or without the kindle-tailscale checkout), and its last line counts them.
 
+### Fixed
+
+- App kit: **the root file system stays read-only on firmware 5.14 and older.** Amazon's `mntroot` there takes `/` for read-only when "ro" is anywhere in its options, and the kernel shows `errors=remount-ro`, so `mntroot ro` after writing or removing the autostart job did nothing and `/` stayed writable (Paperwhite 5 with 5.14.1.1 in the emulator). `mntroot_rw` now remembers whether `/` was read-only; if it is still writable after `mntroot ro`, `mntroot_ro` runs `mount -o remount,ro /` and logs it. A `/` that was writable before stays as it was. New `ak_root_ro`. Tests with a stand-in `mntroot` of both kinds (first option, "ro" anywhere) and a failing remount; emulator scenario `dk_rootfs` (in the sets `device` and `full`); the quirk `mntroot-grep-ro` of `known-quirks.tsv` now covers only the install and uninstall checks, where the boot already left `/` writable.
+- `tools/dev/build-busybox.sh` links no libcrypt (busybox's own crypt, `CRYPT_AVAILABLE=n`): Arch has no static `libcrypt.a`, so the static build failed there.
+
 ## [0.6.1] - 2026-12-13
 
 ### Added
