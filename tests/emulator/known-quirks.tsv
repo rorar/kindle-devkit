@@ -2,7 +2,7 @@
 # A failed check that matches no line here makes the row PACKAGE: a regression or a new finding.
 # where: setup (setup logs), infra (INFRA lines of summary.txt), or a scenario name (* and ? allowed).
 # when: - or fact~regex joined by " & " (facts: row, repo, kpm, busybox, kernel, build).
-# class: UNSUPPORTED, INFRA, SOURCE for setup/infra; EMULATOR, PACKAGE-KNOWN, UNSUPPORTED for checks.
+# class: UNSUPPORTED, INFRA, SOURCE for setup/infra; EMULATOR, FIRMWARE, PACKAGE-KNOWN, UNSUPPORTED for checks.
 # id	class	where	when	pattern	note
 import-no-bootloader	UNSUPPORTED	setup	-	recovery package is missing bootloader	eink download cannot import this update package (no U-Boot in it)
 create-no-usb-storage	UNSUPPORTED	setup	-	stock userstore USB storage module setup was not found	eink create cannot prepare this root file system
@@ -19,3 +19,4 @@ qemu-killed	INFRA	infra	-	SIGKILL	QEMU was killed (memory cap or OOM)
 boot-timeout	INFRA	infra	-	boot did not reach the framework	boot did not reach the framework in time
 instance-busy	INFRA	infra	-	instance missing or busy	the instance is missing or another run uses it
 jailbreak-incomplete	UNSUPPORTED	env	-	\(jailbreak\)$	jb.sh did not give KPM and an executable /mnt/us in the emulator
+mntroot-grep-ro	FIRMWARE	*	root_opts~^rw,.*ro & mntroot_test~^grep-ro$	^root file system (still )?read-only( again)?$	mntroot of old firmware (PW5 5.14.1.1) greps 'ro' anywhere in the mount options; with errors=remount-ro shown it takes a rw root for ro, so 'mntroot ro' (boot and package) does nothing
