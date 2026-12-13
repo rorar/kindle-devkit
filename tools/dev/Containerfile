@@ -33,10 +33,12 @@ ARG ZLIB_NG_COMPAT_SHA256=f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b31
 ARG DEJAVU_ARCH_BUILD_VERSION=2.37+18+g9b5d1b2f-8
 ARG DEJAVU_ARCH_BUILD_SHA256=d46da489e776dd3d74def85d6d613509db408e9de7a7e3445c63832fd3798e65
 ARG DEJAVU_SERIF_BOLD_SHA256=8061b471398f4903262c0050d2c9eeb96a78bdbaee759710fe1cec9386bfbe03
+ARG PILLOW_VERSION=13.0.0
+ARG PILLOW_WHEEL_SHA256=42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates && \
     apt-get update --snapshot "$UBUNTU_SNAPSHOT" && ls /var/lib/apt/lists | grep -q '^snapshot\.ubuntu\.com_' && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --snapshot "$UBUNTU_SNAPSHOT" \
-        build-essential bzip2 ca-certificates cmake curl zstd && \
+        build-essential bzip2 ca-certificates cmake curl python3-pip zstd && \
     rm -rf /var/lib/apt/lists/*
 COPY build-busybox.sh /usr/local/lib/kindle-dev/build-busybox.sh
 # The busybox ash of the Kindles: 1.28.3 (firmware 5.11 to 5.15) and 1.34.1
@@ -65,6 +67,12 @@ RUN curl -fsSL --retry 3 -o /tmp/ttf-dejavu.pkg.tar.zst \
     mv /tmp/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf /opt/fonts/ && \
     echo "$DEJAVU_SERIF_BOLD_SHA256  /opt/fonts/DejaVuSerif-Bold.ttf" | sha256sum -c - && \
     rm -rf /tmp/ttf-dejavu.pkg.tar.zst /tmp/usr
+# Pillow of PyPI (the wheel for Python 3.12, by hash): Ubuntu's 10.2 places
+# text at a fractional x differently, so the tile "always" of kindle-devkit
+# would differ.
+RUN echo "pillow==$PILLOW_VERSION --hash=sha256:$PILLOW_WHEEL_SHA256" >/tmp/req.txt && \
+    pip install --target /opt/pillow --no-deps --only-binary=:all: --require-hashes -r /tmp/req.txt && \
+    rm /tmp/req.txt
 
 # ---------------------------------------------------------------- final image
 FROM docker.io/library/ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
@@ -83,12 +91,13 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --snapshot "$UBUNTU_SNAPSHOT" \
         bash ca-certificates coreutils curl diffutils e2fsprogs findutils fontconfig \
         fonts-dejavu-core git gzip librsvg2-bin luajit lzop procps python3 \
-        python3-pil tar util-linux xz-utils && \
+        tar util-linux xz-utils && \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /opt/busybox-1.28.3/busybox /opt/busybox-1.28.3/busybox
 COPY --from=build /opt/busybox-1.34.1/busybox /opt/busybox-1.34.1/busybox
 COPY --from=build /opt/zlib-ng/lib/ /usr/local/lib/
+COPY --from=build /opt/pillow/ /usr/local/lib/python3.12/dist-packages/
 # tools/make-icon.py looks in /usr/share/fonts/TTF first.
 COPY --from=build /opt/fonts/DejaVuSerif-Bold.ttf /usr/share/fonts/TTF/DejaVuSerif-Bold.ttf
 RUN ldconfig && python3 -I -c 'import zlib; assert zlib.ZLIB_RUNTIME_VERSION.endswith("zlib-ng"), zlib.ZLIB_RUNTIME_VERSION'

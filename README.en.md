@@ -276,7 +276,7 @@ shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/
 ```sh
 sh tools/dev-check.sh            # which tools are there, which tests are skipped without the others
 sh tools/check-all.sh --fast     # static checks: shellcheck, ruff, actionlint, texts, shared files, about 15 s
-sh tools/check-all.sh            # --full: also tests/run.sh with busybox 1.28.3 and 1.34.1, about 4 min
+sh tools/check-all.sh            # --full: also tests/run.sh with busybox 1.28.3 and 1.34.1, about 6 min
 sh tools/check-all.sh --strict   # a skipped test counts as a failure (CI)
 ```
 
@@ -284,7 +284,7 @@ sh tools/check-all.sh --strict   # a skipped test counts as a failure (CI)
 
 Kindles with firmware 5.11 to 5.15 have busybox 1.28.3, firmware 5.16 to 5.19 has 1.34.1 (read in the emulator). `--full` runs `tests/run.sh` once with each as `BUSYBOX`; `sh tools/dev/build-busybox.sh 1.28.3 ~/.local/opt/busybox-1.28.3` builds one (static, from busybox.net, checked by SHA-256). Some tests also need the kindle-tailscale checkout next to this one (or `KTS_REPO`) and a user other than root.
 
-The icon tests compare PNG files byte for byte; the committed PNGs were made on Arch Linux (zlib-ng-compat 2.3.3, DejaVu Serif Bold of `ttf-dejavu` 2.37+18+g9b5d1b2f). Another zlib gives the same pixels in other bytes, and Debian's DejaVu 2.37 draws "always" a little differently, so these tests fail there; `tools/dev-check.sh` shows it (`zlib-ng-compat`, `dejavu-arch-build`).
+The icon tests compare PNG files byte for byte; the committed PNGs were made on Arch Linux (Pillow 13, zlib-ng-compat 2.3.3, DejaVu Serif Bold of `ttf-dejavu` 2.37+18+g9b5d1b2f). Another zlib gives the same pixels in other bytes, and Pillow 10.2 (Ubuntu 24.04) draws "always" one sub-pixel off, so these tests fail there; `tools/dev-check.sh` shows it (`pillow`, `zlib-ng-compat`, `dejavu-arch-build`).
 
 `tools/dev/Containerfile` (Ubuntu 24.04) has every tool at a fixed version (a dated Ubuntu snapshot; release downloads and source builds checked by SHA-256). In it, `tools/check-all.sh --strict` runs with nothing skipped:
 

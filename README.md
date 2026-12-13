@@ -276,7 +276,7 @@ shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/
 ```sh
 sh tools/dev-check.sh            # welche Werkzeuge da sind, welche Tests ohne die anderen entfallen
 sh tools/check-all.sh --fast     # statische Prüfungen: shellcheck, ruff, actionlint, Texte, gemeinsame Dateien, etwa 15 s
-sh tools/check-all.sh            # --full: auch tests/run.sh mit busybox 1.28.3 und 1.34.1, etwa 4 min
+sh tools/check-all.sh            # --full: auch tests/run.sh mit busybox 1.28.3 und 1.34.1, etwa 6 min
 sh tools/check-all.sh --strict   # ein übersprungener Test zählt als Fehler (CI)
 ```
 
@@ -284,7 +284,7 @@ sh tools/check-all.sh --strict   # ein übersprungener Test zählt als Fehler (C
 
 Kindles mit Firmware 5.11 bis 5.15 haben busybox 1.28.3, Firmware 5.16 bis 5.19 hat 1.34.1 (im Emulator gelesen). `--full` führt `tests/run.sh` mit jeder davon als `BUSYBOX` aus; `sh tools/dev/build-busybox.sh 1.28.3 ~/.local/opt/busybox-1.28.3` baut eine (statisch, von busybox.net, per SHA-256 geprüft). Manche Tests brauchen außerdem den kindle-tailscale-Checkout daneben (oder `KTS_REPO`) und einen anderen Benutzer als root.
 
-Die Symbol-Tests vergleichen PNG-Dateien Byte für Byte; die eingecheckten PNGs entstanden unter Arch Linux (zlib-ng-compat 2.3.3, DejaVu Serif Bold aus `ttf-dejavu` 2.37+18+g9b5d1b2f). Eine andere zlib ergibt dieselben Pixel in anderen Bytes, und Debians DejaVu 2.37 zeichnet „always“ etwas anders, dort schlagen diese Tests fehl; `tools/dev-check.sh` zeigt es (`zlib-ng-compat`, `dejavu-arch-build`).
+Die Symbol-Tests vergleichen PNG-Dateien Byte für Byte; die eingecheckten PNGs entstanden unter Arch Linux (Pillow 13, zlib-ng-compat 2.3.3, DejaVu Serif Bold aus `ttf-dejavu` 2.37+18+g9b5d1b2f). Eine andere zlib ergibt dieselben Pixel in anderen Bytes, und Pillow 10.2 (Ubuntu 24.04) zeichnet „always“ um einen Bruchteil eines Pixels verschoben, dort schlagen diese Tests fehl; `tools/dev-check.sh` zeigt es (`pillow`, `zlib-ng-compat`, `dejavu-arch-build`).
 
 `tools/dev/Containerfile` (Ubuntu 24.04) hat jedes Werkzeug in einer festen Version (ein datierter Ubuntu-Snapshot; Release-Downloads und Quell-Builds per SHA-256 geprüft). Darin läuft `tools/check-all.sh --strict` ohne übersprungenen Test:
 
