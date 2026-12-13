@@ -52,13 +52,27 @@ quick_actions=off
 auto_dismiss_dialogs=off
 
 # Watchdog of the user interface: on starts the user interface again when
-# it stays stopped for 45 seconds after it ran, for example a white screen
-# after the display server (X) crashed; the Kindle restarts X by itself,
-# but not the rest. At most 3 times an hour, not while KOReader runs.
-# Whenever the user interface stops while keep-awake, the dialog watcher or
-# this watchdog runs, a crash log is written to
-# /mnt/us/kindle-devkit/crash-DATE-TIME.log (the newest 10 are kept), also
-# with off. on also writes the upstart job /etc/upstart/kindle-devkit.conf.
+# the display server (X) crashed and the Kindle restarted only X: the
+# screen would stay white until the next restart. It acts 15 seconds
+# after such a crash, at most 3 times an hour, not while KOReader runs and
+# not during a firmware update. Whenever the user interface stops while
+# keep-awake, the dialog watcher or this watchdog runs, a crash log is
+# written to /mnt/us/kindle-devkit/crash-DATE-TIME.log (the newest 10 are
+# kept), also with off. on writes the upstart job
+# /etc/upstart/kindle-devkit.conf, so the watchdog runs after a restart.
 # Change it with "kpm launch kindle-devkit ui-watchdog on|off".
-# off or on. Default: off
-ui_watchdog=off
+# off or on. Default: on
+ui_watchdog=on
+
+# Record crashes of the display server (X), for troubleshooting. on changes
+# a setting of the whole Kindle: the kernel setting core_pattern (where
+# crash data of every program goes) is saved and replaced by a handler of
+# this package. It keeps only cores of X, in /mnt/us/kindle-devkit/cores/
+# (the newest 3, at most 16 MB each), and passes every other one on as
+# before. Amazon's own crash reports may change while it is on. off (and
+# reset, uninstall) puts the saved setting back. The kernel forgets it at
+# a restart; while on, the autostart job sets it again. Copy the cores to
+# your computer with "kdev crash pull". Switch it off when you are done.
+# Change it in the app or with "kpm launch kindle-devkit crash-capture
+# on|off". off or on. Default: off
+crash_capture=off

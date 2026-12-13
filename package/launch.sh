@@ -40,15 +40,22 @@
 #                            settings.default (the language stays), state.txt
 #                            and the autostart job removed, quick actions off,
 #                            dialog watcher off
-#   dismiss                  close the known blocking dialogs on the screen
+#   dismiss [app-error]      close the known blocking dialogs on the screen
 #                            once ("Cloud ist nicht verfügbar", "Softwarefehler",
 #                            see dialogs.sh). One line per modal window:
 #                            dismissed NAME, failed NAME or unknown KIND W H X Y.
 #                            Exit code 0 closed, 1 none there, 2 only unknown
-#                            ones, 3 a known one did not close
+#                            ones, 3 a known one did not close. With
+#                            app-error only "Application Error" (the app kit
+#                            of another package calls it when its app did
+#                            not start)
 #   dialogs on|off|status    on: a watcher closes "Cloud ist nicht verfügbar"
 #                            whenever it appears, also after a restart (the
 #                            autostart job); off: the watcher stops
+#   crash-capture on|off|status
+#                            on: keep a core of the X server when it crashes
+#                            (changes the kernel setting core_pattern, see
+#                            capture.sh); off: the setting from before
 #   ui-watchdog on|off|status
 #                            on: when the user interface stays stopped (a
 #                            white screen after a crash of X), start it
@@ -189,12 +196,15 @@ do_status() {
     echo "quick_actions=$(ak_quick_selected | tr '\n' ',' | sed 's/,$//')"
     dialog_lines
     ui_lines
+    capture_lines
 }
 
 # ui_lines prints the watchdog setting and the newest crash log of the UI
 # guard, if any.
 ui_lines() {
     echo "ui_watchdog=$(get ui_watchdog)"
+    _uxr=$(x_restarts)
+    [ "$_uxr" = 0 ] || echo "x_restarts=$_uxr"
     # shellcheck disable=SC2012 # names of our own files
     _uc=$(ls -t "$AK_DATA_DIR"/crash-*.log 2>/dev/null | head -n 1)
     [ -n "$_uc" ] && echo "ui_crash_last=$_uc"
@@ -221,6 +231,25 @@ do_ui_watchdog() {
     if [ "$1" = on ]; then msg watchdog_on; else msg watchdog_off; fi
 }
 
+# do_crash_capture on|off|status switches the crash capture of X
+# (capture.sh). on also writes the autostart job (the kernel forgets the
+# setting at a restart). 1: it could not be set (the setting stays off).
+do_crash_capture() {
+    case "${1:-status}" in
+        status) capture_lines; return 0 ;;
+        on|off) set_setting crash_capture "$1" || return 1 ;;
+        *) msg bad_capture "$1"; return 2 ;;
+    esac
+    if ! capture_apply || ! remember_apply; then
+        set_setting crash_capture off
+        capture_apply
+        remember_apply
+        msg capture_failed
+        return 1
+    fi
+    if [ "$1" = on ]; then msg capture_on; else msg capture_off; fi
+}
+
 # dialog_lines prints the dialog setting, whether its watcher runs, and the
 # last dismissal.
 dialog_lines() {
@@ -232,9 +261,12 @@ dialog_lines() {
     return 0
 }
 
-# do_dismiss closes the known dialogs once (see dialogs.sh).
+# do_dismiss [app-error] closes the known dialogs once (see dialogs.sh);
+# with app-error only "Application Error" (used by the app kit of other
+# packages when their app did not start).
 do_dismiss() {
-    _out=$(dlg_dismiss)
+    case "${1:-}" in ""|app-error) ;; *) msg usage; return 2 ;; esac
+    _out=$(dlg_dismiss "${1:-}")
     _rc=$?
     [ -n "$_out" ] && echo "$_out"
     [ "$_rc" = 1 ] && echo "none"
@@ -310,6 +342,10 @@ do_reset() {
     fi
     quick_install
     rescan_library
+    # The defaults: crash capture off, the watchdog on.
+    capture_apply
+    remember_apply || log "reset: could not write the autostart job"
+    dialogs_apply
     log "reset (lang=$_lang)"
     msg reset_done
 }
@@ -327,8 +363,10 @@ do_boot_restore() {
         return 0
     fi
     dialogs_apply
+    # The kernel forgot core_pattern at the restart: set it again if wanted.
+    capture_apply
     if ! autostart_wanted; then
-        log "boot-restore: remember, auto_dismiss_dialogs and ui_watchdog are off, removing the autostart job"
+        log "boot-restore: remember, auto_dismiss_dialogs, ui_watchdog and crash_capture are off, removing the autostart job"
         ak_autostart_off
         rm -f "$STATE_FILE"
         return 0
@@ -612,9 +650,10 @@ case "${1:-}" in
     quick) do_quick "${2:-}" ;;
     reset) do_reset ;;
     boot-restore) do_boot_restore ;;
-    dismiss) do_dismiss ;;
+    dismiss) do_dismiss "${2:-}" ;;
     dialogs) do_dialogs "${2:-status}" ;;
     ui-watchdog) do_ui_watchdog "${2:-status}" ;;
+    crash-capture) do_crash_capture "${2:-status}" ;;
     dialog-watch) do_dialog_watch ;;
     watch) do_watch ;;
     *) msg usage; exit 2 ;;

@@ -17,6 +17,9 @@ PKG_DIR=${PKG_DIR:-$(cd "$(dirname "$0")" && pwd)}
 log "uninstall ${1:-full}"
 stop_app_server
 stop_dialog_watcher
+# The handler is a file of the package: put core_pattern back first
+# (install.sh sets it again after an upgrade if crash_capture=on).
+capture_restore
 
 if [ "${1:-}" = upgrade ]; then
     sh "$PKG_DIR/launch.sh" awake-pause >/dev/null 2>&1

@@ -5,7 +5,7 @@ _name=English
 _flag=gb
 
 # Messages of the scripts
-usage=usage: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | remember [on|off|status] | quick [off|on|LIST] | reset | dismiss | dialogs [on|off|status] | ui-watchdog [on|off|status] | status
+usage=usage: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | remember [on|off|status] | quick [off|on|LIST] | reset | dismiss | dialogs [on|off|status] | ui-watchdog [on|off|status] | crash-capture [on|off|status] | status
 bad_duration=Bad duration: {1} (examples: 30m, 4h, inf, until 18:00)
 bad_time=Bad time of day: {1} (example: until 18:00)
 battery_too_low=Battery {1} % is below the battery guard of {2} %, and no charger is connected.
@@ -46,6 +46,10 @@ dialogs_failed=Could not write the autostart job /etc/upstart/kindle-devkit.conf
 bad_watchdog=Unknown value: {1} (on, off or status)
 watchdog_on=UI watchdog is on: when the user interface stays stopped (white screen), it is started again, also after a restart. Autostart job: /etc/upstart/kindle-devkit.conf
 watchdog_off=UI watchdog is off. A crash log is still written while keep-awake or the dialog watcher runs.
+bad_capture=Unknown value: {1} (on, off or status)
+capture_on=Crash recording is on: a crash of the display (X) is kept in /mnt/us/kindle-devkit/cores. This changes the kernel setting core_pattern for the whole Kindle; switch it off when you are done.
+capture_off=Crash recording is off. The kernel setting core_pattern is as before.
+capture_failed=Could not change the kernel setting core_pattern. Crash recording stays off.
 watchdog_failed=Could not write the autostart job /etc/upstart/kindle-devkit.conf. The UI watchdog stays off.
 
 # App
@@ -158,6 +162,11 @@ app.rememberKill=The file NO_AUTOSTART in /mnt/us/kindle-devkit stops the autost
 app.dialogs=Close blocking dialogs
 app.dialogsSub=On: closes "Cloud Not Available" whenever it appears (each time the library opens on a Kindle without Amazon account). Only this dialog; each time is logged.
 app.dialogsLast=Closed {1} times since the start, last at {2}.
+app.watchdog=Restart after a white screen
+app.watchdogSub=On: when the display of the Kindle crashed and the screen stays white, the interface starts again after about 15 seconds. Each time is written to a log in /mnt/us/kindle-devkit.
+app.xRestarts=The display restarted {1} times since the start of the Kindle.
+app.capture=Record display crashes (for troubleshooting)
+app.captureSub=Warning: On changes a setting of the whole Kindle (where crash data goes). Amazon's own crash reports may change. Only the display crash is kept, in /mnt/us/kindle-devkit/cores. Switch it off when you are done.
 app.quick=Quick Actions
 app.quickNone=None: only the app is in the library
 app.quickChoose=Choose …

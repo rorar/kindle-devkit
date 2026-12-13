@@ -52,9 +52,9 @@ if tar -tzf "$DIST/$NAME" | grep -q '^\.\{0,1\}/'; then
 fi
 for f in manifest.json install.sh uninstall.sh launch.sh lib.sh settings.default \
     appkit/appkit.sh appkit/server.sh appkit/web/appkit.js appkit/web/appkit.css \
-    dialogs.sh app/api.sh app/waf/index.html app/waf/app.js app/waf/config.xml \
+    dialogs.sh capture.sh corecatch.sh app/api.sh app/waf/index.html app/waf/app.js app/waf/config.xml \
     app/waf/icons/app.png i18n/en.txt i18n/de.txt scriptlets/kdev-app.sh \
-    appkit/i18n/en.txt appkit/i18n/de.txt appkit/web/icons/edit.svg appkit/web/icons/reset.svg appkit/web/icons/folder-new.svg \
+    appkit/i18n/en.txt appkit/i18n/de.txt appkit/web/icons/edit.svg appkit/web/icons/reset.svg appkit/web/icons/folder-new.svg appkit/web/icons/folder.svg appkit/web/icons/up.svg \
     LICENSE NOTICE.md THIRD_PARTY.md; do
     tar -tzf "$DIST/$NAME" | grep -qx "$f" || { echo "error: $f missing" >&2; exit 1; }
 done

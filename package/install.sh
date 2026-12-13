@@ -29,6 +29,8 @@ remember_apply || log "install: could not write the autostart job"
 # The dialog watcher of the old version stopped in uninstall.sh upgrade;
 # it starts again from the new files if the setting is on.
 dialogs_apply
+# Crash capture (uninstall.sh restored core_pattern for the upgrade).
+capture_apply || log "install: could not set the crash capture"
 # An upgrade paused a running keep-awake mode (see uninstall.sh).
 sh "$PKG_DIR/launch.sh" awake-resume >/dev/null 2>&1
 msg installed

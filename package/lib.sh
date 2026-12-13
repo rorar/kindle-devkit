@@ -15,7 +15,7 @@ KT_ROOT=${KT_ROOT:-}
 AK_APP=kindle-devkit
 AK_WAF_ID=io.github.rorar.kindledevkit
 PKG_DIR=${PKG_DIR:-$KT_ROOT/mnt/us/kmc/kpm/packages/$AK_APP}
-AK_DEFAULTS="lang=auto battery_min=15 light_awake=keep light_dim_after=off light_dim=0 remember=off quick_actions=off auto_dismiss_dialogs=off ui_watchdog=off"
+AK_DEFAULTS="lang=auto battery_min=15 light_awake=keep light_dim_after=off light_dim=0 remember=off quick_actions=off auto_dismiss_dialogs=off ui_watchdog=on crash_capture=off"
 # Quick actions: library entries scriptlets/kdev-NAME.sh next to the app entry.
 AK_QUICK_ACTIONS="awake-1h awake-4h awake-inf awake-off refresh ui-restart"
 # The app may stay open for a long session while the Kindle is kept awake.
@@ -25,6 +25,9 @@ AK_APP_MAX_SECONDS=${AK_APP_MAX_SECONDS:-28800}
 # Known blocking dialogs of the Kindle and their watcher.
 # shellcheck source=package/dialogs.sh
 . "$PKG_DIR/dialogs.sh"
+# Crash capture of X (setting crash_capture).
+# shellcheck source=package/capture.sh
+. "$PKG_DIR/capture.sh"
 
 RUN=$AK_RUN_DIR
 UNTIL=$RUN/awake.until     # deadline in epoch seconds, or "inf"
@@ -69,7 +72,7 @@ app_valid_setting() {
             for _s in $DIM_STEPS; do [ "$2" = "$_s" ] && return 0; done
             return 1 ;;
         light_dim) light_level "$2"; return ;;
-        remember|auto_dismiss_dialogs|ui_watchdog) [ "$2" = on ] || [ "$2" = off ]; return ;;
+        remember|auto_dismiss_dialogs|ui_watchdog|crash_capture) [ "$2" = on ] || [ "$2" = off ]; return ;;
     esac
     return 1
 }
@@ -418,9 +421,10 @@ state_get() {
 
 # autostart_wanted returns 0 if something must run at every start of the
 # Kindle: remember=on (bring the state back), auto_dismiss_dialogs=on or
-# ui_watchdog=on (start the dialog watcher). All use the one job,
+# ui_watchdog=on (start the dialog watcher), crash_capture=on (the kernel
+# forgets core_pattern at a restart). All use the one job,
 # launch.sh boot-restore.
-autostart_wanted() { remember_on || guard_wanted; }
+autostart_wanted() { remember_on || guard_wanted || [ "$(get crash_capture)" = on ]; }
 
 # remember_apply makes the autostart job and STATE_FILE follow the
 # settings: the job exists while autostart_wanted; STATE_FILE is saved with

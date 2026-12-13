@@ -135,8 +135,16 @@ Development
   kdev rescan              make the library index new files
   kdev home                show the home screen
   kdev crashes             count app crashes (exit code 139) since boot
+  kdev crash capture on|off|status
+                           record crashes of the display server X (changes
+                           the kernel setting core_pattern of the Kindle;
+                           for troubleshooting, switch it off afterwards)
+  kdev crash pull [DIR]    copy the recorded X cores to DIR (default
+                           kindle-cores-<time>) and print where X crashed
+                           (sigframe.py: pc, lr, fault address)
   kdev checkup             health of the user interface (exit code 1 on a problem)
-  kdev ui-restart [--force]  start the user interface again if it is down, then check
+  kdev ui-restart [--force]  start the user interface again if it is down, then check;
+                           saves the traces first (kdev-evidence-<time>.txt here)
   kdev log [N]             last N lines of the system log (default 40)
 EOF
 }
@@ -303,7 +311,16 @@ pidof cvm >/dev/null; chk "cvm" $? ""
 pidof tailscaled >/dev/null && chk "tailscaled" 0 "running" || echo "info tailscaled not running"
 ps=$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null); echo "info prevent_screen_saver=$ps"
 c=$(grep -c "exitcode=139" /var/log/messages 2>/dev/null); echo "info app_crashes_since_log_rotation=${c:-0}"
-x=$(grep -c "segfault\|Segmentation" /var/log/Xorg.0.log 2>/dev/null); echo "info xorg_segfault_lines=${x:-0}"
+# The X server that crashed wrote Xorg.0.log.old; the running one Xorg.0.log.
+# x.restarts counts the restarts of X by the firmware since the boot.
+xr=$(cat /var/run/upstart/x.restarts 2>/dev/null); [ "${xr:-0}" = 0 ]; chk "x_restarts_since_boot" $? "${xr:-0}"
+x=$(cat /var/log/Xorg.0.log /var/log/Xorg.0.log.old 2>/dev/null | grep -c "segfault\|Segmentation\|Caught signal"); echo "info xorg_crash_lines=${x:-0}"
+n=$(ls /mnt/us/documents 2>/dev/null | grep -c "_crash_.*\.txt$"); echo "info crash_reports_in_documents=${n:-0}"
+n=$(ls /mnt/us/kindle-devkit 2>/dev/null | grep -c "^crash-.*\.log$"); echo "info devkit_crash_logs=${n:-0}"
+if ! initctl status lab126_gui 2>/dev/null | grep -q start/running; then
+    echo "info Xorg.0.log.old (end):"; tail -n 8 /var/log/Xorg.0.log.old 2>/dev/null | sed "s/^/info   /"
+    echo "info newest rotated syslog: $(ls -t /var/local/log/messages_*.gz 2>/dev/null | head -n 1)"
+fi
 '
 
 # cmd_checkup: health of the Kindle user interface. Exit code 1 on a FAIL.
@@ -314,16 +331,42 @@ cmd_checkup() {
     ! grep -q '^FAIL' <<<"$out"
 }
 
+# Remote snippet for save_evidence: what is lost when the UI starts again or
+# the log rotates. Read-only.
+# shellcheck disable=SC2016
+EVIDENCE_SH='
+echo "== date"; date
+echo "== uptime"; cat /proc/uptime
+echo "== x.restarts"; cat /var/run/upstart/x.restarts 2>/dev/null
+echo "== jobs"; for j in x lab126_gui framework kb pillow; do initctl status "$j" 2>&1; done
+echo "== Xorg.0.log.old (end)"; tail -n 40 /var/log/Xorg.0.log.old 2>/dev/null
+echo "== Xorg.0.log (end)"; tail -n 15 /var/log/Xorg.0.log 2>/dev/null
+echo "== messages (last 300)"; tail -n 300 /var/log/messages 2>/dev/null
+echo "== rotated syslog"; ls -t /var/local/log/messages_*.gz 2>/dev/null | head -n 3
+echo "== meminfo"; cat /proc/meminfo
+echo "== kindle-devkit log"; tail -n 60 /tmp/kindle-devkit/kindle-devkit.log 2>/dev/null
+'
+
+# save_evidence: copy the traces of a stopped UI to this computer, before
+# anything restarts it: kdev-evidence-<time>.txt in the current folder.
+save_evidence() {
+    local out
+    out=kdev-evidence-$(date +%Y%m%d-%H%M%S).txt
+    if k "$EVIDENCE_SH" >"$out" 2>&1; then echo "evidence saved: $out"; else echo "could not save the evidence ($out)"; fi
+}
+
 # cmd_ui_restart: start the Kindle user interface again (upstart job
 # lab126_gui, which starts framework) if it is not running, wait and check.
 # Use it when the screen shows an app without title bar, or no home screen.
-# Running apps are not stopped; the Kindle does not reboot.
+# Running apps are not stopped; the Kindle does not reboot. The traces of
+# the stop are saved first (save_evidence).
 cmd_ui_restart() {
     echo "== checkup before"
     if cmd_checkup && [[ ${1:-} != --force ]]; then
         echo "The user interface runs. Nothing to do (use --force to restart anyway)."
         return 0
     fi
+    save_evidence
     echo "== starting lab126_gui"
     if [[ ${1:-} == --force ]]; then
         k 'restart lab126_gui 2>&1 || start lab126_gui 2>&1' | tail -n 2
@@ -339,6 +382,33 @@ cmd_ui_restart() {
     sleep 15
     echo "== checkup after"
     cmd_checkup
+}
+
+# cmd_crash capture on|off|status | pull [DIR]: the crash capture of X
+# (setting crash_capture of the package, see package/capture.sh).
+cmd_crash() {
+    local usage="usage: kdev crash capture on|off|status | crash pull [DIR]"
+    case "${1:-}" in
+        capture)
+            [[ ${2:-status} =~ ^(on|off|status)$ ]] || die "$usage"
+            k "$KPM launch kindle-devkit crash-capture ${2:-status} 2>/dev/null" ;;
+        pull)
+            local dir=${2:-kindle-cores-$(date +%Y%m%d-%H%M%S)} here f n=0
+            here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+            mkdir -p "$dir"
+            k 'cd /mnt/us/kindle-devkit/cores 2>/dev/null && ls *.core.gz >/dev/null 2>&1 && tar -cf - *.core.gz' | tar -xf - -C "$dir" 2>/dev/null || true
+            for f in "$dir"/*.core.gz; do
+                [[ -f $f ]] || continue
+                n=$((n + 1))
+                gunzip -c "$f" >"${f%.gz}" 2>/dev/null || true
+                python3 -I "$here/sigframe.py" "${f%.gz}" >"${f%.core.gz}.txt" 2>&1 || true
+                echo "== $(basename "$f")"
+                cat "${f%.core.gz}.txt"
+            done
+            (( n )) || echo "no cores on the Kindle (crash capture: kdev crash capture status)"
+            echo "folder: $dir" ;;
+        *) die "$usage" ;;
+    esac
 }
 
 # confirm QUESTION: asks on the terminal; fails unless the answer is y or yes.
@@ -467,6 +537,7 @@ case "${1:-help}" in
     rescan) k 'lipc-set-prop com.lab126.scanner doFullScan 1' ;;
     home) k 'lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home' ;;
     crashes) k 'grep -c "exitcode=139" /var/log/messages || true' ;;
+    crash) shift; cmd_crash "$@" ;;
     checkup) cmd_checkup ;;
     ui-restart) shift; cmd_ui_restart "$@" ;;
     log) shift; k "tail -n ${1:-40} /var/log/messages" ;;

@@ -12,7 +12,8 @@
 #   light?v=LEVEL          frontlight 0-24, or "restore"
 #   set?k=KEY&v=VALUE      KEY: lang, battery_min, light_awake,
 #                          light_dim_after, light_dim, remember,
-#                          auto_dismiss_dialogs.
+#                          auto_dismiss_dialogs, ui_watchdog,
+#                          crash_capture (sets core_pattern, capture.sh).
 #                          remember=on writes the autostart job
 #                          /etc/upstart/kindle-devkit.conf and state.txt;
 #                          500 autostart if the job cannot be written (the
@@ -63,7 +64,7 @@ status_json() {
     _touch=false
     touch_read && _touch=true
     _quick=$(ak_quick_selected | tr '\n' ',' | sed 's/,$//')
-    printf '{"ok":true,%s,"awake":%s,"infinite":%s,"label":%s,"left_s":%s,"until_hm":%s,"until_day":%s,"ended":%s,"now_hm":%s,"battery":%s,"charging":%s,"battery_min":%s,"wifi_ip":%s,"ssh":%s,"ssh_port":%s,"light":%s,"light_max":%s,"light_user":%s,"light_dimmed":%s,"light_awake":%s,"light_dim_after":%s,"light_dim":%s,"touch_detect":%s,"remember":%s,"autostart":%s,"no_autostart":%s,"quick_actions":%s,"auto_dismiss_dialogs":%s,"dialogs_dismissed":%s,"dialog_last":%s}' \
+    printf '{"ok":true,%s,"awake":%s,"infinite":%s,"label":%s,"left_s":%s,"until_hm":%s,"until_day":%s,"ended":%s,"now_hm":%s,"battery":%s,"charging":%s,"battery_min":%s,"wifi_ip":%s,"ssh":%s,"ssh_port":%s,"light":%s,"light_max":%s,"light_user":%s,"light_dimmed":%s,"light_awake":%s,"light_dim_after":%s,"light_dim":%s,"touch_detect":%s,"remember":%s,"autostart":%s,"no_autostart":%s,"quick_actions":%s,"auto_dismiss_dialogs":%s,"dialogs_dismissed":%s,"dialog_last":%s,"ui_watchdog":%s,"x_restarts":%s,"crash_capture":%s}' \
         "$(kit_status_fields)" "$_awake" "$_inf" \
         "$(json_str "$([ "$_awake" = true ] && cat "$LABEL" 2>/dev/null)")" "$_left" \
         "$(json_str "$_hm")" "$(json_str "$_day")" \
@@ -78,7 +79,8 @@ status_json() {
         "$(json_str "$(get remember)")" "$(json_bool ak_autostart_enabled)" \
         "$([ -e "$AK_NO_AUTOSTART" ] && echo true || echo false)" "$(json_str "$_quick")" \
         "$(json_str "$(get auto_dismiss_dialogs)")" "$(json_num "$(cat "$DLG_COUNT" 2>/dev/null || echo 0)")" \
-        "$(json_str "$(_dl=$(cat "$DLG_LAST" 2>/dev/null); [ -n "$_dl" ] && echo "$(hm_of "${_dl%% *}") ${_dl#* }")")"
+        "$(json_str "$(_dl=$(cat "$DLG_LAST" 2>/dev/null); [ -n "$_dl" ] && echo "$(hm_of "${_dl%% *}") ${_dl#* }")")" \
+        "$(json_str "$(get ui_watchdog)")" "$(json_num "$(x_restarts)")" "$(json_str "$(get crash_capture)")"
 }
 
 # awake ARG... runs launch.sh awake-on and answers with the new status.
@@ -129,12 +131,19 @@ app_route() {
             fi
             reply "200 OK" "$(status_json)" ;;
         set)
-            set_from_query lang battery_min light_awake light_dim_after light_dim remember auto_dismiss_dialogs
+            set_from_query lang battery_min light_awake light_dim_after light_dim remember auto_dismiss_dialogs ui_watchdog crash_capture
             # A new light while keep-awake runs applies at once.
             case "$(param k)" in
                 light_awake) awake_on && light_apply ;;
                 light_dim_after) [ "$(param v)" = off ] && light_undim ;;
-                remember|auto_dismiss_dialogs)
+                crash_capture)
+                    if ! capture_apply || ! remember_apply; then
+                        set_setting crash_capture off
+                        capture_apply
+                        remember_apply
+                        fail "500 Internal Server Error" "capture"
+                    fi ;;
+                remember|auto_dismiss_dialogs|ui_watchdog)
                     if ! remember_apply; then
                         set_setting "$(param k)" off
                         remember_apply

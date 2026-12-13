@@ -244,9 +244,10 @@ dlg_done() {
     echo $(( $(cat "$DLG_COUNT" 2>/dev/null || echo 0) + 1 )) >"$DLG_COUNT"
 }
 
-# dlg_dismiss [auto] looks at the screen once and closes the known dialogs
-# on it (with "auto" only those the watcher may close). It prints one line
-# per modal window:
+# dlg_dismiss [auto|app-error] looks at the screen once and closes the
+# known dialogs on it (with "auto" only those the watcher may close, with
+# "app-error" only "Application Error"). It prints one line per modal
+# window:
 #   dismissed NAME | failed NAME | skipped NAME | unknown KIND W H X Y
 # Return: 0 one or more closed, 1 no modal window, 2 only unknown or
 # skipped ones, 3 a known one did not close after two taps.
@@ -264,7 +265,8 @@ dlg_dismiss() {
         read -r _n _a _tx _ty _fx _fy _fw _fh _md5 <<EOF
 $_drest
 EOF
-        if [ "$_dm" = auto ] && [ "$_a" != auto ]; then
+        if { [ "$_dm" = auto ] && [ "$_a" != auto ]; } ||
+            { [ "$_dm" = app-error ] && case "$_n" in application-error-*) false ;; *) true ;; esac; }; then
             echo "skipped $_n"
             continue
         fi
@@ -281,6 +283,12 @@ EOF
 $_dout
 EOF
     return "$_dr"
+}
+
+# app_dismiss_error is the hook of the app kit (app_open): it closes the
+# alert "Application Error" when an app of the kit did not start.
+app_dismiss_error() {
+    dlg_dismiss app-error >/dev/null
 }
 
 # ---------------------------------------------------------------- watcher
@@ -327,6 +335,24 @@ dlg_ui_ready() {
     return 1
 }
 
+# finger_on_screen returns 0 if the touch screen sent interrupts within
+# KDEV_FINGER_WAIT seconds (1): a real finger touches it. An injected tap
+# then would share slot 0 with that finger. 1 also when the count cannot
+# be read.
+finger_on_screen() {
+    touch_read || return 1
+    _ft=$TOUCH_LINE
+    sleep "${KDEV_FINGER_WAIT:-1}"
+    touch_read && [ "$TOUCH_LINE" != "$_ft" ]
+}
+
+# x_restarts prints how often the firmware restarted X since the boot
+# (/var/run/upstart/x.restarts of x_monitor, 0 if missing).
+x_restarts() {
+    _xr=$(cat "$KT_ROOT/var/run/upstart/x.restarts" 2>/dev/null)
+    case "$_xr" in ""|*[!0-9]*) echo 0 ;; *) echo "$_xr" ;; esac
+}
+
 # dlg_look sets _dw_line (the first auto dialog of a fresh look, empty if
 # none) and _dw_key (dialog, windows and app in front). 1: no look possible.
 dlg_look() {
@@ -367,6 +393,11 @@ dlg_watch_once() {
         _dw_said=$_dw_key
         return 0
     fi
+    if finger_on_screen; then
+        log "dialog $_dwn: not tapped, a finger touches the screen"
+        _dw_seen=""
+        return 0
+    fi
     # Right before the tap: the same windows as at the look.
     _dw_sig=$(dlg_signature)
     if ! dlg_snapshot || [ "$(dlg_signature)" != "$_dw_sig" ]; then
@@ -374,7 +405,7 @@ dlg_watch_once() {
         _dw_seen=""
         return 0
     fi
-    log "dialog $_dwn: tap at $1,$2"
+    log "dialog $_dwn: tap at $1,$2 (x.restarts $(x_restarts), Xorg $(sys pidof Xorg 2>/dev/null))"
     _dw_seen=""
     if dlg_tap "$1" "$2" "$3" "$4" "$5" "$6" "$7"; then
         dlg_done "$_dwn" auto
@@ -436,21 +467,29 @@ do_dialog_watch() {
 
 # ---------------------------------------------------------------- UI guard
 #
-# The Kindle restarts X by itself when X crashes (upstart job x_monitor),
-# but not the user interface: lab126_gui starts only on events of the
-# boot, and its monitor gives up when X goes down. The screen then stays
-# white until the next restart (seen 2026-12-09, -11 and -13 on a
-# Paperwhite 4 with firmware 5.18.1). The watchers of kindle-devkit
-# (keep-awake and the dialog watcher) call ui_guard_check. When lab126_gui
-# or framework stay stopped for UI_GRACE seconds after they ran, it writes
-# /mnt/us/kindle-devkit/crash-DATE-TIME.log with the context. With the
-# setting ui_watchdog=on it then starts lab126_gui again (at most
-# UI_MAX_RESTARTS times per hour; not while KOReader runs, not during a
-# shutdown, not with /mnt/us/DONT_START_FRAMEWORK).
+# The Kindle restarts X by itself when X crashes (upstart job x_monitor,
+# which counts in /var/run/upstart/x.restarts), but not the user
+# interface: lab126_gui starts only on events of the boot, and its monitor
+# gives up when X goes down. The screen then stays white until the next
+# restart (seen 2026-12-09, -11 and -13 on a Paperwhite 4 with firmware
+# 5.18.1; reproduced in the emulator with a SIGSEGV for Xorg). The watchers
+# of kindle-devkit (keep-awake and the dialog watcher) call ui_guard_check:
+#
+#   X crashed: x.restarts grew since the UI last ran, x runs again, and
+#     lab126_gui is stop/waiting for UI_X_GRACE seconds (15). It writes
+#     /mnt/us/kindle-devkit/crash-DATE-TIME.log and, with ui_watchdog=on
+#     (the default), starts lab126_gui again: at most UI_MAX_RESTARTS
+#     times per hour, not while KOReader runs, not during a shutdown or a
+#     firmware update, not with /mnt/us/DONT_START_FRAMEWORK.
+#   Any other stop: lab126_gui or framework stopped for UI_GRACE seconds
+#     (45) after they ran: only the crash log. Someone may have stopped the
+#     interface on purpose.
 
-UI_STATE=$AK_RUN_DIR/ui.state        # "running", "down EPOCH", "crashed EPOCH", "restarted EPOCH"
+UI_STATE=$AK_RUN_DIR/ui.state        # running | down T | xcrash T | crashed T | xcrashed T | restarted T
+UI_XR=$AK_RUN_DIR/ui.xrestarts       # x.restarts while the UI last ran
 UI_RESTARTS=$AK_RUN_DIR/ui.restarts  # time of each restart by the watchdog
 UI_GRACE=${KDEV_UI_GRACE:-45}
+UI_X_GRACE=${KDEV_UI_X_GRACE:-15}
 UI_MAX_RESTARTS=${KDEV_UI_MAX_RESTARTS:-3}
 UI_CRASH_KEEP=10
 
@@ -463,7 +502,11 @@ koreader_running() {
 # prints its path.
 ui_crash_log() {
     mkdir -p "$AK_DATA_DIR"
-    _cf=$AK_DATA_DIR/crash-$(sys date +%Y%m%d-%H%M%S).log
+    _cb=$AK_DATA_DIR/crash-$(sys date +%Y%m%d-%H%M%S)
+    _cf=$_cb.log
+    _cn=1
+    # Two crashes in one second get their own files.
+    while [ -e "$_cf" ]; do _cf=$_cb-$_cn.log; _cn=$((_cn + 1)); done
     {
         echo "# kindle-devkit: the user interface of the Kindle stopped."
         echo "# Written by the UI guard (README: ui_watchdog)."
@@ -471,6 +514,7 @@ ui_crash_log() {
         echo "reason=$1"
         echo "down_since=$(hm_of "$2")"
         echo "uptime=$(cut -d' ' -f1 "$KT_ROOT/proc/uptime" 2>/dev/null)"
+        echo "x_restarts=$(x_restarts)"
         for _cj in lab126_gui framework x kb pillow; do
             echo "job_$_cj=$(sys initctl status "$_cj" 2>/dev/null)"
         done
@@ -478,13 +522,13 @@ ui_crash_log() {
         echo "auto_dismiss_dialogs=$(get auto_dismiss_dialogs)"
         echo "dialog_last=$(cat "$DLG_LAST" 2>/dev/null)"
         if koreader_running; then echo "koreader_running=yes"; else echo "koreader_running=no"; fi
+        echo "## Xorg.0.log.old: the X server before the last restart (last 15 lines)"
+        tail -n 15 "$XORG_LOG.old" 2>/dev/null
         echo "## /var/log/messages: X, upstart and crash lines (last 40)"
         grep -E 'Segmentation|XIO|x_monitor|lab126_gui|framework main|x main|terminated with|killed by|abnormal|oom|Out of memory|dump-stack' \
             "$KT_ROOT/var/log/messages" 2>/dev/null | tail -n 40
         echo "## /var/log/messages (last 50 lines)"
         tail -n 50 "$KT_ROOT/var/log/messages" 2>/dev/null
-        echo "## Xorg.0.log.old (last 15 lines)"
-        tail -n 15 "$XORG_LOG.old" 2>/dev/null
         echo "## kindle-devkit log (last 30 lines)"
         tail -n 30 "$AK_LOG" 2>/dev/null
         echo "## memory"
@@ -492,6 +536,9 @@ ui_crash_log() {
         echo "## newest crash reports of the Kindle"
         # shellcheck disable=SC2010 # names only, for people to look up
         ls -t "$KT_ROOT/mnt/us/documents" 2>/dev/null | grep '_crash_.*\.txt$' | head -n 3
+        echo "## newest rotated system logs"
+        # shellcheck disable=SC2012 # names only
+        ls -t "$KT_ROOT"/var/local/log/messages_*.gz 2>/dev/null | head -n 2
     } >"$_cf" 2>&1
     # Keep the newest UI_CRASH_KEEP logs.
     # shellcheck disable=SC2012 # names of our own files, no odd characters
@@ -513,6 +560,12 @@ ui_restarts_ok() {
     [ "$_rc" -lt "$UI_MAX_RESTARTS" ]
 }
 
+# ui_since STATE_LINE prints the time in "WORD EPOCH", or now.
+ui_since() {
+    _usn=${1#* }
+    case "$_usn" in ""|*[!0-9]*) now ;; *) echo "$_usn" ;; esac
+}
+
 # ui_guard_check: one check of the UI guard (see above).
 ui_guard_check() {
     [ -f "$SHUTDOWN_FLAG" ] && return 0
@@ -520,43 +573,59 @@ ui_guard_check() {
     [ "$_ug" = unknown ] && return 0
     _uf=$(ui_job_state framework)
     _uo=$(cat "$UI_STATE" 2>/dev/null)
+    _uxr=$(x_restarts)
     mkdir -p "$AK_RUN_DIR"
     if [ "$_ug" = running ] && [ "$_uf" = running ]; then
         case "$_uo" in
             running) ;;
-            crashed*|restarted*) log "ui guard: the user interface runs again"; echo running >"$UI_STATE" ;;
+            crashed*|xcrashed*|restarted*) log "ui guard: the user interface runs again"; echo running >"$UI_STATE" ;;
             *) echo running >"$UI_STATE" ;;
         esac
+        echo "$_uxr" >"$UI_XR"
         rm -f "$UI_STATE.why"
         return 0
     fi
-    [ "$_ug" = down ] || [ "$_uf" = down ] || return 0
     _un=$(now)
+    # The signature of an X crash: X restarted since the UI ran, X runs
+    # again, lab126_gui stopped.
+    _uxc=false
+    [ -f "$UI_XR" ] && [ "$_uxr" != "$(cat "$UI_XR")" ] && [ "$_ug" = down ] &&
+        [ "$(ui_job_state x)" = running ] && _uxc=true
     case "$_uo" in
-        running)
-            # It ran before: count from now.
-            echo "down $_un" >"$UI_STATE" ;;
-        "down "*)
-            _ud=${_uo#down }
-            case "$_ud" in ""|*[!0-9]*) _ud=$_un ;; esac
+        running|"down "*)
+            if [ "$_uxc" = true ]; then
+                log "ui guard: X was restarted (x.restarts $_uxr), lab126_gui stopped"
+                echo "xcrash $_un" >"$UI_STATE"
+                return 0
+            fi
+            [ "$_ug" = down ] || [ "$_uf" = down ] || return 0
+            if [ "$_uo" = running ]; then echo "down $_un" >"$UI_STATE"; return 0; fi
+            _ud=$(ui_since "$_uo")
             [ $((_un - _ud)) -ge "$UI_GRACE" ] || return 0
             _ucf=$(ui_crash_log "lab126_gui=$_ug framework=$_uf" "$_ud")
             log "ui guard: lab126_gui $_ug, framework $_uf since $(hm_of "$_ud"); crash log $_ucf"
-            echo "crashed $_ud" >"$UI_STATE"
+            echo "crashed $_ud" >"$UI_STATE" ;;
+        "xcrash "*)
+            _ud=$(ui_since "$_uo")
+            [ $((_un - _ud)) -ge "$UI_X_GRACE" ] || return 0
+            _ucf=$(ui_crash_log "X crashed (x.restarts $_uxr): lab126_gui=$_ug framework=$_uf" "$_ud")
+            log "ui guard: X crashed, lab126_gui $_ug since $(hm_of "$_ud"); crash log $_ucf"
+            echo "xcrashed $_ud" >"$UI_STATE"
             ui_watchdog_restart ;;
-        crashed*)
-            # Already logged; the watchdog may have been switched on since.
-            ui_watchdog_restart ;;
+        xcrashed*)
+            # Already logged; the watchdog may have been switched on since,
+            # or a reason against the restart is gone.
+            [ "$_ug" = down ] && ui_watchdog_restart ;;
         "restarted "*)
-            _ur=${_uo#restarted }
-            case "$_ur" in ""|*[!0-9]*) _ur=$_un ;; esac
+            _ur=$(ui_since "$_uo")
             if [ $((_un - _ur)) -ge $((UI_GRACE * 2)) ]; then
                 log "ui watchdog: the user interface did not come back"
-                echo "crashed $_ur" >"$UI_STATE"
+                echo "xcrashed $_ur" >"$UI_STATE"
                 ui_watchdog_restart
             fi ;;
     esac
-    # Never seen running (the boot), or restarted and not up yet: wait.
+    # crashed: a stop that was not an X crash; only logged. Never seen
+    # running (the boot): nothing to do.
     return 0
 }
 
@@ -567,6 +636,8 @@ ui_watchdog_restart() {
     _uwhy=""
     if koreader_running; then _uwhy="KOReader runs"
     elif [ -f "$KT_ROOT/mnt/us/DONT_START_FRAMEWORK" ]; then _uwhy="/mnt/us/DONT_START_FRAMEWORK exists"
+    elif [ "$(ui_job_state ota-update)" = running ]; then _uwhy="a firmware update runs"
+    elif [ "$(ui_job_state x)" != running ]; then _uwhy="X does not run"
     elif ! ui_restarts_ok; then _uwhy="$UI_MAX_RESTARTS restarts in the last hour"
     fi
     if [ -n "$_uwhy" ]; then

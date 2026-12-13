@@ -27,8 +27,13 @@ setup() {
     # The root file system is read-only until mntroot rw.
     chmod a-w "$R/etc/upstart"
     cp -R "$REPO/package/." "$R/pkg/"
+    # The parts test their own feature: the UI watchdog (default on, which
+    # writes the autostart job and runs the dialog watcher) is off here;
+    # the part "defaults" tests the shipped default.
+    sed -i 's/^ui_watchdog=on$/ui_watchdog=off/' "$R/pkg/settings.default"
+    sed -i 's/ ui_watchdog=on / ui_watchdog=off /' "$R/pkg/lib.sh"
     export KT_ROOT="$R" PKG_DIR="$R/pkg" KT_STUBS="$R/stubs" STATE="$R/state"
-    export KDEV_WATCH_INTERVAL=1 AK_APPREG_WAIT=0
+    export KDEV_WATCH_INTERVAL=1 AK_APPREG_WAIT=0 AK_STOP_WAIT=1 KDEV_FINGER_WAIT=0
     RUNDIR=$R/tmp/kindle-devkit
     SETTINGS=$R/mnt/us/kindle-devkit/settings.txt
     L="sh $PKG_DIR/launch.sh"
@@ -981,7 +986,8 @@ cat >"$R/stubs/initctl" <<'EOS'
 #!/bin/sh
 echo "initctl $*" >>"$STATE/calls"
 case "$1" in
-    status) if [ -f "$STATE/job_$2" ]; then cat "$STATE/job_$2"; else echo "$2 start/running, process 1"; fi ;;
+    status) if [ -f "$STATE/job_$2" ]; then cat "$STATE/job_$2"
+            else case "$2" in x|lab126_gui|framework|kb|pillow) echo "$2 start/running, process 1" ;; *) echo "$2 stop/waiting" ;; esac; fi ;;
     start|restart) echo "$2 start/running, process 2" >"$STATE/job_$2" ;;
 esac
 exit 0
@@ -1034,6 +1040,8 @@ rm -f "$STATE/sticky"
 printf '%s\n' "$ALERT" >"$STATE/windows"
 cp "$R/fb.good" "$R/fb"
 check "the watcher (auto) skips a manual dialog" '[ "$(lib dlg_dismiss auto)" = "skipped test-manual" ] && [ ! -s "$R/dev/input/event2" ]'
+check "dismiss app-error leaves a dialog that is not Application Error" '[ "$($L dismiss app-error)" = "skipped test-manual" ] && [ ! -s "$R/dev/input/event2" ]'
+check "dismiss refuses another filter" '$L dismiss all >/dev/null 2>&1; [ $? = 2 ]'
 check "dismiss closes a manual dialog" '[ "$($L dismiss)" = "dismissed test-manual" ] && [ -s "$R/dev/input/event2" ]'
 : >"$R/dev/input/event2"
 cp "$R/fb.good" "$R/fb"
@@ -1046,7 +1054,7 @@ lib dlg_watch_once
 check "watcher: a still screen is tapped after two looks and one check right before" '[ -s "$R/dev/input/event2" ] && [ "$(xcalls)" = 3 ] && grep -q "dialog dismissed: test-auto (auto)" "$RUNDIR/kindle-devkit.log"'
 EVS=$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk '{ print $5, $6, ($8 == 65535 ? -1 : $7) }' | tr '\n' ',')
 check "watcher: the tap is at the button" 'case "$EVS" in "3 47 0,3 57 "*",3 53 13,3 54 13,0 0 0,3 47 0,3 57 -1,0 0 0,") true ;; *) false ;; esac'
-check "watcher: the decision is logged with the app and the windows" 'grep -q "dialog seen: test-auto; app com.lab126.KPPMainApp; windows: application@com.lab126.KPPMainApp 1072x1347+0+101 overlay@com.lab126.KPPMainApp 20x12+8+6$" "$RUNDIR/kindle-devkit.log" && grep -q "dialog test-auto: tap at 13,13$" "$RUNDIR/kindle-devkit.log"'
+check "watcher: the decision is logged with the app and the windows" 'grep -q "dialog seen: test-auto; app com.lab126.KPPMainApp; windows: application@com.lab126.KPPMainApp 1072x1347+0+101 overlay@com.lab126.KPPMainApp 20x12+8+6$" "$RUNDIR/kindle-devkit.log" && grep -q "dialog test-auto: tap at 13,13 (x.restarts 0, Xorg" "$RUNDIR/kindle-devkit.log"'
 cp "$R/fb.good" "$R/fb"; : >"$R/dev/input/event2"
 echo 1 >"$STATE/flicker_from"; : >"$STATE/xcount"
 lib dlg_watch_once
@@ -1070,6 +1078,12 @@ rm -f "$R/tmp/shutdown_in_progress"
 check "watcher: at most one tap per 20 s" '[ ! -s "$R/dev/input/event2" ] && grep -q "not tapped, tap limit (one per 20s, 10 per hour)" "$RUNDIR/kindle-devkit.log"'
 ( export KDEV_DIALOG_PER_HOUR=1; lib dlg_watch_once )
 check "watcher: at most DLG_PER_HOUR taps per hour" '[ ! -s "$R/dev/input/event2" ] && grep -q "tap limit (one per 0s, 1 per hour)" "$RUNDIR/kindle-devkit.log"'
+# A real finger on the screen (the touch interrupts count up): no tap.
+( i=0; while [ $i -lt 40 ]; do printf ' 70:   %s  GPIO  goodix-ts\n' "$i" >"$R/proc/interrupts"; i=$((i + 1)); sleep 0.1; done ) &
+( export KDEV_FINGER_WAIT=1; lib dlg_watch_once )
+wait
+check "watcher: no tap while a finger touches the screen" '[ ! -s "$R/dev/input/event2" ] && grep -q "dialog test-auto: not tapped, a finger touches the screen" "$RUNDIR/kindle-devkit.log"'
+rm -f "$R/proc/interrupts"
 check "watcher: the taps of the last hour are kept" '[ "$(wc -l <"$RUNDIR/dialogs.taps")" -ge 1 ] && echo 5 >>"$RUNDIR/dialogs.taps" && lib dlg_tap_note && ! grep -qx 5 "$RUNDIR/dialogs.taps"'
 rm -f "$RUNDIR/dialogs.taps"
 cp "$R/fb.good" "$R/fb"; : >"$R/dev/input/event2"
@@ -1116,60 +1130,85 @@ cat >"$R/stubs/initctl" <<'EOS'
 #!/bin/sh
 echo "initctl $*" >>"$STATE/calls"
 case "$1" in
-    status) if [ -f "$STATE/job_$2" ]; then cat "$STATE/job_$2"; else echo "$2 start/running, process 1"; fi ;;
+    status) if [ -f "$STATE/job_$2" ]; then cat "$STATE/job_$2"
+            else case "$2" in x|lab126_gui|framework|kb|pillow) echo "$2 start/running, process 1" ;; *) echo "$2 stop/waiting" ;; esac; fi ;;
     start|restart) echo "$2 start/running, process 2" >"$STATE/job_$2" ;;
 esac
 exit 0
 EOS
 printf '#!/bin/sh\ncat "$STATE/ps" 2>/dev/null\nexit 0\n' >"$R/stubs/ps"
 chmod 755 "$R/stubs/initctl" "$R/stubs/ps"
-mkdir -p "$R/var/log"
+mkdir -p "$R/var/log" "$R/var/run/upstart"
 printf '%s\n' "261213:151000 lxinit[3114]: I main:stopped:pid=3178,signal=0, status=0x6:" \
     "261213:151001 init.exe: framework main process (5291) terminated with status 1" \
     "261213:151007 system: I x_monitor:restart:: job=x " >"$R/var/log/messages"
 printf '%s\n' "[ 74959.739] Segmentation fault at address 0x316" >"$R/var/log/Xorg.0.log.old"
-export KDEV_UI_GRACE=0
+export KDEV_UI_GRACE=0 KDEV_UI_X_GRACE=0
 UIS=$RUNDIR/ui.state
+XR=$R/var/run/upstart/x.restarts
 down() { echo "$1 stop/waiting" >"$STATE/job_$1"; }
 up() { rm -f "$STATE/job_$1"; }
 crashes() { _cn=0; for _c in "$R/mnt/us/kindle-devkit/"crash-*.log; do [ -f "$_c" ] && _cn=$((_cn + 1)); done; echo "$_cn"; }
+starts() { grep -c "^initctl start lab126_gui" "$STATE/calls" 2>/dev/null; }
+echo "ui_watchdog=on" >>"$SETTINGS"
 lib ui_guard_check
-check "ui guard: the running UI is noted" '[ "$(cat "$UIS")" = running ] && [ "$(crashes)" = 0 ]'
+check "ui guard: the running UI and x.restarts are noted" '[ "$(cat "$UIS")" = running ] && [ "$(cat "$RUNDIR/ui.xrestarts")" = 0 ] && [ "$(crashes)" = 0 ]'
+# A stop without an X crash (someone stopped the interface): log only.
 down lab126_gui
 lib ui_guard_check
 check "ui guard: a stop is noted with its time, no log yet" 'grep -q "^down [0-9]" "$UIS" && [ "$(crashes)" = 0 ]'
 lib ui_guard_check
 check "ui guard: still stopped after the grace time: a crash log" '[ "$(crashes)" = 1 ] && grep -q "^crashed " "$UIS" && grep -q "ui guard: lab126_gui down, framework running since .*; crash log .*crash-" "$RUNDIR/kindle-devkit.log"'
 for CL in "$R/mnt/us/kindle-devkit/"crash-*.log; do break; done
-check "ui guard: the crash log has the jobs, the X crash and the messages" 'grep -qx "reason=lab126_gui=down framework=running" "$CL" && grep -qx "job_lab126_gui=lab126_gui stop/waiting" "$CL" && grep -q "Segmentation fault at address 0x316" "$CL" && grep -q "x_monitor:restart" "$CL" && grep -qx "ui_watchdog=off" "$CL"'
-check "ui guard: with ui_watchdog off nothing is started" '! grep -q "initctl start" "$STATE/calls"'
-check "status names the newest crash log" '$L status | grep -qx "ui_watchdog=off" && $L status | grep -q "^ui_crash_last=.*crash-.*\.log$"'
+check "ui guard: the crash log has the jobs, x.restarts, the X log and the messages" 'grep -qx "reason=lab126_gui=down framework=running" "$CL" && grep -qx "job_lab126_gui=lab126_gui stop/waiting" "$CL" && grep -qx "x_restarts=0" "$CL" && grep -q "Segmentation fault at address 0x316" "$CL" && grep -q "x_monitor:restart" "$CL" && grep -qx "ui_watchdog=on" "$CL"'
 lib ui_guard_check
-check "ui guard: one crash log per stop" '[ "$(crashes)" = 1 ]'
-echo "ui_watchdog=on" >>"$SETTINGS"
+check "ui guard: a stop without an X crash is not restarted, one log" '[ "$(starts)" = 0 ] && [ "$(crashes)" = 1 ]'
+check "status names the newest crash log" '$L status | grep -qx "ui_watchdog=on" && $L status | grep -q "^ui_crash_last=.*crash-.*\.log$" && ! $L status | grep -q "^x_restarts="'
+up lab126_gui
+lib ui_guard_check
+check "ui guard: back to running is logged" '[ "$(cat "$UIS")" = running ] && grep -q "ui guard: the user interface runs again" "$RUNDIR/kindle-devkit.log"'
+# An X crash: x_monitor restarted X (x.restarts 1), lab126_gui stays down.
+echo 1 >"$XR"
+down lab126_gui
+lib ui_guard_check
+check "ui guard: an X crash is seen by x.restarts" 'grep -q "^xcrash [0-9]" "$UIS" && grep -q "ui guard: X was restarted (x.restarts 1), lab126_gui stopped" "$RUNDIR/kindle-devkit.log" && [ "$(starts)" = 0 ]'
 echo "  1234 root  luajit ./reader.lua" >"$STATE/ps"
 lib ui_guard_check
 lib ui_guard_check
-check "watchdog: no restart while KOReader runs, said once" '! grep -q "initctl start" "$STATE/calls" && [ "$(grep -c "ui watchdog: no restart, KOReader runs" "$RUNDIR/kindle-devkit.log")" = 1 ]'
+check "watchdog: X crash logged, no restart while KOReader runs, said once" '[ "$(crashes)" = 2 ] && [ "$(starts)" = 0 ] && [ "$(grep -c "ui watchdog: no restart, KOReader runs" "$RUNDIR/kindle-devkit.log")" = 1 ]'
+CL=$(grep -l "reason=X crashed" "$R/mnt/us/kindle-devkit/"crash-*.log | head -n 1)
+check "the crash log of an X crash says so" 'grep -qx "reason=X crashed (x.restarts 1): lab126_gui=down framework=running" "$CL" && grep -qx "x_restarts=1" "$CL"'
 rm -f "$STATE/ps"
+echo "ota-update start/running, process 9" >"$STATE/job_ota-update"
+lib ui_guard_check
+check "watchdog: no restart during a firmware update" '[ "$(starts)" = 0 ] && grep -q "ui watchdog: no restart, a firmware update runs" "$RUNDIR/kindle-devkit.log"'
+rm -f "$STATE/job_ota-update"
 touch "$R/mnt/us/DONT_START_FRAMEWORK"
 lib ui_guard_check
-check "watchdog: no restart with DONT_START_FRAMEWORK" '! grep -q "initctl start" "$STATE/calls"'
+check "watchdog: no restart with DONT_START_FRAMEWORK" '[ "$(starts)" = 0 ]'
 rm -f "$R/mnt/us/DONT_START_FRAMEWORK"
 lib ui_guard_check
-check "watchdog: starts lab126_gui" 'grep -qx "initctl start lab126_gui" "$STATE/calls" && grep -q "ui watchdog: starting lab126_gui" "$RUNDIR/kindle-devkit.log" && grep -q "^restarted " "$UIS"'
+check "watchdog: starts lab126_gui after an X crash" '[ "$(starts)" = 1 ] && grep -q "ui watchdog: starting lab126_gui" "$RUNDIR/kindle-devkit.log" && grep -q "^restarted " "$UIS"'
 lib ui_guard_check
-check "ui guard: back to running is logged" '[ "$(cat "$UIS")" = running ] && grep -q "ui guard: the user interface runs again" "$RUNDIR/kindle-devkit.log"'
-# Two more crashes: restarts 2 and 3; the 4th within the hour is refused.
-for i in 2 3 4; do down framework; lib ui_guard_check; lib ui_guard_check; up framework; up lab126_gui; lib ui_guard_check; done
-check "watchdog: at most 3 restarts per hour" '[ "$(grep -c "^initctl start lab126_gui" "$STATE/calls")" = 3 ] && grep -q "ui watchdog: no restart, 3 restarts in the last hour" "$RUNDIR/kindle-devkit.log"'
-check "ui guard: a framework stop alone is a crash too" 'grep -q "lab126_gui running, framework down since" "$RUNDIR/kindle-devkit.log"'
+check "after the restart the UI runs and x.restarts is the new base" '[ "$(cat "$UIS")" = running ] && [ "$(cat "$RUNDIR/ui.xrestarts")" = 1 ]'
+# Three more X crashes in the hour: restarts 2 and 3, the 4th is refused.
+for i in 2 3 4; do echo "$i" >"$XR"; down lab126_gui; lib ui_guard_check; lib ui_guard_check; up lab126_gui; lib ui_guard_check; done
+check "watchdog: at most 3 restarts per hour" '[ "$(starts)" = 3 ] && grep -q "ui watchdog: no restart, 3 restarts in the last hour" "$RUNDIR/kindle-devkit.log"'
+check "status shows how often X restarted" '$L status | grep -qx "x_restarts=4"'
+sed -i "s/^ui_watchdog=on$/ui_watchdog=off/" "$SETTINGS"
+rm -f "$RUNDIR/ui.restarts"
+echo 5 >"$XR"; down lab126_gui; lib ui_guard_check; lib ui_guard_check
+check "with ui_watchdog=off an X crash is only logged" '[ "$(starts)" = 3 ] && grep -q "^xcrashed " "$UIS"'
+echo "ui_watchdog=on" >>"$SETTINGS"
+lib ui_guard_check
+check "switched on later, the watchdog restarts the waiting UI" '[ "$(starts)" = 4 ]'
+up lab126_gui; lib ui_guard_check
 check "ui guard: only the newest 10 crash logs are kept" 'n=0; while [ $n -lt 12 ]; do touch -t 202601010000 "$R/mnt/us/kindle-devkit/crash-2026010100$n.log"; n=$((n + 1)); done; lib ui_crash_log test 0 >/dev/null; [ "$(crashes)" = 10 ]'
-rm -f "$UIS" "$RUNDIR/ui.restarts"
+rm -f "$UIS" "$RUNDIR/ui.restarts" "$RUNDIR/ui.xrestarts"
 down lab126_gui
 lib ui_guard_check; lib ui_guard_check
 check "ui guard: a stop it never saw running (the boot) is no crash" '[ ! -s "$UIS" ] && [ "$(crashes)" = 10 ]'
-up lab126_gui; lib ui_guard_check; down lab126_gui
+up lab126_gui; lib ui_guard_check; down lab126_gui; echo 6 >"$XR"
 touch "$R/tmp/shutdown_in_progress"
 lib ui_guard_check; lib ui_guard_check
 check "ui guard: nothing during a shutdown" '[ "$(cat "$UIS")" = running ]'
@@ -1194,7 +1233,82 @@ n=0; while [ "$(crashes)" = 0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done
 check "the keep-awake watcher writes a crash log too" '[ $n -lt 10 ] && grep -q "ui guard: lab126_gui down" "$RUNDIR/kindle-devkit.log"'
 $L awake-off >/dev/null
 up lab126_gui
-unset KDEV_UI_GRACE
+unset KDEV_UI_GRACE KDEV_UI_X_GRACE
+cleanup_watchers
+
+# ---------------------------------------------------------------- defaults
+
+setup defaults
+cp "$REPO/package/settings.default" "$REPO/package/lib.sh" "$R/pkg/"
+JOB=$R/etc/upstart/kindle-devkit.conf
+sh "$PKG_DIR/install.sh" >/dev/null 2>&1
+check "shipped defaults: ui_watchdog on, crash_capture off" 'grep -qx "ui_watchdog=on" "$SETTINGS" && grep -qx "crash_capture=off" "$SETTINGS" && lib get ui_watchdog | grep -qx on'
+check "a new install writes the autostart job and starts the watcher (watchdog)" '[ -f "$JOB" ] && lib dialog_watcher_running'
+$L reset >/dev/null
+sleep 1
+check "reset keeps the watchdog on" 'grep -qx "ui_watchdog=on" "$SETTINGS" && [ -f "$JOB" ] && lib dialog_watcher_running'
+cleanup_watchers
+
+# ---------------------------------------------------------------- crash capture
+
+setup capture
+JOB=$R/etc/upstart/kindle-devkit.conf
+sh "$PKG_DIR/install.sh" >/dev/null 2>&1
+mkdir -p "$R/proc/sys/kernel"
+printf 'core\n' >"$R/proc/sys/kernel/core_pattern"
+cp "$R/proc/sys/kernel/core_pattern" "$STATE/cp.before"
+export KDEV_CORE_PATTERN="$R/proc/sys/kernel/core_pattern"
+CP=$KDEV_CORE_PATTERN
+check "crash capture is off by default and changes nothing" '$L crash-capture status | grep -qx "crash_capture=off" && cmp -s "$CP" "$STATE/cp.before"'
+check "crash-capture with a bad value is refused" '$L crash-capture maybe >/dev/null; [ $? = 2 ]'
+$L crash-capture on >"$R/out"
+check "crash-capture on: saves core_pattern, sets the pipe, writes the job" '[ "$(cat "$CP")" = "|$PKG_DIR/corecatch.sh %p %e %s %c %t %P %u %g %h" ] && cmp -s "$R/mnt/us/kindle-devkit/core_pattern.saved" "$STATE/cp.before" && [ -f "$JOB" ] && grep -q "core_pattern" "$R/out"'
+check "status says the pipe is ours" '$L status | grep -qx "core_pattern=ours" && $L status | grep -qx "cores=0"'
+$L crash-capture on >/dev/null
+check "a second on keeps the first saved setting" 'cmp -s "$R/mnt/us/kindle-devkit/core_pattern.saved" "$STATE/cp.before"'
+# The handler: cores of Xorg are kept (gzip), the newest 3.
+H="$PKG_DIR/corecatch.sh"
+mkdir -p "$STATE/proc/77"
+for i in 1 2 3 4; do
+    printf 'ELF-core-%s' "$i" | KDEV_DATA_DIR="$R/mnt/us/kindle-devkit" sh "$H" 7$i Xorg 11 0 100 7$i 0 0 kindle
+    sleep 1
+done
+check "handler: a core of Xorg is kept gzipped, the newest 3" '[ "$(ls "$R/mnt/us/kindle-devkit/cores/" | grep -c "^Xorg-.*-sig11-pid7[0-9]\.core\.gz$")" = 3 ] && gunzip -c "$(ls -t "$R/mnt/us/kindle-devkit/cores/"*.core.gz | head -n 1)" | grep -q "ELF-core-4"'
+check "handler: a size cap holds" 'head -c 300000 /dev/urandom | KDEV_DATA_DIR="$R/mnt/us/kindle-devkit" KDEV_CORE_MAX=1000 sh "$H" 99 Xorg 11 0 100 99 0 0 k; [ "$(wc -c <"$(ls -t "$R/mnt/us/kindle-devkit/cores/"*.core.gz | head -n 1)")" -le 1000 ]'
+mkdir -p "$STATE/proc/55/cwd"
+printf 'other' | KDEV_DATA_DIR="$R/mnt/us/kindle-devkit" KDEV_PROC="$STATE/proc" sh "$H" 55 cvm 6 0 100 55 0 0 k
+check "handler: another program with core limit 0 gets no core, as before" '[ ! -e "$STATE/proc/55/cwd/core" ] && [ "$(ls "$R/mnt/us/kindle-devkit/cores/" | grep -c cvm)" = 0 ]'
+printf 'other' | KDEV_DATA_DIR="$R/mnt/us/kindle-devkit" KDEV_PROC="$STATE/proc" sh "$H" 55 cvm 6 3 100 55 0 0 k
+check "handler: with a limit it writes the previous file name, cut at the limit" '[ "$(cat "$STATE/proc/55/cwd/core")" = oth ]'
+printf '#!/bin/sh\necho "$*" >"$STATE/prevpipe.args"; cat >"$STATE/prevpipe.core"\n' >"$STATE/prev.sh"; chmod 755 "$STATE/prev.sh"
+printf '|%s %%p %%e %%s %%%%\n' "$STATE/prev.sh" >"$R/mnt/us/kindle-devkit/core_pattern.saved.test"
+check "handler: a previous pipe handler gets the core and its fields" 'cp "$R/mnt/us/kindle-devkit/core_pattern.saved" "$STATE/saved.keep"; cp "$R/mnt/us/kindle-devkit/core_pattern.saved.test" "$R/mnt/us/kindle-devkit/core_pattern.saved"; printf "abc" | KDEV_DATA_DIR="$R/mnt/us/kindle-devkit" sh "$H" 55 cvm 6 0 100 55 0 0 k; rc=$?; cp "$STATE/saved.keep" "$R/mnt/us/kindle-devkit/core_pattern.saved"; [ $rc = 0 ] && [ "$(cat "$STATE/prevpipe.args")" = "55 cvm 6 %" ] && [ "$(cat "$STATE/prevpipe.core")" = abc ]'
+$L crash-capture off >"$R/out"
+check "crash-capture off: core_pattern byte for byte as before, saved copy gone" 'cmp -s "$CP" "$STATE/cp.before" && [ ! -f "$R/mnt/us/kindle-devkit/core_pattern.saved" ] && grep -qx "crash_capture=off" "$SETTINGS"'
+$L crash-capture on >/dev/null
+printf '|/usr/bin/other %%p\n' >"$CP"
+$L crash-capture off >/dev/null
+check "off leaves a setting someone else made since" '[ "$(cat "$CP")" = "|/usr/bin/other %p" ]'
+printf 'core\n' >"$CP"
+$L crash-capture on >/dev/null
+printf 'core\n' >"$CP"
+$L boot-restore >/dev/null 2>&1
+check "boot-restore sets the pipe again (the kernel forgot it)" 'case "$(cat "$CP")" in "|"*corecatch.sh*) true ;; *) false ;; esac && [ -f "$JOB" ]'
+sh "$PKG_DIR/uninstall.sh" upgrade >/dev/null 2>&1
+check "an upgrade puts core_pattern back while the files change" 'cmp -s "$CP" "$STATE/cp.before"'
+sh "$PKG_DIR/install.sh" upgrade >/dev/null 2>&1
+check "the install after it sets the pipe again" 'case "$(cat "$CP")" in "|"*corecatch.sh*) true ;; *) false ;; esac'
+$L reset >/dev/null
+check "reset turns the capture off and restores core_pattern" 'cmp -s "$CP" "$STATE/cp.before" && grep -qx "crash_capture=off" "$SETTINGS"'
+$L crash-capture on >/dev/null
+sh "$PKG_DIR/uninstall.sh" >/dev/null 2>&1
+check "uninstall restores core_pattern" 'cmp -s "$CP" "$STATE/cp.before"'
+chmod a-w "$CP"
+sh "$PKG_DIR/install.sh" >/dev/null 2>&1
+$L crash-capture on >"$R/out"; rc=$?
+check "on without a writable core_pattern stays off (exit 1)" '[ $rc = 1 ] && grep -qx "crash_capture=off" "$SETTINGS" && cmp -s "$CP" "$STATE/cp.before"'
+chmod u+w "$CP"
+unset KDEV_CORE_PATTERN
 cleanup_watchers
 
 # ---------------------------------------------------------------- app server
@@ -1276,7 +1390,7 @@ check "set light_dim_after and light_dim work" '[ "$(code "/api/set?k=light_dim_
 check "invalid light settings are refused" '[ "$(code "/api/set?k=light_dim_after&v=2&$T")" = 400 ] && [ "$(code "/api/set?k=light_awake&v=25&$T")" = 400 ] && [ "$(code "/api/set?k=light_dim&v=on&$T")" = 400 ]'
 code "/api/awake-off?$T" >/dev/null
 check "status reports Wi-Fi and SSH" 'body "/api/status?$T" | grep -q "\"wifi_ip\":\"192.0.2.17\",\"ssh\":true,\"ssh_port\":\"22\""'
-check "status reports remember, autostart and quick actions" 'body "/api/status?$T" | grep -q "\"remember\":\"off\",\"autostart\":false,\"no_autostart\":false,\"quick_actions\":\"\",\"auto_dismiss_dialogs\":\"off\",\"dialogs_dismissed\":0,\"dialog_last\":\"\"}$"'
+check "status reports remember, autostart and quick actions" 'body "/api/status?$T" | grep -q "\"remember\":\"off\",\"autostart\":false,\"no_autostart\":false,\"quick_actions\":\"\",\"auto_dismiss_dialogs\":\"off\",\"dialogs_dismissed\":0,\"dialog_last\":\"\",\"ui_watchdog\":\"off\",\"x_restarts\":0,\"crash_capture\":\"off\"}$"'
 SJOB=$R/etc/upstart/kindle-devkit.conf
 check "set remember=on writes the job and answers the new status" 'body "/api/set?k=remember&v=on&$T" | grep -q "\"remember\":\"on\",\"autostart\":true," && [ -f "$SJOB" ] && [ -f "$R/mnt/us/kindle-devkit/state.txt" ]'
 check "set remember with another value is refused" '[ "$(code "/api/set?k=remember&v=yes&$T")" = 400 ] && [ -f "$SJOB" ]'
@@ -1485,6 +1599,89 @@ if [ -n "$BB" ] && [ -x "$BB" ]; then
     for _w in $(ps -eo pid,args 2>/dev/null | grep "[l]aunch.sh app-watch" | grep -F "$PKG_DIR" | awk "{print \$1}"); do kill "$_w" 2>/dev/null; done
 fi
 $L awake-off >/dev/null
+
+# Opening again: a page that still runs (paused mesquite) is kept; else the
+# earlier instance must end before the start; a failed start is retried once.
+setup reopen
+ID=io.github.rorar.kindledevkit
+SESSION=$R/var/local/mesquite/kindle-devkit/session.js
+mkdir -p "$R/var/log"; : >"$R/var/log/messages"
+printf '#!/bin/sh\ncat "$STATE/ps" 2>/dev/null\nexit 0\n' >"$R/stubs/ps"
+# appmgrd: "start" brings the app to the front, unless $STATE/fail_starts
+# is above 0: then it logs the lipc timeout, as on 2026-12-13 16:15:30.
+cat >"$R/stubs/lipc-set-prop" <<'EOS'
+#!/bin/sh
+echo "lipc-set-prop $*" >>"$STATE/calls"
+if [ "$2" = start ]; then
+    n=$(cat "$STATE/fail_starts" 2>/dev/null || echo 0)
+    if [ "$n" -gt 0 ]; then
+        echo $((n - 1)) >"$STATE/fail_starts"
+        echo "261213:161530 appmgrd[2121]: W appmgr_history:timeout_check:lipc_id=${3#app://},state=EXECUTED:Timed out waiting for app to register a lipc id" >>"$KT_ROOT/var/log/messages"
+    else
+        echo "${3#app://}" >"$STATE/active_app"
+    fi
+fi
+[ "$2" = stop ] && { echo com.lab126.booklet.home >"$STATE/active_app"; rm -f "$STATE/ps"; }
+exit 0
+EOS
+chmod 755 "$R/stubs/ps" "$R/stubs/lipc-set-prop"
+export AK_FRONT_WAIT=3
+echo com.lab126.booklet.home >"$STATE/active_app"
+$L app >/dev/null 2>&1
+P1=$(sed -n 's/.*"port": \([0-9]*\), "token": "\([0-9a-f]*\)".*/\1 \2/p' "$SESSION")
+check "a first opening starts the app without a stop" '! grep -q "appmgrd stop" "$STATE/calls" && grep -q "appmgrd start app://$ID" "$STATE/calls"'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+# The user closed the app: it is paused, mesquite still runs.
+echo "1234 9000 S /usr/bin/mesquite -l $ID -c file:///var/local/mesquite/kindle-devkit/" >"$STATE/ps"
+echo com.lab126.booklet.home >"$STATE/active_app"
+: >"$STATE/calls"
+$L app >/dev/null 2>&1
+P2=$(sed -n 's/.*"port": \([0-9]*\), "token": "\([0-9a-f]*\)".*/\1 \2/p' "$SESSION")
+check "a paused page is kept: no stop, same port and token, the app in front" '! grep -q "appmgrd stop" "$STATE/calls" && [ "$P1" = "$P2" ] && grep -q "app: open on port .* (page kept)" "$RUNDIR/kindle-devkit.log" && [ "$(cat "$STATE/active_app")" = "$ID" ]'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+echo "// new" >>"$PKG_DIR/app/waf/app.js"
+echo "1234 9000 S /usr/bin/mesquite -l $ID -c file:///var/local/mesquite/kindle-devkit/" >"$STATE/ps"
+echo com.lab126.booklet.home >"$STATE/active_app"
+: >"$STATE/calls"
+$L app >/dev/null 2>&1
+check "changed page files: the old page is stopped, then started" 'grep -q "appmgrd stop app://$ID" "$STATE/calls" && [ "$(grep -n "appmgrd stop" "$STATE/calls" | cut -d: -f1)" -lt "$(grep -n "appmgrd start" "$STATE/calls" | cut -d: -f1)" ] && ! grep -q "(page kept)" "$(tail -n 1 "$RUNDIR/kindle-devkit.log" >"$STATE/last"; echo "$STATE/last")"'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+# The stop does not end the old mesquite: the start waits AK_STOP_WAIT.
+cat >"$R/stubs/ps" <<'EOS'
+#!/bin/sh
+echo "1234 9000 S /usr/bin/mesquite -l io.github.rorar.kindledevkit -c x"
+EOS
+echo "// newer" >>"$PKG_DIR/app/waf/app.js"
+: >"$STATE/calls"
+$L app >/dev/null 2>&1
+check "an earlier instance that does not end is waited for and logged" 'grep -q "app: the earlier instance did not end within 1s" "$RUNDIR/kindle-devkit.log"'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+printf '#!/bin/sh\ncat "$STATE/ps" 2>/dev/null\nexit 0\n' >"$R/stubs/ps"; rm -f "$STATE/ps"
+# A start that appmgrd reports as failed: close the alert, start once more.
+echo com.lab126.booklet.home >"$STATE/active_app"
+echo 1 >"$STATE/fail_starts"
+echo "// newest" >>"$PKG_DIR/app/waf/app.js"
+: >"$STATE/calls"; : >"$RUNDIR/kindle-devkit.log"
+$L app >/dev/null 2>&1
+check "a failed start is logged, the alert handled, one more start brings the app" '[ "$(grep -c "appmgrd start" "$STATE/calls")" = 2 ] && grep -q "app: appmgrd reports that the app did not start" "$RUNDIR/kindle-devkit.log" && grep -q "app: second start" "$RUNDIR/kindle-devkit.log" && grep -q "app: in front after the second start" "$RUNDIR/kindle-devkit.log"'
+check "the alert was tried with the devkit dismissal (no X here: logged)" 'grep -q "app: could not close the error alert" "$RUNDIR/kindle-devkit.log"'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+echo com.lab126.booklet.home >"$STATE/active_app"
+echo 5 >"$STATE/fail_starts"
+echo "// last" >>"$PKG_DIR/app/waf/app.js"
+: >"$STATE/calls"; : >"$RUNDIR/kindle-devkit.log"
+$L app >/dev/null 2>&1
+check "never more than two starts" '[ "$(grep -c "appmgrd start" "$STATE/calls")" = 2 ] && grep -q "app: the second start failed too; not trying again" "$RUNDIR/kindle-devkit.log"'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+rm -f "$STATE/fail_starts"
+echo "1234 9000 S /usr/bin/mesquite -l $ID -c x" >"$STATE/ps"
+AK_AUTOTEST=b-x $L app >/dev/null 2>&1
+check "with AK_AUTOTEST the page always loads again" 'tail -n 1 "$RUNDIR/kindle-devkit.log" | grep -q "app: open on port" && ! tail -n 1 "$RUNDIR/kindle-devkit.log" | grep -q "page kept"'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+unset AK_FRONT_WAIT
+cleanup_watchers
+# shellcheck disable=SC2009 # the PKG_DIR filter needs the full command line
+for _w in $(ps -eo pid,args 2>/dev/null | grep "[l]aunch.sh app-watch" | grep -F "$PKG_DIR" | awk "{print \$1}"); do kill "$_w" 2>/dev/null; done
 
 # ---------------------------------------------------------------- page and texts
 

@@ -130,6 +130,18 @@
             api("set?k=auto_dismiss_dialogs&v=" + v);
         });
 
+        AK.setText("l-watchdog", t("watchdog"));
+        AK.setText("s-watchdog", t("watchdogSub") + (s.x_restarts ? " " + t("xRestarts", s.x_restarts) : ""));
+        AK.segmented("c-watchdog", s.ui_watchdog, [["off", t("off")], ["on", t("on")]], function (v) {
+            api("set?k=ui_watchdog&v=" + v);
+        });
+
+        AK.setText("l-capture", t("capture"));
+        AK.setText("s-capture", t("captureSub"));
+        AK.segmented("c-capture", s.crash_capture, [["off", t("off")], ["on", t("on")]], function (v) {
+            api("set?k=crash_capture&v=" + v);
+        });
+
         var q = quickList(s), names = [], labels = quickLabels(), i;
         for (i = 0; i < q.length; i++) { names.push(labels[q[i]] || q[i]); }
         AK.setText("l-quick", t("quick"));

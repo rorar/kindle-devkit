@@ -5,7 +5,7 @@ _name=Deutsch
 _flag=de
 
 # Messages of the scripts
-usage=Aufruf: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | remember [on|off|status] | quick [off|on|LIST] | reset | dismiss | dialogs [on|off|status] | ui-watchdog [on|off|status] | status
+usage=Aufruf: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | remember [on|off|status] | quick [off|on|LIST] | reset | dismiss | dialogs [on|off|status] | ui-watchdog [on|off|status] | crash-capture [on|off|status] | status
 bad_duration=Ungültige Dauer: {1} (Beispiele: 30m, 4h, inf, until 18:00)
 bad_time=Ungültige Uhrzeit: {1} (Beispiel: until 18:00)
 battery_too_low=Akku {1} % liegt unter dem Akku-Schutz von {2} %, und kein Ladegerät ist angeschlossen.
@@ -46,6 +46,10 @@ dialogs_failed=Der Autostart-Job /etc/upstart/kindle-devkit.conf ließ sich nich
 bad_watchdog=Unbekannter Wert: {1} (on, off oder status)
 watchdog_on=Der UI-Wächter ist an: Bleibt die Oberfläche stehen (weißer Bildschirm), wird sie neu gestartet, auch nach einem Neustart. Autostart-Job: /etc/upstart/kindle-devkit.conf
 watchdog_off=Der UI-Wächter ist aus. Ein Absturzprotokoll wird weiter geschrieben, solange der Wach-Modus oder der Dialog-Wächter läuft.
+bad_capture=Unbekannter Wert: {1} (on, off oder status)
+capture_on=Absturzaufzeichnung ist an: Ein Absturz der Anzeige (X) wird in /mnt/us/kindle-devkit/cores aufbewahrt. Das ändert die Kernel-Einstellung core_pattern für den ganzen Kindle; schalte es aus, wenn du fertig bist.
+capture_off=Absturzaufzeichnung ist aus. Die Kernel-Einstellung core_pattern ist wie vorher.
+capture_failed=Die Kernel-Einstellung core_pattern ließ sich nicht ändern. Die Absturzaufzeichnung bleibt aus.
 watchdog_failed=Der Autostart-Job /etc/upstart/kindle-devkit.conf ließ sich nicht schreiben. Der UI-Wächter bleibt aus.
 
 # App
@@ -158,6 +162,11 @@ app.rememberKill=Die Datei NO_AUTOSTART in /mnt/us/kindle-devkit stoppt den Auto
 app.dialogs=Störende Dialoge schließen
 app.dialogsSub=An: schließt „Cloud ist nicht verfügbar“, sobald er erscheint (bei jedem Öffnen der Bibliothek auf einem Kindle ohne Amazon-Konto). Nur diesen Dialog; jedes Mal wird protokolliert.
 app.dialogsLast=Seit dem Start {1}-mal geschlossen, zuletzt um {2}.
+app.watchdog=Neustart nach weißem Bildschirm
+app.watchdogSub=An: Stürzt die Anzeige des Kindle ab und bleibt der Bildschirm weiß, startet die Oberfläche nach etwa 15 Sekunden neu. Jedes Mal wird in einem Protokoll in /mnt/us/kindle-devkit festgehalten.
+app.xRestarts=Die Anzeige wurde seit dem Start des Kindle {1}-mal neu gestartet.
+app.capture=Abstürze der Anzeige aufzeichnen (zur Fehlersuche)
+app.captureSub=Achtung: An ändert eine Einstellung des ganzen Kindle (wohin Absturzdaten gehen). Amazons eigene Absturzberichte können sich dadurch ändern. Nur der Absturz der Anzeige wird behalten, in /mnt/us/kindle-devkit/cores. Schalte es aus, wenn du fertig bist.
 app.quick=Quick Actions
 app.quickNone=Keine: nur die App steht in der Bibliothek
 app.quickChoose=Wählen …

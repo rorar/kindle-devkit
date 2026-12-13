@@ -58,6 +58,8 @@ WAF_DATA_DIR=$KT_ROOT/var/local/mesquite/$AK_WAF_ID
 APPREG=$KT_ROOT/var/local/appreg.db
 APP_SERVER_PID=$AK_RUN_DIR/app-server.pid
 APP_SESSION=$WAF_DIR/session.js
+APP_LAST=$AK_RUN_DIR/app.last      # "WAF_SUM PORT TOKEN" of the last session
+AK_SYSLOG=${AK_SYSLOG:-$KT_ROOT/var/log/messages}
 
 # ---------------------------------------------------------------- system tools
 
@@ -465,12 +467,90 @@ stop_app_server() {
     rm -f "$APP_SERVER_PID" "$APP_SESSION"
 }
 
-# app_open opens the app: page and registry up to date, a new session with a
-# random port and token, the HTTP server on 127.0.0.1 and a watcher that
+# app_running returns 0 while a mesquite process of this app runs (in front
+# or paused in the background).
+app_running() {
+    sys ps 2>/dev/null | grep -q "[m]esquite -l $AK_WAF_ID"
+}
+
+# waf_sum prints one checksum of the page files (not session.js): it
+# changes when an install or a new language wrote other files.
+waf_sum() {
+    ( cd "$WAF_DIR" 2>/dev/null && find . -type f ! -name session.js | LC_ALL=C sort | xargs cat 2>/dev/null ) | md5sum | cut -d' ' -f1
+}
+
+# app_wait_stopped waits until appmgrd ended the earlier instance of this
+# app (no mesquite process of it, not in front), at most AK_STOP_WAIT
+# seconds (15). Starting it again before that made appmgrd wait in vain
+# for the lipc id of the new instance and show "Application Error"
+# (Paperwhite 4, 5.18.1). 1: still there after the wait.
+app_wait_stopped() {
+    _ak_w=0
+    while app_running || [ "$(active_app)" = "$AK_WAF_ID" ]; do
+        [ "$_ak_w" -ge "$((${AK_STOP_WAIT:-15} * 2))" ] && return 1
+        sys usleep 500000 2>/dev/null || sleep 1
+        _ak_w=$((_ak_w + 1))
+    done
+    [ "$_ak_w" -gt 0 ] && log "app: waited $((_ak_w / 2))s for the earlier instance to end"
+    return 0
+}
+
+# app_failed MARK returns 0 if appmgrd reported since line MARK of the
+# system log that this app did not start (no lipc id in time, or its error
+# alert).
+app_failed() {
+    _ak_ml=$AK_SYSLOG
+    [ -f "$_ak_ml" ] || return 1
+    tail -n +"$(($1 + 1))" "$_ak_ml" 2>/dev/null |
+        grep -q -e "timeout_check:lipc_id=$AK_WAF_ID," -e "default_alert_displayed:app_lipc_id=$AK_WAF_ID:"
+}
+
+# ak_dismiss_app_error closes the alert "Application Error" once: with the
+# app's own app_dismiss_error if it has one (kindle-devkit), else with the
+# command "dismiss app-error" of an installed kindle-devkit. Returns 1 if
+# nothing could close it.
+ak_dismiss_app_error() {
+    if command -v app_dismiss_error >/dev/null 2>&1; then
+        app_dismiss_error
+        return
+    fi
+    _ak_dk=$KT_ROOT/mnt/us/kmc/kpm/packages/kindle-devkit/launch.sh
+    [ -f "$_ak_dk" ] || return 1
+    sh "$_ak_dk" dismiss app-error >/dev/null 2>&1
+}
+
+# app_start_front starts the app and waits until it is in front, at most
+# AK_FRONT_WAIT seconds (20). 0: in front; 1: not in front; 2: appmgrd
+# reported that it failed to start.
+app_start_front() {
+    _ak_mark=0
+    [ -f "$AK_SYSLOG" ] && _ak_mark=$(wc -l <"$AK_SYSLOG" | tr -d ' ')
+    sys lipc-set-prop com.lab126.appmgrd start "app://$AK_WAF_ID" >/dev/null 2>&1
+    _ak_n=0
+    while [ "$_ak_n" -lt "${AK_FRONT_WAIT:-20}" ]; do
+        [ "$(active_app)" = "$AK_WAF_ID" ] && return 0
+        app_failed "$_ak_mark" && return 2
+        sleep 1
+        _ak_n=$((_ak_n + 1))
+    done
+    return 1
+}
+
+# app_open opens the app: page and registry up to date, a session (port
+# and token) for the page, the HTTP server on 127.0.0.1 and a watcher that
 # stops the server when the app leaves the screen. The launch script must
 # map its action "app-watch SERVER_PID PORT" to app_watch.
+#
+# If the page of the app still runs (closed apps stay paused) and its files
+# did not change, it is kept: same port and token, only "start", which
+# brings it to the front (no unload of mesquite: X of a Paperwhite 4
+# crashed once in the second of such an unload). Otherwise the old
+# instance is stopped, and started again only after it ended. If appmgrd
+# still reports that the app failed to start, the kit closes the error
+# alert once (ak_dismiss_app_error) and tries once more; both are logged.
 app_open() {
     register_waf || return 1
+    _ak_sum=$(waf_sum)
     stop_app_server
     mkdir -p "$AK_RUN_DIR"
     # Results of jobs from an earlier session would confuse the new one.
@@ -478,15 +558,26 @@ app_open() {
     if [ -z "$_ak_j" ] || ! kill -0 "$_ak_j" 2>/dev/null; then
         rm -f "$AK_RUN_DIR/job.pid" "$AK_RUN_DIR/job.name" "$AK_RUN_DIR/job.out"
     fi
-    _ak_token=$(random_hex 16)
-    _ak_port=$((40000 + 0x$(random_hex 2) % 10000))
+    _ak_keep=false
+    _ak_last=$(cat "$APP_LAST" 2>/dev/null)
     # Test hook: AK_AUTOTEST names elements that the page presses after
-    # loading, like a finger (comma list of element ids).
+    # loading, like a finger (comma list of element ids). The page reads it
+    # when it loads, so it always loads again.
     _ak_auto=${AK_AUTOTEST:-}
     case "$_ak_auto" in *[!A-Za-z0-9,-]*) _ak_auto="" ;; esac
+    if [ -z "$_ak_auto" ] && [ -n "$_ak_last" ] && [ "${_ak_last%% *}" = "$_ak_sum" ] && app_running; then
+        _ak_keep=true
+        _ak_port=$(echo "$_ak_last" | cut -d' ' -f2)
+        _ak_token=$(echo "$_ak_last" | cut -d' ' -f3)
+    else
+        _ak_token=$(random_hex 16)
+        _ak_port=$((40000 + 0x$(random_hex 2) % 10000))
+    fi
     printf 'var AK_SESSION = {"port": %s, "token": "%s", "autotest": "%s", "lang": "%s"};\n' \
         "$_ak_port" "$_ak_token" "$_ak_auto" "$(lang)" >"$APP_SESSION"
     chmod 644 "$APP_SESSION"
+    echo "$_ak_sum $_ak_port $_ak_token" >"$APP_LAST"
+    chmod 600 "$APP_LAST" 2>/dev/null
 
     (
         AK_TOKEN=$_ak_token
@@ -499,10 +590,15 @@ app_open() {
     ) </dev/null >/dev/null 2>&1 &
     echo $! >"$APP_SERVER_PID"
 
-    sys lipc-set-prop com.lab126.appmgrd stop "app://$AK_WAF_ID" >/dev/null 2>&1
-    sleep 1
-    sys lipc-set-prop com.lab126.appmgrd start "app://$AK_WAF_ID" >/dev/null 2>&1
-    log "app: open on port $_ak_port"
+    if [ "$_ak_keep" = true ]; then
+        log "app: open on port $_ak_port (page kept)"
+    else
+        if app_running || [ "$(active_app)" = "$AK_WAF_ID" ]; then
+            sys lipc-set-prop com.lab126.appmgrd stop "app://$AK_WAF_ID" >/dev/null 2>&1
+            app_wait_stopped || log "app: the earlier instance did not end within ${AK_STOP_WAIT:-15}s"
+        fi
+        log "app: open on port $_ak_port"
+    fi
 
     # ak_spawn, not "sys setsid ... &": the library launcher reads the
     # output of the tile to the end, and the watcher must not hold it.
@@ -510,11 +606,23 @@ app_open() {
 
     # Stay until the app is in front. The scriptlet launcher returns to the
     # home screen as soon as this script ends.
-    _ak_n=0
-    while [ "$_ak_n" -lt 15 ] && [ "$(active_app)" != "$AK_WAF_ID" ]; do
-        sleep 1
-        _ak_n=$((_ak_n + 1))
+    app_start_front
+    [ $? = 2 ] || return 0
+    log "app: appmgrd reports that the app did not start"
+    _ak_d=0
+    while [ "$_ak_d" -lt 3 ]; do
+        sleep 2
+        if ak_dismiss_app_error; then log "app: error alert closed"; break; fi
+        _ak_d=$((_ak_d + 1))
     done
+    [ "$_ak_d" -lt 3 ] || log "app: could not close the error alert"
+    app_wait_stopped || log "app: the failed instance did not end within ${AK_STOP_WAIT:-15}s"
+    log "app: second start"
+    app_start_front
+    case $? in
+        0) log "app: in front after the second start" ;;
+        *) log "app: the second start failed too; not trying again" ;;
+    esac
     return 0
 }
 
