@@ -1,0 +1,124 @@
+# tools/dev/Containerfile - the development environment of kindle-tailscale
+# and kindle-devkit: every tool of tools/dev-requirements.tsv (profiles fast
+# and full) at a fixed version, so "tools/check-all.sh --strict" runs with
+# nothing skipped. The same file is in both repositories.
+#
+#   podman build -t kindle-dev -f tools/dev/Containerfile tools/dev
+#   podman run --rm --userns=keep-id -v "$PWD:/src/kindle-devkit:Z" \
+#       -v "$PWD/../kindle-tailscale:/src/kindle-tailscale:Z" \
+#       -w /src/kindle-devkit kindle-dev sh tools/check-all.sh --strict
+#
+# (from kindle-tailscale the other way round; docker: --user "$(id -u):$(id -g)"
+# instead of --userns=keep-id.) The other repository next to this one is
+# needed for the shared-file check and the cross-repository test.
+#
+# Fixed versions: the base image by digest; the Ubuntu packages from the
+# Ubuntu snapshot of UBUNTU_SNAPSHOT (apt-get --snapshot; only ca-certificates
+# and openssl, needed to reach snapshot.ubuntu.com over https, come from the
+# current archive); the other tools from their release pages, each checked by
+# SHA-256. The ARG <TOOL>_VERSION values are the column "pinned" of
+# tools/dev-requirements.tsv (tools/check-all.sh compares them). x86-64 only.
+#
+# Not here: the emulator (tests/emulator/setup.sh builds QEMU and needs
+# Amazon's firmware; check-all.sh --emu, the nightly timer of
+# tests/emulator/ci/ runs it).
+
+# ---------------------------------------------------------------- build stage
+FROM docker.io/library/ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486 AS build
+ARG UBUNTU_SNAPSHOT=20261201T000000Z
+ARG BUSYBOX_1_28_3_VERSION=1.28.3
+ARG BUSYBOX_1_34_1_VERSION=1.34.1
+ARG ZLIB_NG_COMPAT_VERSION=2.3.3
+ARG ZLIB_NG_COMPAT_SHA256=f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1
+ARG DEJAVU_ARCH_BUILD_VERSION=2.37+18+g9b5d1b2f-8
+ARG DEJAVU_ARCH_BUILD_SHA256=d46da489e776dd3d74def85d6d613509db408e9de7a7e3445c63832fd3798e65
+ARG DEJAVU_SERIF_BOLD_SHA256=8061b471398f4903262c0050d2c9eeb96a78bdbaee759710fe1cec9386bfbe03
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates && \
+    apt-get update --snapshot "$UBUNTU_SNAPSHOT" && ls /var/lib/apt/lists | grep -q '^snapshot\.ubuntu\.com_' && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --snapshot "$UBUNTU_SNAPSHOT" \
+        build-essential bzip2 ca-certificates cmake curl zstd && \
+    rm -rf /var/lib/apt/lists/*
+COPY build-busybox.sh /usr/local/lib/kindle-dev/build-busybox.sh
+# The busybox ash of the Kindles: 1.28.3 (firmware 5.11 to 5.15) and 1.34.1
+# (5.16 to 5.19), static.
+RUN sh /usr/local/lib/kindle-dev/build-busybox.sh "$BUSYBOX_1_28_3_VERSION" "/opt/busybox-$BUSYBOX_1_28_3_VERSION" && \
+    sh /usr/local/lib/kindle-dev/build-busybox.sh "$BUSYBOX_1_34_1_VERSION" "/opt/busybox-$BUSYBOX_1_34_1_VERSION"
+# zlib-ng in zlib-compatible mode, as libz.so.1 in /usr/local/lib: the PNGs of
+# tools/make-icon.py are compared byte for byte, and the committed ones were
+# compressed by zlib-ng-compat 2.3.3 (Ubuntu's zlib gives other bytes).
+RUN curl -fsSL --retry 3 -o /tmp/zlib-ng.tar.gz \
+        "https://github.com/zlib-ng/zlib-ng/archive/refs/tags/$ZLIB_NG_COMPAT_VERSION.tar.gz" && \
+    echo "$ZLIB_NG_COMPAT_SHA256  /tmp/zlib-ng.tar.gz" | sha256sum -c - && \
+    mkdir /tmp/zlib-ng && tar -xzf /tmp/zlib-ng.tar.gz -C /tmp/zlib-ng --strip-components=1 && \
+    cmake -S /tmp/zlib-ng -B /tmp/zlib-ng/build -DZLIB_COMPAT=ON -DBUILD_TESTING=OFF \
+        -DWITH_GTEST=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/zlib-ng >/dev/null && \
+    cmake --build /tmp/zlib-ng/build -j"$(nproc)" >/dev/null && \
+    cmake --install /tmp/zlib-ng/build >/dev/null && \
+    rm -rf /tmp/zlib-ng /tmp/zlib-ng.tar.gz
+# DejaVu Serif Bold of Arch Linux (ttf-dejavu, a build of the git version
+# after 2.37): the names on the tiles were drawn with it; Debian's 2.37 has
+# other outlines for some letters ("always" of kindle-devkit differs).
+RUN curl -fsSL --retry 3 -o /tmp/ttf-dejavu.pkg.tar.zst \
+        "https://archive.archlinux.org/packages/t/ttf-dejavu/ttf-dejavu-$DEJAVU_ARCH_BUILD_VERSION-any.pkg.tar.zst" && \
+    echo "$DEJAVU_ARCH_BUILD_SHA256  /tmp/ttf-dejavu.pkg.tar.zst" | sha256sum -c - && \
+    mkdir -p /opt/fonts && tar --zstd -xf /tmp/ttf-dejavu.pkg.tar.zst -C /tmp usr/share/fonts/TTF/DejaVuSerif-Bold.ttf && \
+    mv /tmp/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf /opt/fonts/ && \
+    echo "$DEJAVU_SERIF_BOLD_SHA256  /opt/fonts/DejaVuSerif-Bold.ttf" | sha256sum -c - && \
+    rm -rf /tmp/ttf-dejavu.pkg.tar.zst /tmp/usr
+
+# ---------------------------------------------------------------- final image
+FROM docker.io/library/ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
+ARG UBUNTU_SNAPSHOT=20261201T000000Z
+ARG SHELLCHECK_VERSION=0.12.0
+ARG SHELLCHECK_SHA256=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+ARG NODE_VERSION=22.24.0
+ARG NODE_SHA256=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+ARG RUFF_VERSION=0.17.7
+ARG RUFF_SHA256=1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf
+ARG ACTIONLINT_VERSION=1.7.12
+ARG ACTIONLINT_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates && \
+    apt-get update --snapshot "$UBUNTU_SNAPSHOT" && ls /var/lib/apt/lists | grep -q '^snapshot\.ubuntu\.com_' && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --snapshot "$UBUNTU_SNAPSHOT" \
+        bash ca-certificates coreutils curl diffutils e2fsprogs findutils fontconfig \
+        fonts-dejavu-core git gzip librsvg2-bin luajit lzop procps python3 \
+        python3-pil tar util-linux xz-utils && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /opt/busybox-1.28.3/busybox /opt/busybox-1.28.3/busybox
+COPY --from=build /opt/busybox-1.34.1/busybox /opt/busybox-1.34.1/busybox
+COPY --from=build /opt/zlib-ng/lib/ /usr/local/lib/
+# tools/make-icon.py looks in /usr/share/fonts/TTF first.
+COPY --from=build /opt/fonts/DejaVuSerif-Bold.ttf /usr/share/fonts/TTF/DejaVuSerif-Bold.ttf
+RUN ldconfig && python3 -I -c 'import zlib; assert zlib.ZLIB_RUNTIME_VERSION.endswith("zlib-ng"), zlib.ZLIB_RUNTIME_VERSION'
+
+# shellcheck, ruff, actionlint: static binaries of the release pages.
+RUN set -e; \
+    fetch() { curl -fsSL --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum -c -; }; \
+    fetch "https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.linux.x86_64.tar.xz" \
+        /tmp/sc.tar.xz "$SHELLCHECK_SHA256"; \
+    tar -xJf /tmp/sc.tar.xz -C /tmp && install -m 755 "/tmp/shellcheck-v$SHELLCHECK_VERSION/shellcheck" /usr/local/bin/; \
+    fetch "https://github.com/astral-sh/ruff/releases/download/$RUFF_VERSION/ruff-x86_64-unknown-linux-gnu.tar.gz" \
+        /tmp/ruff.tar.gz "$RUFF_SHA256"; \
+    tar -xzf /tmp/ruff.tar.gz -C /tmp && install -m 755 /tmp/ruff-x86_64-unknown-linux-gnu/ruff /usr/local/bin/; \
+    fetch "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+        /tmp/al.tar.gz "$ACTIONLINT_SHA256"; \
+    tar -xzf /tmp/al.tar.gz -C /usr/local/bin actionlint; \
+    rm -rf /tmp/*
+
+# node from nodejs.org in its own folder, so a test can take it off PATH.
+RUN curl -fsSL --retry 3 -o /tmp/node.tar.xz \
+        "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" && \
+    echo "$NODE_SHA256  /tmp/node.tar.xz" | sha256sum -c - && \
+    mkdir -p /opt/node && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 \
+        "node-v$NODE_VERSION-linux-x64/bin/node" && \
+    rm /tmp/node.tar.xz
+ENV PATH=/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Tests that need a read-only file system skip as root: run as the user
+# ubuntu (uid 1000) of the base image, or as the caller (--user, keep-id).
+USER ubuntu
+ENV HOME=/home/ubuntu
+WORKDIR /src
+CMD ["sh", "tools/check-all.sh", "--strict"]

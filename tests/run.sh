@@ -16,6 +16,10 @@ TMP_BASE=${TMPDIR:-/tmp}/kdev-test.$$
 ok() { PASS=$((PASS + 1)); echo "ok   - $1"; }
 not_ok() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
 check() { if eval "$2"; then ok "$1"; else not_ok "$1"; fi; }
+# skip GROUP WHAT: a block of tests that cannot run here. tools/check-all.sh
+# counts these lines; with --strict each one fails the check.
+SKIP=0
+skip() { SKIP=$((SKIP + 1)); echo "skip - $1: needs $2"; }
 
 # setup NAME builds a fresh fake Kindle and exports the stub environment.
 setup() {
@@ -410,12 +414,16 @@ check "msg puts no {\$ inside a parameter expansion (busybox 1.28)" '! grep -nE 
 BB=${BUSYBOX:-$(command -v busybox 2>/dev/null)}
 if [ -n "$BB" ] && [ -x "$BB" ]; then
     check "msg fills placeholders in busybox ash ($("$BB" 2>&1 | head -n 1 | cut -d" " -f2))" '[ "$(I18N_DIR=$R/i18n PKG_DIR=$PKG_DIR "$BB" sh -c ". \"\$PKG_DIR/lib.sh\"; msg greet 3.0.35-lab126 B")" = "Hello 3.0.35-lab126 and B, 3.0.35-lab126" ]'
+else
+    skip "kit helpers: msg in busybox ash" "busybox"
 fi
 printf 'kit.save=Keep\n' >>"$R/i18n/en.txt"
 I18N_DIR=$R/i18n lib write_i18n_js >"$R/i18n.js"
 check "i18n.js has the kit texts, and a key of the app wins once" '[ "$(grep -o "\"kit.save\":\"[A-Za-z]*\"" "$R/i18n.js" | tr "\n" " ")" = "\"kit.save\":\"Speichern\" \"kit.save\":\"Keep\" " ] && grep -q "\"en\":{\"kit.cancel\":\"Cancel\"" "$R/i18n.js"'
 if command -v node >/dev/null 2>&1; then
     check "i18n.js with kit texts is valid JavaScript" 'node -e "var s=require(\"fs\").readFileSync(process.argv[1],\"utf8\"); var o=new Function(s + \"; return AK_I18N;\")(); if(o.de[\"kit.folderUp\"]!==\"Eine Ebene nach oben\"||o.en[\"kit.save\"]!==\"Keep\"||o.en.greet.indexOf(\"Hello\")) process.exit(1)" "$R/i18n.js"'
+else
+    skip "kit helpers: i18n.js with kit texts is valid JavaScript" "node"
 fi
 printf '# comment\nbattery_min=20\n' >"$SETTINGS"
 check "set_setting keeps comments" 'lib set_setting battery_min 10 && grep -q "^# comment" "$SETTINGS" && grep -qx "battery_min=10" "$SETTINGS"'
@@ -446,6 +454,8 @@ check "the job has no test path in it" '! grep -q "$R" "$JOB"'
 check "the root file system was writable only for the write" '[ "$(grep mntroot "$STATE/calls" | tr "\n" ,)" = "mntroot rw,mntroot ro," ]'
 if not_root; then
     check "the root file system is read-only again" '[ ! -w "$R/etc/upstart" ]'
+else
+    skip "kit: autostart: the root file system is read-only again" "a user other than root"
 fi
 : >"$STATE/calls"
 lib ak_autostart_on boot-restore
@@ -489,6 +499,8 @@ if not_root; then
     lib ak_autostart_on boot-restore
     check "a root file system that stays read-only fails cleanly" '[ $? = 1 ] && [ ! -e "$JOB" ] && [ "$(last_mntroot)" = "mntroot ro" ]'
     rm -f "$STATE/mntroot_fail"
+else
+    skip "kit: autostart: a root file system that stays read-only" "a user other than root"
 fi
 touch "$STATE/mntroot_slow"
 : >"$STATE/calls"
@@ -529,6 +541,11 @@ if [ -f "$KTS_REPO/package/launch.sh" ] && grep -q "^autostart_job_text() {" "$K
       eval "$(sed -n '/^autostart_job_text() {/,/^}/p' "$KTS_REPO/package/launch.sh")"
       autostart_job_text ) >"$R/kts-live.conf"
     check "the fixture is the job text of the kindle-tailscale source next to this repo" 'cmp -s "$R/kts-live.conf" "$FIX"'
+elif [ -f "$KTS_REPO/tests/fixtures/kts-autostart.conf" ]; then
+    # kindle-tailscale writes its job with the kit now and checks it against its own copy of the fixture.
+    check "the fixture is the one of the kindle-tailscale source next to this repo" 'cmp -s "$KTS_REPO/tests/fixtures/kts-autostart.conf" "$FIX"'
+else
+    skip "kit: autostart: the job text of kindle-tailscale" "a kindle-tailscale checkout (KTS_REPO)"
 fi
 
 # ---------------------------------------------------------------- kit: quick actions
@@ -594,6 +611,8 @@ ln -s "$R/etc" "$U/out"
 check "ak_list_dirs lists folders sorted, without hidden ones, files and links" '[ "$(lib ak_list_dirs /mnt/us/documents)" = "{\"ok\":true,\"path\":\"/mnt/us/documents\",\"parent\":\"/mnt/us\",\"fixed\":true,\"dirs\":[\"a\",\"b\",\"quo\\\"te\",\"with space\"],\"more\":false}" ]'
 if command -v python3 >/dev/null 2>&1; then
     check "ak_list_dirs prints valid JSON" 'lib ak_list_dirs /mnt/us/documents | python3 -I -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if d[\"dirs\"][2]==\"quo\\\"te\" else 1)"'
+else
+    skip "kit: hex and folders: ak_list_dirs prints valid JSON" "python3"
 fi
 check "ak_list_dirs of /mnt/us has no parent" 'lib ak_list_dirs /mnt/us | grep -q "^{\"ok\":true,\"path\":\"/mnt/us\",\"parent\":null,\"fixed\":true,\"dirs\":\[.*\"documents\",\"music\""'
 check "ak_list_dirs takes a trailing slash" 'lib ak_list_dirs /mnt/us/documents/ | grep -q "\"path\":\"/mnt/us/documents\","'
@@ -687,6 +706,8 @@ if command -v node >/dev/null 2>&1; then
     rm -rf "$U/music/test" "$U/music/Testordner"
     check "New folder of the page: test and Testordner are created through server.sh" '[ "$(preq mkdir-test)" = "{\"ok\":true,\"path\":\"/mnt/us/music/test\"}" ] && [ -d "$U/music/test" ] && [ "$(preq mkdir-Testordner)" = "{\"ok\":true,\"path\":\"/mnt/us/music/Testordner\"}" ] && [ -d "$U/music/Testordner" ]'
     check "Rename of the page: Testordner becomes \"Neue Bücher 2\" through server.sh" '[ "$(preq rename-Testordner)" = "{\"ok\":true,\"path\":\"/mnt/us/music/Neue Bücher 2\"}" ] && [ -d "$U/music/Neue Bücher 2" ] && [ ! -e "$U/music/Testordner" ]'
+else
+    skip "kit: hex and folders: New folder and Rename of the page" "node"
 fi
 unset AK_TOKEN AK_PORT
 
@@ -712,6 +733,8 @@ sys.exit(0 if a.size == (477, 729) and b.size == (240, 240) and a.mode == \"L\" 
     check "make-icon.py writes the tile into the Icon line and keeps the rest" '[ "$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$MI/s.sh")" = "$(base64 <"$MI/1/tile.png" | tr -d "\n")" ] && [ "$(grep -vc "^# Icon:" "$MI/s.sh")" = 5 ] && grep -qx "echo hi" "$MI/s.sh"'
     check "the Icon line stays below 60 KB" '[ "$(grep "^# Icon:" "$MI/s.sh" | wc -c)" -lt 61440 ]'
     check "the PNG files carry no time or text chunks" '[ -s "$MI/1/tile.png" ] && [ -s "$MI/1/app.png" ] && ! grep -q "tIME\|tEXt\|iTXt\|zTXt\|pHYs" "$MI/1/tile.png" "$MI/1/app.png"'
+else
+    skip "kit: icons: make-icon.py" "python3 with Pillow and rsvg-convert"
 fi
 
 # ---------------------------------------------------------------- install
@@ -729,6 +752,8 @@ check "install registers the app with its own id" 'tr "\n" " " <"$STATE/calls" |
 check "install asks the library to rescan" 'grep -q "lipc-set-prop com.lab126.scanner doFullScan 1" "$STATE/calls"'
 if command -v node >/dev/null 2>&1; then
     check "i18n.js is valid JavaScript with de and en" 'node -e "var s=require(\"fs\").readFileSync(process.argv[1],\"utf8\"); var o=new Function(s + \"; return AK_I18N;\")(); if(!o.de[\"app.title\"]||!o.en[\"app.title\"]) process.exit(1)" "$WAF/i18n.js"'
+else
+    skip "install: i18n.js is valid JavaScript" "node"
 fi
 printf 'lang=en\n# mine\n' >"$R/mnt/us/kindle-devkit/settings.txt"
 STUB_SQLITE_RC=1 sh "$PKG_DIR/install.sh" upgrade >/dev/null 2>&1
@@ -900,6 +925,8 @@ if [ "$(id -u)" != 0 ]; then
     rc=$?
     check "remember on fails cleanly when the job cannot be written" '[ "$rc" = 1 ] && [ "$(lib get remember)" = off ] && [ ! -e "$JOB" ] && [ ! -e "$SF" ] && grep -q "stays off" "$R/out"'
     rm -f "$STATE/mntroot_fail"
+else
+    skip "remember: a job that cannot be written" "a user other than root"
 fi
 
 # install and uninstall
@@ -1330,6 +1357,8 @@ body "/api/status?$T" >"$R/status.json"
 check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.6.1\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
 if command -v python3 >/dev/null 2>&1; then
     check "status parses as JSON" 'python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" "$R/status.json"'
+else
+    skip "app server: status parses as JSON" "python3"
 fi
 check "the answer has the right Content-Length" '[ "$(req "/api/status?$T" | sed -n "s/^Content-Length: \([0-9]*\).*/\1/p")" = "$(body "/api/status?$T" | wc -c | tr -d " ")" ]'
 check "a wrong token is refused" '[ "$(code "/api/status?t=ffff")" = 403 ]'
@@ -1399,6 +1428,8 @@ if [ "$(id -u)" != 0 ]; then
     touch "$STATE/mntroot_fail"
     check "a job that cannot be written answers 500 autostart and leaves remember off" '[ "$(code "/api/set?k=remember&v=on&$T")" = 500 ] && body "/api/set?k=remember&v=on&$T" | grep -q "\"error\":\"autostart\"" && grep -qx "remember=off" "$SETTINGS" && [ ! -e "$SJOB" ]'
     rm -f "$STATE/mntroot_fail"
+else
+    skip "app server: a job that cannot be written" "a user other than root"
 fi
 check "quick?v=LIST installs the chosen entries" 'body "/api/quick?v=awake-inf,ui-restart&$T" | grep -q "\"quick_actions\":\"awake-inf,ui-restart\"," && [ -f "$R/mnt/us/documents/kdev-awake-inf.sh" ] && [ -f "$R/mnt/us/documents/kdev-ui-restart.sh" ] && [ ! -e "$R/mnt/us/documents/kdev-awake-1h.sh" ]'
 check "quick?v=on lists all six in the status" 'body "/api/quick?v=on&$T" | grep -q "\"quick_actions\":\"awake-1h,awake-4h,awake-inf,awake-off,refresh,ui-restart\",\"auto_dismiss_dialogs\""'
@@ -1548,6 +1579,8 @@ if command -v bash >/dev/null 2>&1 && env -u KINDLE_HOST true 2>/dev/null; then
     check "kdev reset refuses other arguments" '$KD reset now 2>&1 | grep -q "usage: kdev reset"'
     check "kdev quick and remember check their arguments" '$KD quick "on;id" 2>&1 | grep -q "usage: kdev quick" && $KD quick awake-2h 2>&1 | grep -q "usage: kdev quick" && $KD quick 2>&1 | grep -q "usage: kdev quick" && $KD remember yes 2>&1 | grep -q "usage: kdev remember" && $KD quick awake-1h,refresh 2>&1 | grep -q "KINDLE_HOST is not set" && $KD remember on 2>&1 | grep -q "KINDLE_HOST is not set"'
     check "kdev help lists reset, remember and quick" '$KD help | grep -q "kdev reset \[-y\]" && $KD help | grep -q "kdev remember on|off" && $KD help | grep -q "kdev quick off|on|LIST"'
+else
+    skip "power: kdev on the computer" "bash and GNU env"
 fi
 
 # ---------------------------------------------------------------- app session
@@ -1597,6 +1630,8 @@ if [ -n "$BB" ] && [ -x "$BB" ]; then
     kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
     # shellcheck disable=SC2009 # the PKG_DIR filter needs the full command line
     for _w in $(ps -eo pid,args 2>/dev/null | grep "[l]aunch.sh app-watch" | grep -F "$PKG_DIR" | awk "{print \$1}"); do kill "$_w" 2>/dev/null; done
+else
+    skip "app session: launch.sh app through a pipe in busybox ash" "busybox"
 fi
 $L awake-off >/dev/null
 
@@ -1690,6 +1725,8 @@ if command -v node >/dev/null 2>&1; then
     for js in "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js"; do
         check "${js#"$REPO"/} parses" 'node -e "new Function(require(\"fs\").readFileSync(process.argv[1], \"utf8\"))" "$js"'
     done
+else
+    skip "page and texts: appkit.js and app.js parse" "node"
 fi
 if command -v node >/dev/null 2>&1; then
     node "$HERE/kit-web.js" "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js" "$REPO/package/app/waf/index.html" >"$TMP_BASE/kit.out" 2>&1
@@ -1698,6 +1735,8 @@ if command -v node >/dev/null 2>&1; then
     PASS=$((PASS + $(grep -c "^ok " "$TMP_BASE/kit.out")))
     FAIL=$((FAIL + $(grep -c "^FAIL " "$TMP_BASE/kit.out")))
     [ "$rc" = 0 ] || [ "$(grep -c "^FAIL " "$TMP_BASE/kit.out")" != 0 ] || not_ok "tests/kit-web.js ran"
+else
+    skip "page and texts: tests/kit-web.js" "node"
 fi
 # The library tile (portrait, with the name) and the app icon of the loading
 # screen (square) are two pictures now; both must come from make-icon.py
@@ -1717,6 +1756,8 @@ im = Image.open(sys.argv[1])
 dark = lambda box: sum(1 for v in im.crop(box).getdata() if v < 128)
 sys.exit(0 if dark((329, 480, 459, 610)) > 500 and dark((0, 615, 477, 729)) == 0 and dark((329, 0, 477, 40)) == 0 else 1)" "$MB/t1.png"'
     check "make-icon.py refuses a missing badge" '! python3 -I "$REPO/tools/make-icon.py" --symbol "$REPO/tools/icons/qa-awake.svg" --name x --badge /nonexistent --tile "$MB/x.png" >/dev/null 2>&1'
+else
+    skip "page and texts: tiles and app.png made by tools/icons.sh" "python3 with Pillow and rsvg-convert"
 fi
 check "every library tile is a portrait tile of 477 x 729 under 16 KB" '( for f in "$REPO"/package/scriptlets/kdev-*.sh; do i=$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$f"); [ "$(printf %s "$i" | base64 -d 2>/dev/null | od -An -tu1 -j16 -N8 | tr -s " " | sed "s/^ //")" = "0 0 1 221 0 0 2 217" ] && [ "${#i}" -lt 16384 ] || exit 1; done )'
 check "the quick action entries run kpm launch with their action" '( for q in "awake-1h:awake-on 1h" "awake-4h:awake-on 4h" "awake-inf:awake-on inf" "awake-off:awake-off" "refresh:power refresh" "ui-restart:power ui"; do grep -qx "/var/local/kmc/bin/kpm launch kindle-devkit ${q#*:} 2>/dev/null" "$REPO/package/scriptlets/kdev-${q%%:*}.sh" || exit 1; done )'
@@ -1745,6 +1786,8 @@ if command -v python3 >/dev/null 2>&1 && tar --version 2>/dev/null | grep -q GNU
     check "every member has owner 0/0" '! tar -tvzf "$KP" | awk "{print \$2}" | grep -qv "^0/0$"'
     check "two builds give the same archive" 'cmp -s "$KP" "$B/2/${KP##*/}"'
     check "the package version is the one of manifest.json" 'v=$(python3 -I -c "import json,sys; print(\".\".join(map(str, json.load(open(sys.argv[1]))[\"version\"])))" "$REPO/package/manifest.json"); [ "${KP##*/}" = "kindle-devkit_$v.kpkg" ]'
+else
+    skip "build: package archive" "python3 and GNU tar"
 fi
 
 # ---------------------------------------------------------------- end
@@ -1754,5 +1797,5 @@ check "no process of the suite is left over" '[ -z "$(leftover_pids)" ]'
 finish
 trap - EXIT
 echo
-echo "$PASS passed, $FAIL failed"
+echo "$PASS passed, $FAIL failed, $SKIP skipped"
 [ "$FAIL" -eq 0 ]

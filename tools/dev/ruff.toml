@@ -1,0 +1,11 @@
+# Ruff settings of tools/check-all.sh (ruff check --config tools/dev/ruff.toml).
+# The rules are named, so another ruff version checks the same: pyflakes (F)
+# and the errors E4, E7, E9 of pycodestyle (the defaults of ruff 0.15).
+# host/sigframe.py and tools/kmod/verify-crcs.py are written compact on
+# purpose (several statements on one line).
+[lint]
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+"**/sigframe.py" = ["E401", "E701", "E702"]
+"**/verify-crcs.py" = ["E401", "E701", "E702"]

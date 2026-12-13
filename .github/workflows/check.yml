@@ -1,0 +1,68 @@
+# All checks of the repository on every push to main and every pull request:
+# builds the development container (tools/dev/Containerfile, cached) and
+# runs "tools/check-all.sh --strict" in it, so a test that is skipped fails
+# the job. The other repository (kindle-tailscale or kindle-devkit) is
+# checked out next to this one for the shared files and the tests that use
+# both. The emulator tests are not part of it (too heavy for every push);
+# the nightly timer of tests/emulator/ci/ runs them.
+#
+# The same file is in kindle-tailscale and kindle-devkit (tools/sync-devtools.sh).
+# While the other repository is private, its checkout needs a token with
+# read access; the repositories are meant to be public.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SELF: ${{ github.event.repository.name }}
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.event.repository.name }}
+          persist-credentials: false
+
+      - name: Check out the other repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ github.event.repository.name == 'kindle-devkit' && 'kindle-tailscale' || 'kindle-devkit' }}
+          path: ${{ github.event.repository.name == 'kindle-devkit' && 'kindle-tailscale' || 'kindle-devkit' }}
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the development container
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ github.event.repository.name }}/tools/dev
+          file: ${{ github.event.repository.name }}/tools/dev/Containerfile
+          tags: kindle-dev:ci
+          load: true
+          cache-from: type=gha,scope=kindle-dev
+          cache-to: type=gha,scope=kindle-dev,mode=max
+
+      - name: tools/dev-check.sh
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/src" \
+            -w "/src/$SELF" kindle-dev:ci sh tools/dev-check.sh
+
+      - name: tools/check-all.sh --strict
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/src" \
+            -w "/src/$SELF" kindle-dev:ci sh tools/check-all.sh --strict
