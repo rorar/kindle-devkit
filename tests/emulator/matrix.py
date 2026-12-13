@@ -592,8 +592,9 @@ def claim_instance(key):
     1800); returns None if the instance stayed busy."""
     mdir = EINK / "machines" / key.replace(".", "_")
     deadline = time.time() + int(os.environ.get("EMU_INSTANCE_WAIT", "1800"))
-    mdir.mkdir(parents=True, exist_ok=True)
-    claim = (mdir / ".matrix-claim").open("a")
+    # Next to the instance, not in it: eink create refuses a folder that exists.
+    (EINK / "machines").mkdir(parents=True, exist_ok=True)
+    claim = (EINK / "machines" / f".matrix-claim-{mdir.name}.lock").open("a")
     while True:
         try:
             fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)

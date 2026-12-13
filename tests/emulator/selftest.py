@@ -382,6 +382,24 @@ class FirmwareFacts(unittest.TestCase):
         self.assertEqual(matrix.derived_differs(row, {"error": "not imported"}), "")
 
 
+class Claim(unittest.TestCase):
+    def test_claim_does_not_create_the_instance_folder(self):
+        # eink create refuses an instance folder that exists already.
+        old = (matrix.EINK, os.environ.get("EMU_INSTANCE_WAIT"))
+        matrix.EINK = Path(tempfile.mkdtemp(dir=TMP.name))
+        os.environ["EMU_INSTANCE_WAIT"] = "0"
+        try:
+            first = matrix.claim_instance("x-1.2")
+            self.assertIsNotNone(first)
+            self.assertFalse((matrix.EINK / "machines" / "x-1_2").exists())
+            self.assertIsNone(matrix.claim_instance("x-1.2"))  # held by the first
+            first.close()
+            self.assertIsNotNone(matrix.claim_instance("x-1.2"))
+        finally:
+            matrix.EINK = old[0]
+            os.environ.pop("EMU_INSTANCE_WAIT") if old[1] is None else os.environ.update(EMU_INSTANCE_WAIT=old[1])
+
+
 class Report(unittest.TestCase):
     def test_verified_section_is_replaced_between_markers(self):
         p = Path(TMP.name) / "verified.md"
