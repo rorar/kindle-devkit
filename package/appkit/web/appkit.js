@@ -269,17 +269,22 @@ var AK = (function () {
     // session, the page loads again (reload(true), at most once in 30 s),
     // or, within those 30 s, takes the new port and token at once and sends
     // the request again. Answer 205 (app_reload) reloads the page.
+    // While the app is paused (closed, in the background), requests wait
+    // and go out when it comes back (see "pause and resume").
     function api(path, done) {
         if (!session) { done(null, 0); return; }
+        if (life.paused) { life.held.push([path, done]); return; }
         send(path, done, false);
     }
 
     function send(path, done, again) {
         var x = new XMLHttpRequest();
         var sep = path.indexOf("?") < 0 ? "?" : "&";
+        link.inflight++;
         x.onreadystatechange = function () {
             if (x.readyState !== 4) { return; }
             var data = null;
+            link.inflight = Math.max(0, link.inflight - 1);
             if (x.status === 205 && reload(false)) { return; }
             try { data = JSON.parse(x.responseText); } catch (e) { data = null; }
             if (!again && (x.status === 0 || (x.status === 403 && data && data.error === "token"))) {
@@ -693,6 +698,55 @@ var AK = (function () {
         load(start || "");
     }
 
+    // ------------------------------------------------------------ links
+
+    // openUrl(url) opens url in the Kindle's browser: appmgrd starts
+    // "app://com.lab126.browser?view=URL" (firmware 5.18.1, checked in the
+    // emulator). The app is paused meanwhile; closing the browser brings it
+    // back. false outside the Kindle. url: a plain https address of the app
+    // (no spaces, no "#").
+    function openUrl(url) {
+        try {
+            kindle.appmgr.start("app://com.lab126.browser?view=" + url);
+            return true;
+        } catch (e) { return false; }
+    }
+
+    // linkButtons(links) is the HTML of one button per link, links a list
+    // of {label, url}: the label, and the address in small letters below.
+    // Ids ak-link-N. linkAction handles their taps.
+    function linkButtons(links) {
+        var html = "", i;
+        for (i = 0; i < links.length; i++) {
+            html += button("ak-link:" + i, esc(links[i].label) + '<span class="lurl">' + esc(links[i].url) + "</span>",
+                           "linkrow", "ak-link-" + i);
+        }
+        return html;
+    }
+
+    // linkAction(a, links, back) handles the action a of a dialog with
+    // linkButtons(links): it asks first (the browser needs Wi-Fi and leaves
+    // the app), then opens the address; Cancel and Open both call back(),
+    // which draws the dialog the links were in again. Returns true if a
+    // was a link. Ids ak-link-ok, ak-link-cancel.
+    function linkAction(a, links, back) {
+        var l;
+        if (!a || a.indexOf("ak-link:") !== 0) { return false; }
+        l = links[parseInt(a.substring(8), 10)];
+        if (!l) { return true; }
+        dialog('<div class="dtitle">' + esc(kt("linkTitle")) + "</div>" +
+               '<div class="dline fpath">' + esc(l.url) + "</div>" +
+               '<div class="dhint">' + esc(kt("linkHint")) + "</div>" +
+               buttonPair(button("#cancel", esc(kt("cancel")), "cancel", "ak-link-cancel"),
+                          button("#open", esc(kt("linkOpen")), "ok", "ak-link-ok")),
+               function (b) {
+                   if (b !== "#open" && b !== "#cancel") { return; }
+                   back();
+                   if (b === "#open") { openUrl(l.url); }
+               });
+        return true;
+    }
+
     // ------------------------------------------------------------ timers
 
     // schedule(fn, ms) runs fn once after ms; a new call replaces the old.
@@ -722,9 +776,13 @@ var AK = (function () {
     // other. E-ink: one class change every LOAD_STEP_MS, no animation.
     // The app shows its connection error only when offline() says so: after
     // lostAfter ms without any answer, or at once when the server stops
-    // answering after it had answered.
+    // answering after it had answered. A request that is still waiting for
+    // its answer has reached the server (a server that is not there fails
+    // at once), so while one waits, the loading screen stays up to
+    // LOST_WAIT_PARTS times lostAfter: the app is still connecting.
     var LOAD_STEP_MS = 600;
-    var link = { state: "none", started: 0, lostAfter: 10000, onLost: null, step: 0 };
+    var LOST_WAIT_PARTS = 3;
+    var link = { state: "none", started: 0, lostAfter: 10000, onLost: null, step: 0, inflight: 0 };
 
     function loadingStep() {
         var box = $("ak-loading");
@@ -742,6 +800,22 @@ var AK = (function () {
         if (timers["ak-lost"]) { clearTimeout(timers["ak-lost"]); timers["ak-lost"] = null; }
     }
 
+    // lostNow() is true when the loading time is over: lostAfter without an
+    // answer, longer while a request still waits for its answer.
+    function lostNow() {
+        var age = now() - link.started;
+        if (age < link.lostAfter) { return false; }
+        return !(link.inflight > 0 && age < link.lostAfter * LOST_WAIT_PARTS);
+    }
+
+    function lostCheck() {
+        if (link.state !== "loading" || life.paused) { return; }
+        if (!lostNow()) { schedule("ak-lost", lostCheck, 1000); return; }
+        link.state = "lost";
+        loadingEnd();
+        if (link.onLost) { link.onLost(); }
+    }
+
     // loading({name, icon, lostAfter, onLost}) shows the loading screen.
     // It is a normal block, and the class ak-busy on <body> hides everything
     // else: WebKit 534 on the Kindle did not paint a fixed overlay shown
@@ -751,6 +825,19 @@ var AK = (function () {
     // first paint, before any script runs. The kit then keeps that block
     // as it is (no second paint) and only sets the name if it differs.
     function loading(o) {
+        paint(o);
+        link.state = "loading";
+        link.started = now();
+        link.step = 0;
+        if (o.lostAfter) { link.lostAfter = o.lostAfter; }
+        link.onLost = o.onLost || null;
+        schedule("ak-dots", loadingStep, LOAD_STEP_MS);
+        // A request that hangs gives no answer at all: give up after lostAfter.
+        schedule("ak-lost", lostCheck, link.lostAfter);
+    }
+
+    // paint(o) shows the loading block (and draws it if the page has none).
+    function paint(o) {
         var box = $("ak-loading"), d = "", i, h = Math.max(400, (window.innerHeight || 1200) - 60);
         if (box && $("ak-dots")) {
             if (o.name && $("ak-ltitle")) { setText("ak-ltitle", o.name); }
@@ -771,36 +858,62 @@ var AK = (function () {
         }
         show(box, true);
         addClass(document.body, "ak-busy");
-        link.state = "loading";
-        link.started = now();
-        link.step = 0;
-        if (o.lostAfter) { link.lostAfter = o.lostAfter; }
-        link.onLost = o.onLost || null;
-        schedule("ak-dots", loadingStep, LOAD_STEP_MS);
-        // A request that hangs gives no answer at all: give up after lostAfter.
-        schedule("ak-lost", function () {
-            if (link.state !== "loading") { return; }
-            link.state = "lost";
-            loadingEnd();
-            if (link.onLost) { link.onLost(); }
-        }, link.lostAfter);
     }
 
     // online() is called by the app for every good answer of the server.
+    // While the app is paused, the loading screen stays until it is back.
     function online() {
+        if (life.paused) { return; }
         if (link.state === "loading") { loadingEnd(); }
         link.state = "online";
     }
 
     // offline() is called by the app when a request got no answer. It
-    // returns true if the app should show its connection error now.
+    // returns true if the app should show its connection error now: never
+    // while the app is paused or the loading screen still waits.
     function offline() {
+        if (life.paused) { return false; }
         if (link.state === "loading") {
-            if (now() - link.started < link.lostAfter) { return false; }
+            if (!lostNow()) { return false; }
             loadingEnd();
         }
         link.state = "lost";
         return true;
+    }
+
+    // ------------------------------------------------------------ pause and resume
+    //
+    // A closed app stays paused in the background (appmgrd "pause"), and
+    // the next opening brings the same page back ("go"), showing what it
+    // showed before: an old status, or "No connection to the app", because
+    // the app server stops when the app leaves the screen (app_watch) and
+    // the requests of the paused page fail (finger test 2026-12-13). So
+    // with a loading screen (init with name or icon, or one in the HTML):
+    //   pause (kindle.appmgr.onpause)  the loading screen covers the page
+    //       at once, so the page comes back with it; requests wait.
+    //   go (kindle.appmgr.ongo)  after a pause, or any go after the first
+    //       (mesquite of an older firmware may not call onpause), the
+    //       loading screen shows again and waits for the first answer as
+    //       at the start (lostAfter); the waiting requests go out.
+    var life = { paused: false, goes: 0, held: [], load: null };
+
+    function pause() {
+        life.paused = true;
+        if (!life.load) { return; }
+        paint(life.load);
+        link.state = "loading";
+        // No steps and no timeout while nobody sees the page.
+        if (timers["ak-dots"]) { clearTimeout(timers["ak-dots"]); timers["ak-dots"] = null; }
+        if (timers["ak-lost"]) { clearTimeout(timers["ak-lost"]); timers["ak-lost"] = null; }
+    }
+
+    function resume() {
+        var again = life.paused || life.goes > 0, held = life.held, i;
+        life.goes++;
+        life.paused = false;
+        life.held = [];
+        if (again && life.load) { loading(life.load); }
+        for (i = 0; i < held.length; i++) { send(held[i][0], held[i][1], false); }
     }
 
     function isLoading() { return link.state === "loading"; }
@@ -829,14 +942,15 @@ var AK = (function () {
     // the kit. onShow runs when the app comes to the front again. With name
     // or icon, or when the page starts with the loading screen in its HTML
     // (body class ak-busy), the loading screen shows until the app calls
-    // online().
+    // online(), and again each time the app comes back from a pause.
     function init(o) {
         cfg.appId = o.appId || "";
         if (o.prefix !== undefined) { cfg.prefix = o.prefix; }
+        if (o.name || o.icon || hasClass(document.body, "ak-busy")) { life.load = o; loading(o); }
         try {
-            kindle.appmgr.ongo = function () { if (o.onShow) { o.onShow(); } };
+            kindle.appmgr.ongo = function () { resume(); if (o.onShow) { o.onShow(); } };
+            kindle.appmgr.onpause = function () { pause(); };
         } catch (e) { /* outside the Kindle */ }
-        if (o.name || o.icon || hasClass(document.body, "ak-busy")) { loading(o); }
         autotest();
     }
 
@@ -851,6 +965,7 @@ var AK = (function () {
         dialog: dialog, closeDialog: closeDialog, dialogOpen: dialogOpen, button: button,
         buttonPair: buttonPair, langDialog: langDialog, langButton: langButton,
         quickDialog: quickDialog, folderPicker: folderPicker, folderNameError: folderNameError, NAME_MAX: NAME_MAX,
+        openUrl: openUrl, linkButtons: linkButtons, linkAction: linkAction,
         schedule: schedule, press: press,
         loading: loading, online: online, offline: offline, isLoading: isLoading,
         TAP_SLOP: TAP_SLOP

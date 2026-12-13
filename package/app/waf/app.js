@@ -408,25 +408,39 @@
         draw();
     }
 
-    // About: unofficial tool, trademarks, license, version; Reload.
+    // links() for the info dialog: the repository and the guide in the
+    // language in use, on GitHub (opened in the Kindle's browser; no copy
+    // of the documents in the package).
+    var REPO = "https://github.com/rorar/kindle-devkit";
+    function links() {
+        return [{ label: t("linkRepo"), url: REPO },
+                { label: t("linkReadme"), url: REPO + "/blob/main/" + (AK.lang() === "de" ? "README.md" : "README.en.md") }];
+    }
+
+    // About: unofficial tool, trademarks, license, version; Reload; links.
     function openInfo() {
         var html = '<div class="dtitle">' + esc(t("infoTitle")) + "</div>" +
             '<div class="dtext">' + esc(t("infoUnofficial")) + "</div>" +
             '<div class="dtext">' + esc(t("infoTrademarks")) + "</div>" +
             '<div class="dtext">' + esc(t("infoLicense", status ? status.package : "")) + "</div>" +
             '<div class="dtext">' + esc(t("infoThirdParty")) + "</div>" +
-            AK.button("reload", esc(AK.kt("reload")), "", "d-reload") +
+            '<div class="dtext">' + esc(t("reloadHelp")) + "</div>" +
+            AK.button("reload", esc(AK.kt("reload")), "next", "d-reload") +
+            '<div class="dtext">' + esc(t("linksHint")) + "</div>" +
+            AK.linkButtons(links()) +
             AK.button("close", esc(t("close")), "cancel", "d-close");
         // Reload loads the page again without closing the app (app kit 2.1).
         AK.dialog(html, function (a) {
             if (a === "reload") { AK.reload(); return; }
+            if (AK.linkAction(a, links(), openInfo)) { return; }
             AK.closeDialog();
         });
     }
 
     // ---------------------------------------------------------- power
 
-    // Power menu (button top right): restart the user interface, refresh
+    // Power menu (button top right): reload this page (first: people look
+    // for it here, finger test 2026-12-13), restart the user interface, refresh
     // the screen, restart or shut down the Kindle. Element ids d-pw-* are
     // for AK_AUTOTEST.
     function powerRow(a, label, sub) {
@@ -435,6 +449,7 @@
 
     function openPower() {
         var html = '<div class="dtitle">' + esc(t("powerTitle")) + "</div>" +
+            powerRow("reload", AK.kt("reload"), t("reloadHelp")) +
             powerRow("ui", t("powerUi"), t("powerUiSub")) +
             powerRow("refresh", t("powerRefresh"), t("powerRefreshSub")) +
             powerRow("reboot", t("powerReboot"), t("powerRebootSub")) +
@@ -442,6 +457,8 @@
             AK.button("cancel", esc(t("cancel")), "cancel", "d-pw-cancel");
         AK.dialog(html, function (a) {
             if (a === "cancel") { AK.closeDialog(); return; }
+            // Reload only loads this page again: no question, the UI stays.
+            if (a === "reload") { AK.reload(); return; }
             if (a === "refresh") {
                 // The server waits a second, so the screen shows the page
                 // again (without the menu) when it flashes.

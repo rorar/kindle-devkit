@@ -437,7 +437,7 @@ do_light() {
 #
 # Commands, as found on a Paperwhite 4 with firmware 5.18.1:
 #   ui        upstart: "initctl restart lab126_gui", or "start" if it is
-#             down (the same as "kdev ui-restart").
+#             down (the same as "kdev ui-restart"); see power_ui.
 #   refresh   FBInk "-f -s": a flashing full-screen refresh of what is on
 #             the screen, without drawing anything. Without FBInk: eips -f.
 #   reboot    the powerd property deviceRestart, as the Kindle's own update
@@ -497,9 +497,60 @@ do_power_run() {
     return $_prc
 }
 
+# power_ui restarts the user interface: "initctl restart lab126_gui" (or
+# "start" when it is down), as "kdev ui-restart". X keeps running.
+#
+# On 2026-12-13 21:03 (Paperwhite 4, 5.18.1) X aborted in the second of
+# this restart: glibc "munmap_chunk(): invalid pointer" in FreeGC while X
+# closed one of the clients that the restart ended (core of the crash
+# capture). The heap of that X, then 6 hours old, was already damaged; 11
+# restarts in the emulator with a fresh X did not crash. Stopping x itself
+# instead (a fresh X, no count in x_monitor) was tried in the emulator:
+# every open app then died with X, and appmgrd showed "Application
+# Error" each time. So the restart stays, and when X dies during it,
+# power_ui starts lab126_gui itself as soon as X runs again (the UI guard
+# would wait 15 s and up to a watch interval more). Each step is logged
+# with its time and x.restarts.
 power_ui() {
-    log "power ui: restarting lab126_gui"
+    _pu0=$(now)
+    _pux=$(x_restarts)
+    log "power ui: restarting lab126_gui (x.restarts $_pux, Xorg $(sys pidof Xorg 2>/dev/null))"
+    echo "restarted $_pu0" >"$UI_STATE"
     sys initctl restart lab126_gui >/dev/null 2>&1 || sys initctl start lab126_gui >/dev/null 2>&1
+    _pun=0
+    while [ "$_pun" -lt "${KDEV_UI_BACK_WAIT:-180}" ]; do
+        # Done when the UI runs, X stayed, and the first 20 s are over (X
+        # died 3 s into the restart on 2026-12-13). unknown: no upstart.
+        case "$(ui_job_state lab126_gui)" in
+            unknown) break ;;
+            running) [ "$(x_restarts)" = "$_pux" ] && [ "$_pun" -ge "${KDEV_UI_WATCH:-20}" ] && break ;;
+        esac
+        if [ "$(x_restarts)" != "$_pux" ]; then
+            log "power ui: X was restarted during the restart (x.restarts $(x_restarts)); waiting for X"
+            ui_wait_job x running 60 || log "power ui: x did not start within 60s"
+            log "power ui: crash log $(ui_crash_log "X crashed during power ui (x.restarts $(x_restarts))" "$_pu0")"
+            sleep "${KDEV_UI_SETTLE:-5}"
+            log "power ui: starting lab126_gui after $(($(now) - _pu0))s"
+            echo "restarted $(now)" >"$UI_STATE"
+            sys initctl start lab126_gui >/dev/null 2>&1
+            _pux=$(x_restarts)
+        fi
+        sleep 2
+        _pun=$((_pun + 2))
+    done
+    log "power ui: lab126_gui $(ui_job_state lab126_gui) after $(($(now) - _pu0))s (x.restarts $(x_restarts), Xorg $(sys pidof Xorg 2>/dev/null))"
+}
+
+# ui_wait_job JOB running|down SECONDS waits until the upstart job is in
+# that state. 0 also when upstart cannot be asked (unknown).
+ui_wait_job() {
+    _uwn=0
+    while :; do
+        case "$(ui_job_state "$1")" in "$2"|unknown) return 0 ;; esac
+        [ "$_uwn" -ge "$3" ] && return 1
+        sleep 1
+        _uwn=$((_uwn + 1))
+    done
 }
 
 # power_refresh flashes the whole screen once with its current content.

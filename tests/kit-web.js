@@ -126,6 +126,9 @@ function page(opts) {
         setTimeout: function (fn, ms) { seq++; timers.push({ id: seq, at: clock + (ms || 0), fn: fn }); return seq; },
         clearTimeout: function (id) { timers = timers.filter(function (t) { return t.id !== id; }); }
     };
+    // opts.kindle: the kindle object of mesquite (appmgr callbacks, chrome).
+    var starts = [];
+    if (opts.kindle) { ctx.kindle = { appmgr: { start: function (u) { starts.push(u); } }, messaging: { sendMessage: function () {} } }; }
     vm.createContext(ctx);
     vm.runInContext(source + "\nthis.AK = AK;", ctx);
     if (opts.app) {
@@ -175,7 +178,10 @@ function page(opts) {
     }
     return { AK: ctx.AK, Elem: Elem, body: body, window: window, scrolls: scrolls, advance: advance,
              mouse: mouse, ids: ids, requests: requests, tap: tap, scripts: scripts, reloads: reloads,
-             loadScript: loadScript, now: function () { return clock; } };
+             loadScript: loadScript, now: function () { return clock; }, kindle: ctx.kindle, starts: starts,
+             // appmgrd closes the app (pause) and opens it again (go).
+             pauseApp: function () { if (ctx.kindle.appmgr.onpause) { ctx.kindle.appmgr.onpause(); } },
+             goApp: function () { if (ctx.kindle.appmgr.ongo) { ctx.kindle.appmgr.ongo(); } } };
 }
 
 // ------------------------------------------------------------ buttons
@@ -394,6 +400,101 @@ function page(opts) {
     q.body.className = "ak-busy";
     q.AK.init({ appId: "x" });
     check("body class ak-busy alone starts the loading state", q.AK.isLoading() && b2.html === "" && t2.textContent === "Old");
+}());
+
+// ------------------------------------------------------------ pause and resume
+
+// Finger test 2026-12-13: a closed app stays paused; opening it again
+// brought back the old page (no loading screen), and kindle-tailscale
+// showed "No connection to the app" until the first answer, because the
+// paused page's requests had failed while its server was stopped.
+function busy(p) { return /(^| )ak-busy( |$)/.test(p.body.className) && !/hidden/.test(p.ids["ak-loading"].className); }
+
+(function () {
+    var p = page({ kindle: true, session: { port: 45000, token: "abc" } }), lost = 0, shown = 0, got = [];
+    p.AK.init({ appId: "x", name: "Test App", lostAfter: 10000, onLost: function () { lost++; },
+                onShow: function () { shown++; } });
+    check("pause: the kit registers onpause and ongo of mesquite",
+          typeof p.kindle.appmgr.onpause === "function" && typeof p.kindle.appmgr.ongo === "function");
+    p.goApp();
+    p.AK.online();
+    check("pause: the first go after loading does not show the loading screen again", !busy(p) && !p.AK.isLoading() && shown === 1);
+    p.pauseApp();
+    check("pause: closing the app covers the page with the loading screen at once", busy(p) && p.AK.isLoading());
+    p.AK.api("status", function (d, code) { got.push(code); });
+    check("pause: requests of the paused page wait (none goes out)", p.requests.length === 0 && got.length === 0);
+    check("pause: no connection error while paused", p.AK.offline() === false);
+    p.AK.online();
+    check("pause: a late answer does not uncover the paused page", busy(p));
+    p.advance(120000);
+    check("pause: no timeout while paused, however long", lost === 0 && busy(p));
+    p.goApp();
+    check("go: the page comes back with the loading screen", busy(p) && p.AK.isLoading() && shown === 2);
+    check("go: the waiting request goes out", p.requests.length === 1 && /\/api\/status\?t=abc&_=/.test(p.requests[0].url));
+    p.advance(5000);
+    check("go: a failed request in the first seconds shows no error", p.AK.offline() === false && lost === 0 && busy(p));
+    p.requests[0].answer(200, { ok: true });
+    p.AK.online();
+    check("go: the first answer ends the loading screen", !busy(p) && got.length === 1 && got[0] === 200);
+}());
+
+(function () {
+    // mesquite without onpause: every go after the first one shows the
+    // loading screen until the first answer.
+    var p = page({ kindle: true }), lost = 0;
+    p.AK.init({ appId: "x", name: "Test App", lostAfter: 10000, onLost: function () { lost++; } });
+    p.goApp();
+    p.AK.online();
+    p.goApp();
+    check("go: without a pause, a second go shows the loading screen", busy(p) && p.AK.isLoading());
+    p.advance(10100);
+    check("go: after lostAfter without an answer the error shows", lost === 1 && !busy(p));
+}());
+
+(function () {
+    // An app without a loading screen keeps its page on pause and go.
+    var p = page({ kindle: true });
+    p.AK.init({ appId: "x" });
+    p.pauseApp();
+    p.goApp();
+    check("pause: an app without a loading screen gets none on pause and go", !p.ids["ak-loading"] && !p.AK.isLoading());
+}());
+
+(function () {
+    // A request that waits for its answer has reached the server: the app
+    // is still connecting, not lost (kindle-tailscale on a busy Kindle).
+    var p = page({ session: { port: 45000, token: "abc" } }), lost = 0;
+    p.AK.init({ appId: "x", name: "Test App", lostAfter: 10000, onLost: function () { lost++; } });
+    p.AK.api("status", function () {});
+    p.advance(10500);
+    check("connecting: a request still waiting keeps the loading screen after lostAfter", lost === 0 && busy(p) && p.AK.offline() === false);
+    p.advance(19000);
+    check("connecting: not lost before three times lostAfter", lost === 0);
+    p.advance(1000);
+    check("connecting: three times lostAfter is the limit", lost === 1 && !busy(p));
+}());
+
+// ------------------------------------------------------------ links
+
+(function () {
+    var p = page({ kindle: true }), backs = 0, links = [{ label: "Code", url: "https://github.com/rorar/kindle-devkit" }];
+    function draw() {
+        backs++;
+        p.AK.dialog('<div class="dtitle">Info</div>' + p.AK.linkButtons(links), function (a) { p.AK.linkAction(a, links, draw); });
+    }
+    draw();
+    check("links: a link is a button with its name and address", p.ids["ak-link-0"] && /Code/.test(p.ids["ak-overlay"].innerHTML) &&
+          /class="lurl">https:\/\/github\.com\/rorar\/kindle-devkit</.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-link-0");
+    check("links: a tap asks first and opens nothing yet", p.ids["ak-link-ok"] && p.starts.length === 0 &&
+          /linkHint/.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-link-cancel");
+    check("links: Cancel goes back to the dialog, nothing opens", backs === 2 && p.starts.length === 0 && p.ids["ak-link-0"]);
+    p.tap("ak-link-0");
+    p.tap("ak-link-ok");
+    check("links: Open starts the Kindle's browser with the address", p.starts.length === 1 &&
+          p.starts[0] === "app://com.lab126.browser?view=https://github.com/rorar/kindle-devkit" && backs === 3);
+    check("links: outside the Kindle openUrl says no", page().AK.openUrl("https://x") === false);
 }());
 
 // ------------------------------------------------------------ hex
@@ -849,6 +950,15 @@ if (process.argv[3]) {
         check("app: with a status the Reload button is hidden", /hidden/.test(p.ids["b-reload"].className));
         p.tap("b-info");
         check("app: the info dialog has Reload", p.AK.dialogOpen() && p.ids["d-reload"]);
+        check("app: Reload in the info dialog is the filled button with a line that says what it does",
+              /next/.test(p.ids["d-reload"].className) && /reloadHelp/.test(p.ids["ak-overlay"].innerHTML));
+        check("app: the info dialog links to the repository and the README in the language in use",
+              p.ids["ak-link-0"] && /https:\/\/github\.com\/rorar\/kindle-devkit</.test(p.ids["ak-overlay"].innerHTML) &&
+              /blob\/main\/README\.en\.md/.test(p.ids["ak-overlay"].innerHTML));
+        p.tap("ak-link-1");
+        check("app: a link in the info dialog asks before it opens the browser", p.ids["ak-link-ok"] && p.AK.dialogOpen());
+        p.tap("ak-link-cancel");
+        check("app: Cancel returns to the info dialog", p.ids["d-reload"] && p.ids["ak-link-0"]);
         p.tap("d-reload");
         check("app: Reload in the info dialog reloads the page", p.reloads.length === 1);
         p.tap("d-close");
@@ -861,6 +971,54 @@ if (process.argv[3]) {
               /reload/.test(p.ids["b-reload"].textContent));
         p.tap("b-reload");
         check("app: the Reload button reloads the page", p.reloads.length === 2);
+    }());
+
+    // The power menu has Reload first (the user looked for it there and
+    // restarted the whole user interface instead).
+    (function () {
+        var appJs = fs.readFileSync(process.argv[3], "utf8"), html = fs.readFileSync(process.argv[4], "utf8");
+        var p = page({ session: { port: 45000, token: "abc" }, app: { js: appJs, html: html } }), ov, n;
+        var st = { ok: true, "package": "0.6.1", lang: "en", awake: false, battery: 65, charging: false, quick_actions: "" };
+        function last() { return p.requests[p.requests.length - 1]; }
+        last().answer(200, st);
+        p.tap("b-power");
+        ov = p.ids["ak-overlay"].innerHTML;
+        check("app: the power menu starts with Reload, above Restart user interface",
+              p.ids["d-pw-reload"] && ov.indexOf('id="d-pw-reload"') < ov.indexOf('id="d-pw-ui"') && /reloadHelp/.test(ov));
+        n = p.requests.length;
+        p.tap("d-pw-reload");
+        check("app: Reload in the power menu reloads the page at once, without a power request",
+              p.reloads.length === 1 && p.requests.length === n);
+    }());
+
+    // Close and open again (finger test 2026-12-13 evening): the paused page
+    // must not show "No connection" from its failed requests, and must come
+    // back with the loading screen until the first status.
+    (function () {
+        var appJs = fs.readFileSync(process.argv[3], "utf8"), html = fs.readFileSync(process.argv[4], "utf8");
+        var p = page({ kindle: true, session: { port: 45000, token: "abc" }, app: { js: appJs, html: html } }), n;
+        var st = { ok: true, "package": "0.6.1", lang: "en", awake: false, battery: 65, charging: false, quick_actions: "" };
+        function last() { return p.requests[p.requests.length - 1]; }
+        p.goApp();
+        last().answer(200, st);
+        check("app: the status shows", !/ak-busy/.test(p.body.className) && !/lost/.test(p.ids["state-text"].textContent));
+        p.pauseApp();
+        check("app: closing the app covers it with the loading screen", /ak-busy/.test(p.body.className));
+        // app_watch stopped the server and removed session.js.
+        p.advance(31000);
+        last().answer(0, null);
+        p.loadScript(p.scripts.length - 1, null);
+        n = p.requests.length;
+        p.advance(60000);
+        check("app: the paused page shows no connection error and sends nothing", !/lost/.test(p.ids["state-text"].textContent) &&
+              p.requests.length === n && /hidden/.test(p.ids["b-reload"].className));
+        p.goApp();
+        check("app: opened again, the page shows the loading screen, not the old page", /ak-busy/.test(p.body.className) && p.AK.isLoading());
+        check("app: opened again, the page asks for the status", p.requests.length > n && /\/api\/status\?/.test(last().url));
+        p.advance(3000);
+        last().answer(200, st);
+        check("app: the first status after opening ends the loading screen without an error",
+              !/ak-busy/.test(p.body.className) && !/lost/.test(p.ids["state-text"].textContent));
     }());
 
     // Close and open again (2026-12-13): the paused page held port 45000,
@@ -914,6 +1072,56 @@ if (process.argv[3]) {
     check("every URL of the page names each parameter once (cache buster _, token t)", dup === "" &&
           /&t=abc&_=[0-9]+$/.test(last().url) && /^rename\?p=[0-9a-f]+&n=[0-9a-f]+&t=abc&_=/.test(last().url.replace(/^.*\/api\//, "")));
     if (process.env.KIT_URL_LOG) { fs.writeFileSync(process.env.KIT_URL_LOG, log.join("\n") + "\n"); }
+}());
+
+// ------------------------------------------------------------ folder picker: grey icons
+
+// Finger test 2026-12-13: at the top folder "One level up" was grey (dashed,
+// grey text), but its arrow stayed black. The styles of appkit.css decide:
+// a small matcher for its rules (tag, classes, descendant) finds the
+// opacity that the icon of an inactive button gets.
+function cssOpacity(css, el) {
+    var rules = [], re = /([^{}]+)\{([^}]*)\}/g, m, best = null;
+    css = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    while ((m = re.exec(css)) !== null) {
+        var op = /(?:^|;)\s*opacity\s*:\s*([0-9.]+)/.exec(m[2]);
+        if (op) { m[1].split(",").forEach(function (sel) { rules.push({ sel: sel.trim(), v: parseFloat(op[1]) }); }); }
+    }
+    function fits(node, part) {
+        var t = /^([a-z]*)((?:\.[a-zA-Z0-9_-]+)*)$/.exec(part), cls;
+        if (!t || !node || !node.tagName) { return false; }
+        if (t[1] && t[1].toUpperCase() !== node.tagName) { return false; }
+        cls = t[2] ? t[2].substring(1).split(".") : [];
+        return cls.every(function (c) { return new RegExp("(^| )" + c + "( |$)").test(node.className); });
+    }
+    function matches(sel, node) {
+        var parts = sel.split(/\s+/), i = parts.length - 1;
+        if (/[>+~:\[#]/.test(sel) || !fits(node, parts[i])) { return false; }
+        for (i--, node = node.parentNode; i >= 0 && node; node = node.parentNode) { if (fits(node, parts[i])) { i--; } }
+        return i < 0;
+    }
+    function weight(sel) { return (sel.match(/\./g) || []).length * 10 + sel.split(/\s+/).length; }
+    rules.forEach(function (r) { if (matches(r.sel, el) && (!best || weight(r.sel) >= weight(best.sel))) { best = r; } });
+    return best ? best.v : 1;
+}
+
+(function () {
+    var css = fs.readFileSync(process.argv[2].replace(/appkit\.js$/, "appkit.css"), "utf8");
+    var p = page({ session: { port: 45000, token: "abc" } }), up, upImg, ren, renImg, nw, nwImg;
+    function last() { return p.requests[p.requests.length - 1]; }
+    function img(btn) { return p.ids["ak-overlay"].all.filter(function (e) { return e.tagName === "IMG" && e.parentNode === btn; })[0]; }
+    p.AK.folderPicker("", function () {}, { edit: true });
+    last().answer(200, { ok: true, path: "/mnt/us", parent: "", fixed: true, dirs: ["music"], more: false });
+    up = p.ids["ak-folder-up"]; upImg = img(up); ren = p.ids["ak-folder-rename"]; renImg = img(ren);
+    nw = p.ids["ak-folder-new"]; nwImg = img(nw);
+    check("picker: at the top folder One level up is inactive and has its arrow", /inactive/.test(up.className) && upImg && /up\.svg/.test(upImg.attrs.src));
+    check("picker: the arrow of an inactive One level up is grey (opacity 0.5 or less)", cssOpacity(css, upImg) <= 0.5);
+    check("picker: the pencil of an inactive Rename is grey", /inactive/.test(ren.className) && cssOpacity(css, renImg) <= 0.5);
+    check("picker: the icon of an active button stays black", !/inactive/.test(nw.className) && cssOpacity(css, nwImg) === 1);
+    p.tap("ak-folder-0");
+    last().answer(200, { ok: true, path: "/mnt/us/music", parent: "/mnt/us", fixed: false, dirs: [], more: false });
+    up = p.ids["ak-folder-up"];
+    check("picker: below the top the arrow is black again", !/inactive/.test(up.className) && cssOpacity(css, img(up)) === 1);
 }());
 
 console.log("kit-web: " + pass + " passed, " + failed + " failed");

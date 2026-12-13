@@ -1497,6 +1497,27 @@ $L power ui >"$R/out"
 power_wait
 check "power ui restarts lab126_gui" 'grep -q "restarts in 2 s" "$R/out" && grep -qx "initctl restart lab126_gui" "$STATE/calls"'
 check "power ui keeps keep-awake running" 'prevent_is 1 && $L status | grep -qx "awake=on" && ! grep -q "^reboot\|^poweroff\|deviceRestart" "$STATE/calls"'
+check "power ui logs x.restarts and the Xorg PID before and after" 'grep -q "power ui: restarting lab126_gui (x.restarts 0, Xorg" "$RUNDIR/kindle-devkit.log" && grep -q "power ui: lab126_gui .* after [0-9]*s (x.restarts 0" "$RUNDIR/kindle-devkit.log"'
+# X dies during the restart (2026-12-13 21:03): x_monitor starts X again,
+# lab126_gui stays down; power ui starts it itself and writes a crash log.
+cat >"$R/stubs/initctl" <<'EOS'
+#!/bin/sh
+echo "initctl $*" >>"$STATE/calls"
+case "$1" in
+    status) echo "$2 $(cat "$STATE/job_$2" 2>/dev/null || echo start/running)" ;;
+    restart) [ "$2" = lab126_gui ] && { mkdir -p "$KT_ROOT/var/run/upstart"; echo 1 >"$KT_ROOT/var/run/upstart/x.restarts"; echo stop/waiting >"$STATE/job_lab126_gui"; } ;;
+    start) echo start/running >"$STATE/job_$2" ;;
+esac
+exit 0
+EOS
+chmod 755 "$R/stubs/initctl"
+: >"$STATE/calls"; : >"$RUNDIR/kindle-devkit.log"
+KDEV_UI_WATCH=2 KDEV_UI_SETTLE=0 $L power ui >/dev/null
+_n=0; while lib power_pending && [ "$_n" -lt 30 ]; do sleep 1; _n=$((_n + 1)); done
+check "X crashed during power ui: lab126_gui is started again at once, with a crash log" 'grep -q "power ui: X was restarted during the restart (x.restarts 1)" "$RUNDIR/kindle-devkit.log" && grep -qx "initctl start lab126_gui" "$STATE/calls" && grep -q "power ui: crash log .*crash-" "$RUNDIR/kindle-devkit.log" && ls "$R/mnt/us/kindle-devkit"/crash-*.log >/dev/null 2>&1 && grep -q "power ui: lab126_gui running after" "$RUNDIR/kindle-devkit.log"'
+rm -f "$KT_ROOT/var/run/upstart/x.restarts" "$STATE"/job_*
+printf '#!/bin/sh\necho "initctl $*" >>"$STATE/calls"\n' >"$R/stubs/initctl"
+chmod 755 "$R/stubs/initctl"
 : >"$STATE/calls"
 $L power refresh >"$R/out"
 power_wait
@@ -1653,7 +1674,7 @@ fi
 exit 0
 EOS
 chmod 755 "$R/stubs/ps" "$R/stubs/pidof" "$R/stubs/lipc-set-prop"
-export AK_FRONT_WAIT=3
+export AK_FRONT_WAIT=3 AK_RESTART_GAP=0
 echo com.lab126.booklet.home >"$STATE/active_app"
 $L app >/dev/null 2>&1
 P1=$(sed -n 's/.*"port": \([0-9]*\), "token": "\([0-9a-f]*\)".*/\1 \2/p' "$SESSION")
@@ -1674,7 +1695,7 @@ mesq "$ID" 1234
 echo com.lab126.booklet.home >"$STATE/active_app"
 : >"$STATE/calls"
 $L app >/dev/null 2>&1
-check "changed page files: the old page is stopped, then started" 'grep -q "appmgrd stop app://$ID" "$STATE/calls" && [ "$(grep -n "appmgrd stop" "$STATE/calls" | cut -d: -f1)" -lt "$(grep -n "appmgrd start" "$STATE/calls" | cut -d: -f1)" ] && ! grep -q "(page kept)" "$(tail -n 1 "$RUNDIR/kindle-devkit.log" >"$STATE/last"; echo "$STATE/last")"'
+check "changed page files: the old page is stopped, then started" 'grep -q "appmgrd stop app://$ID" "$STATE/calls" && [ "$(grep -n "appmgrd stop" "$STATE/calls" | cut -d: -f1)" -lt "$(grep -n "appmgrd start" "$STATE/calls" | cut -d: -f1)" ] && ! grep -q "(page kept)" "$(grep "app: open on port" "$RUNDIR/kindle-devkit.log" | tail -n 1 >"$STATE/last"; echo "$STATE/last")"'
 kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
 # The stop does not end the old mesquite: the start waits AK_STOP_WAIT.
 cat >"$R/stubs/pidof" <<'EOS'
@@ -1707,7 +1728,7 @@ kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
 rm -f "$STATE/fail_starts"
 mesq "$ID" 1234
 AK_AUTOTEST=b-x $L app >/dev/null 2>&1
-check "with AK_AUTOTEST the page always loads again" 'tail -n 1 "$RUNDIR/kindle-devkit.log" | grep -q "app: open on port" && ! tail -n 1 "$RUNDIR/kindle-devkit.log" | grep -q "page kept"'
+check "with AK_AUTOTEST the page always loads again" 'grep "app: open on port" "$RUNDIR/kindle-devkit.log" | tail -n 1 | grep -q "app: open on port" && ! grep "app: open on port" "$RUNDIR/kindle-devkit.log" | tail -n 1 | grep -q "page kept"'
 kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
 # Only this app's mesquite counts (not another app, not a longer id).
 mesq_off
@@ -1716,7 +1737,7 @@ mesq com.lab126.stored 29463
 echo com.lab126.booklet.home >"$STATE/active_app"
 : >"$STATE/calls"
 $L app >/dev/null 2>&1
-check "the mesquite of another app is not this app's page" '! grep -q "appmgrd stop" "$STATE/calls" && ! tail -n 1 "$RUNDIR/kindle-devkit.log" | grep -q "page kept"'
+check "the mesquite of another app is not this app's page" '! grep -q "appmgrd stop" "$STATE/calls" && grep "app: open on port" "$RUNDIR/kindle-devkit.log" | tail -n 1 | grep -qv "page kept"'
 kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
 # 2026-12-13 19:35 on a Paperwhite 4, five times: close and open again.
 # Every time the page that runs must hold the session that session.js
@@ -1740,7 +1761,33 @@ while [ "$n" -lt 5 ]; do
     n=$((n + 1))
 done
 check "five reopenings: the running page always holds the session of session.js" '$ok_all && [ "$(grep -c "(page kept)" "$RUNDIR/kindle-devkit.log")" = 4 ]'
-unset AK_FRONT_WAIT
+check "every opening logs its steps with their time" '[ "$(grep -c "app: start sent, in front after [0-9]*s" "$RUNDIR/kindle-devkit.log")" = 5 ] && [ "$(grep -c "app: opening done in [0-9]*s" "$RUNDIR/kindle-devkit.log")" = 5 ]'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+# A second tap on the tile while the first opening still runs (quick
+# close and reopen): the second one changes nothing and waits for the first.
+mesq_off
+echo com.lab126.booklet.home >"$STATE/active_app"
+echo "// again" >>"$PKG_DIR/app/waf/app.js"
+: >"$STATE/calls"; : >"$RUNDIR/kindle-devkit.log"
+(sleep 30) &
+HOLD=$!
+ln -s "$HOLD" "$RUNDIR/open.lock"
+( $L app >/dev/null 2>&1; echo finished >"$STATE/second" ) &
+sleep 2
+check "a second opening while one runs waits and touches nothing" '[ ! -f "$STATE/second" ] && ! grep -q "appmgrd" "$STATE/calls" && grep -q "app: another opening runs (pid $HOLD); this one waits and does nothing" "$RUNDIR/kindle-devkit.log"'
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+_n=0; while [ ! -f "$STATE/second" ] && [ "$_n" -lt 10 ]; do sleep 1; _n=$((_n + 1)); done
+check "it ends when the first opening ended, without a start of its own" '[ -f "$STATE/second" ] && ! grep -q "appmgrd" "$STATE/calls" && grep -q "app: the other opening ended after [0-9]*s" "$RUNDIR/kindle-devkit.log"'
+check "the lock stays with its owner (no session written by the second)" '[ -L "$RUNDIR/open.lock" ]'
+rm -f "$RUNDIR/open.lock"
+# A lock left by an opening that ended (killed) is taken over.
+ln -s 999999 "$RUNDIR/open.lock"
+: >"$STATE/calls"
+$L app >/dev/null 2>&1
+check "a lock of an ended opening is taken over, and released after the opening" 'grep -q "appmgrd start app://$ID" "$STATE/calls" && [ ! -e "$RUNDIR/open.lock" ] && [ ! -L "$RUNDIR/open.lock" ]'
+check "a stop of the earlier instance is logged before the start" 'mesq "$ID" 1234; echo "// gap" >>"$PKG_DIR/app/waf/app.js"; : >"$RUNDIR/kindle-devkit.log"; kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null; AK_RESTART_GAP=0 $L app >/dev/null 2>&1; grep -q "app: stop sent to the earlier instance" "$RUNDIR/kindle-devkit.log"'
+kill "$(cat "$RUNDIR/app-server.pid")" 2>/dev/null
+unset AK_FRONT_WAIT AK_RESTART_GAP
 cleanup_watchers
 # shellcheck disable=SC2009 # the PKG_DIR filter needs the full command line
 for _w in $(ps -eo pid,args 2>/dev/null | grep "[l]aunch.sh app-watch" | grep -F "$PKG_DIR" | awk "{print \$1}"); do kill "$_w" 2>/dev/null; done

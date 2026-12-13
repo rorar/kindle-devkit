@@ -34,7 +34,7 @@ Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ 
 - **Abstürze der Anzeige aufzeichnen (zur Fehlersuche):** Aus oder An, mit einer Warnung: An ändert eine Einstellung des ganzen Kindle (wohin Absturzdaten gehen), und Amazons eigene Absturzberichte können sich ändern. Nur zur Fehlersuche; danach wieder ausschalten. Standard: Aus.
 - **Quick Actions:** **Wählen …** öffnet eine Liste mit Häkchen: wach 1 h, wach 4 h, wach unendlich, Wach-Modus aus, Bildschirm auffrischen, Oberfläche neu starten. Jede gewählte Aktion erscheint als eigener Eintrag in der Bibliothek und läuft mit einem Tippen, ohne App. Ihre Kachel zeigt das Symbol der Aktion groß (Auge für wach, geschlossenes Auge für aus, Kindle mit Pfeil für auffrischen, Pfeil im Kreis für Oberfläche neu starten), darunter einen kurzen Namen („1 h“, „4 h“, „always“, „off“, „Refresh“, „Restart UI“) und unten rechts klein das Devkit-Symbol. Die Zeile nennt die gewählten Aktionen. Standard: keine, nur die App.
 - **Sprache:** Deutsch oder Englisch, Standard wie der Kindle.
-- **Über** (unten): inoffizieller Hinweis, Marken, MIT-Lizenz und Version.
+- **Über** (unten): inoffizieller Hinweis, Marken, MIT-Lizenz und Version; **Neu laden** (schwarzer Knopf: lädt diese Seite neu, ohne die App zu schließen, wenn sie hängt); Links zum Quellcode und zu dieser Anleitung auf GitHub, die sich nach einer Rückfrage im Browser des Kindle öffnen (braucht WLAN).
 - **Zurücksetzen** (Knopf mit dem Pfeil im Kreis oben rechts, links vom Ein/Aus-Knopf): siehe [Zurücksetzen](#zurücksetzen).
 - **Ein/Aus** (Knopf mit dem Ein/Aus-Symbol oben rechts): siehe [Ein/Aus](#einaus).
 
@@ -81,7 +81,8 @@ Läuft der Wach-Modus wieder, setzt er das Licht des Wach-Modus (`light_awake`) 
 
 Der Knopf oben rechts öffnet das Menü **Ein/Aus**:
 
-- **Oberfläche neu starten:** startet die Kindle-Oberfläche (`lab126_gui`) neu, wie `kdev ui-restart --force`. Alle Apps schließen sich; Wach-Modus, WLAN, SSH und Tailscale laufen weiter. Der Startbildschirm braucht etwa zwei Minuten, bis dahin bleibt das alte Bild stehen.
+- **Neu laden:** lädt nur diese Seite neu, ohne Rückfrage; die App bleibt offen, die Oberfläche des Kindle läuft weiter. Hilft, wenn die Seite hängt oder „Keine Verbindung zur App“ zeigt.
+- **Oberfläche neu starten:** startet die Kindle-Oberfläche (`lab126_gui`) neu, wie `kdev ui-restart --force`. Alle Apps schließen sich; Wach-Modus, WLAN, SSH und Tailscale laufen weiter. Der Startbildschirm braucht etwa zwei Minuten, bis dahin bleibt das alte Bild stehen. Zum Neuladen der Seite nicht nötig: dafür gibt es **Neu laden**. Am 2026-12-13 brach der X-Server eines Paperwhite 4, der 6 Stunden lief, bei diesem Neustart ab (beschädigter Speicher, entdeckt beim Schließen eines Programms); der UI-Wächter holte die Oberfläche zurück. Seitdem überwacht kindle-devkit den Neustart: Startet X dabei neu, startet es die Oberfläche sofort selbst und schreibt ein Absturzprotokoll.
 - **Bildschirm auffrischen:** ein volles Auffrischen des E-Ink-Bildschirms (einmal schwarz blinken) mit FBInk von KMC (`/var/local/kmc/bin/fbink -f -s`), sonst mit `eips`. Es entfernt Reste alter Bilder; der Inhalt bleibt.
 - **Neustart:** startet den Kindle neu.
 - **Ausschalten:** schaltet den Kindle ganz aus. Zum Einschalten den Ein-/Aus-Knopf drücken.

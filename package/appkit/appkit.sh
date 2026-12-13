@@ -537,12 +537,33 @@ app_start_front() {
     sys lipc-set-prop com.lab126.appmgrd start "app://$AK_WAF_ID" >/dev/null 2>&1
     _ak_n=0
     while [ "$_ak_n" -lt "${AK_FRONT_WAIT:-20}" ]; do
-        [ "$(active_app)" = "$AK_WAF_ID" ] && return 0
-        app_failed "$_ak_mark" && return 2
+        if [ "$(active_app)" = "$AK_WAF_ID" ]; then log "app: start sent, in front after ${_ak_n}s"; return 0; fi
+        if app_failed "$_ak_mark"; then log "app: start sent, appmgrd reported a failure after ${_ak_n}s"; return 2; fi
         sleep 1
         _ak_n=$((_ak_n + 1))
     done
+    log "app: start sent, not in front after ${_ak_n}s"
     return 1
+}
+
+# app_open_lock takes the lock of app_open: a symbolic link
+# $AK_RUN_DIR/open.lock to the PID of the opening (made in one step).
+# Returns 1 while another app_open of this app runs, for example after a
+# second tap on the library tile while the first one still opens the app.
+# A lock whose process has ended is taken over.
+app_open_lock() {
+    mkdir -p "$AK_RUN_DIR"
+    _ak_lk=$AK_RUN_DIR/open.lock
+    ln -s "$$" "$_ak_lk" 2>/dev/null && return 0
+    _ak_lp=$(readlink "$_ak_lk" 2>/dev/null)
+    case "$_ak_lp" in ""|*[!0-9]*) ;; *) kill -0 "$_ak_lp" 2>/dev/null && return 1 ;; esac
+    rm -f "$_ak_lk"
+    ln -s "$$" "$_ak_lk" 2>/dev/null
+}
+
+app_open_unlock() {
+    [ "$(readlink "$AK_RUN_DIR/open.lock" 2>/dev/null)" = "$$" ] && rm -f "$AK_RUN_DIR/open.lock"
+    return 0
 }
 
 # app_open opens the app: page and registry up to date, a session (port
@@ -557,7 +578,35 @@ app_start_front() {
 # instance is stopped, and started again only after it ended. If appmgrd
 # still reports that the app failed to start, the kit closes the error
 # alert once (ak_dismiss_app_error) and tries once more; both are logged.
+#
+# One opening at a time: a second app_open while one runs (a quick second
+# tap on the tile) does not stop, start or write anything. It waits until
+# the first one ended (at most AK_OPEN_WAIT seconds, 45), so the library
+# launcher of the second tap also ends only then, and logs it. After a
+# stop of the earlier instance the start waits AK_RESTART_GAP seconds
+# (2) more. Every step is logged with its time (kit 2.1: two X crashes
+# of a Paperwhite 4 fell into app transitions; see docs/appkit.md).
 app_open() {
+    _ak_t0=$(date +%s)
+    if ! app_open_lock; then
+        _ak_lp=$(readlink "$AK_RUN_DIR/open.lock" 2>/dev/null)
+        log "app: another opening runs (pid $_ak_lp); this one waits and does nothing"
+        _ak_w=0
+        while [ -L "$AK_RUN_DIR/open.lock" ] && kill -0 "$_ak_lp" 2>/dev/null && [ "$_ak_w" -lt "${AK_OPEN_WAIT:-45}" ]; do
+            sleep 1
+            _ak_w=$((_ak_w + 1))
+        done
+        log "app: the other opening ended after ${_ak_w}s"
+        return 0
+    fi
+    app_open_run
+    _ak_rc=$?
+    app_open_unlock
+    log "app: opening done in $(($(date +%s) - _ak_t0))s"
+    return $_ak_rc
+}
+
+app_open_run() {
     register_waf || return 1
     _ak_sum=$(waf_sum)
     stop_app_server
@@ -604,8 +653,11 @@ app_open() {
         log "app: open on port $_ak_port (page kept)"
     else
         if app_running || [ "$(active_app)" = "$AK_WAF_ID" ]; then
+            log "app: stop sent to the earlier instance"
             sys lipc-set-prop com.lab126.appmgrd stop "app://$AK_WAF_ID" >/dev/null 2>&1
             app_wait_stopped || log "app: the earlier instance did not end within ${AK_STOP_WAIT:-15}s"
+            # Let appmgrd and X finish the unload before the new instance.
+            sleep "${AK_RESTART_GAP:-2}"
         fi
         log "app: open on port $_ak_port"
     fi

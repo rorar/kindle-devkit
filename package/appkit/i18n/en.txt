@@ -27,3 +27,6 @@ kit.folderNameLong=The name is too long. Please shorten it to {1} characters.
 kit.folderExists=A file or folder with this name exists already.
 kit.folderFixed=This folder cannot be renamed.
 kit.folderFailed=That did not work.
+kit.linkTitle=Open in the browser?
+kit.linkHint=The browser of the Kindle opens this page. It needs Wi-Fi. To come back, close the browser.
+kit.linkOpen=Open

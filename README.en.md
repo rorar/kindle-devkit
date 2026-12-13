@@ -34,7 +34,7 @@ Open the entry **Kindle Devkit** in the library (a tile with a terminal symbol a
 - **Record display crashes (for troubleshooting):** Off or On, with a warning: On changes a setting of the whole Kindle (where crash data goes), and Amazon's own crash reports may change. Only for troubleshooting; switch it off afterwards. Default: Off.
 - **Quick Actions:** **Choose …** opens a list with check boxes: keep awake 1 h, keep awake 4 h, keep awake infinite, keep awake off, refresh screen, restart user interface. Each chosen action becomes its own entry in the library and runs with one tap, without the app. Its tile shows the symbol of the action large (an eye for awake, a closed eye for off, a Kindle with an arrow for refresh, an arrow in a circle for restart), a short name below ("1 h", "4 h", "always", "off", "Refresh", "Restart UI") and the Devkit symbol small at the bottom right. The row names the chosen actions. Default: none, only the app.
 - **Language:** German or English, by default like the Kindle.
-- **Info** (at the foot): unofficial note, trademarks, MIT license and version.
+- **Info** (at the foot): unofficial note, trademarks, MIT license and version; **Reload** (black button: loads this page again without closing the app, when it hangs); links to the source code and this guide on GitHub, which open in the Kindle's browser after a question (needs Wi-Fi).
 - **Reset** (button with the circular arrow, top right, left of the power button): see [Reset](#reset).
 - **Power** (button with the power symbol, top right): see [Power](#power).
 
@@ -81,7 +81,8 @@ When keep-awake runs again, it sets the light of the mode (`light_awake`) as at 
 
 The button at the top right opens the menu **Power**:
 
-- **Restart user interface:** restarts the Kindle user interface (`lab126_gui`), like `kdev ui-restart --force`. All apps close; keep-awake, Wi-Fi, SSH and Tailscale keep running. The home screen takes about two minutes; until then the old picture stays on the screen.
+- **Reload:** loads only this page again, without a question; the app stays open and the Kindle's interface keeps running. Use it when the page hangs or says "No connection to the app".
+- **Restart user interface:** restarts the Kindle user interface (`lab126_gui`), like `kdev ui-restart --force`. All apps close; keep-awake, Wi-Fi, SSH and Tailscale keep running. The home screen takes about two minutes; until then the old picture stays on the screen. Not needed to reload the page: that is **Reload**. On 2026-12-13 the X server of a Paperwhite 4 that had run for 6 hours aborted during this restart (heap damage found while it closed a client); the UI watchdog brought the interface back. Since then kindle-devkit watches the restart: if X is restarted during it, it starts the interface itself at once and writes a crash log.
 - **Refresh screen:** a full refresh of the e-ink screen (one black flash) with the FBInk of KMC (`/var/local/kmc/bin/fbink -f -s`), else with `eips`. It clears leftovers of old pictures; the content stays.
 - **Restart:** restarts the Kindle.
 - **Shut down:** turns the Kindle off completely. Press the power button to start it again.

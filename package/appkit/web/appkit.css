@@ -26,6 +26,10 @@ button.seg.first { border-radius: 14px 0 0 14px; border-right: 2px solid #000; }
 button.seg.last { border-radius: 0 14px 14px 0; border-left: 2px solid #000; }
 button.seg.sel { background: #000; color: #fff; font-weight: bold; }
 button.inactive { border-style: dashed; color: #666; }
+/* Its icon is grey too: "One level up" at the top folder, Rename of a
+   folder that cannot be renamed, any icon button that ignores taps.
+   WebKit 534 has opacity for <img>, not filter. */
+button.inactive img { opacity: 0.35; }
 button.primary.inactive { background: #fff; color: #666; }
 button.pressed { background: #000; color: #fff; }
 button.primary.pressed { background: #fff; color: #000; }
@@ -98,6 +102,10 @@ table.ldots td { width: 64px; height: 64px; text-align: center; vertical-align: 
 .dtext { font-size: 28px; line-height: 38px; margin: 0 0 14px 0; }
 button.link { border: none; background: #fff; font-size: 26px; text-decoration: underline; height: 80px;
               padding: 0 20px; }
+
+/* links (AK.linkButtons): the name, the address small below it */
+button.lrow.linkrow { height: auto; min-height: 110px; padding: 12px 24px; }
+.lurl { display: block; font-size: 22px; margin-top: 4px; word-wrap: break-word; }
 
 /* quick actions: one check row per action (AK.quickDialog) */
 button.lrow.check { height: 96px; margin-bottom: 8px; }
