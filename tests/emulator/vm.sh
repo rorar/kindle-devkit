@@ -151,6 +151,10 @@ vm_start() {
     VM_T0=$(date +%s)
     local scope=0
     command -v systemd-run >/dev/null 2>&1 && systemd-run --user --scope -q true 2>/dev/null && scope=1
+    # systemd-run reads C escapes in -p values: a unit name with "\x2d"
+    # (an escaped path, as in the nightly service) needs its "\" doubled.
+    local bind=${VM_BIND_UNIT:-}
+    bind=${bind//\\/\\\\}
     (
         # QEMU must not inherit the lock files of this shell: a QEMU that
         # outlives its runner would keep the instance and the port locked.
@@ -159,7 +163,7 @@ vm_start() {
         if [ "$scope" = 1 ]; then
             # shellcheck disable=SC2086
             exec systemd-run --user --scope -q -p MemoryMax="$VM_CAP" -p MemorySwapMax=0 \
-                ${VM_BIND_UNIT:+-p BindsTo="$VM_BIND_UNIT"} $cmd
+                ${bind:+-p BindsTo="$bind"} $cmd
         fi
         # shellcheck disable=SC2086
         exec $cmd
