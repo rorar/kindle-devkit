@@ -146,16 +146,20 @@ class Classify(unittest.TestCase):
 
     def test_root_rw_after_boot_is_firmware(self):
         # PW5 5.14.1.1: mntroot greps "ro" in "rw,...,errors=remount-ro",
-        # so / stays rw from the boot on; the package did not open it.
+        # takes / for read-only and "mntroot ro" does nothing.
         summary = [f"{KEY} ts_install FAIL 9s (1 failed checks)", f"{KEY} ts_uninstall FAIL 9s (1 failed checks)"]
         checks = {"ts_install": [(False, "root file system still read-only")],
                   "ts_uninstall": [(False, "root file system read-only")]}
-        rw = make_row(TMP.name, summary, checks, facts="root_boot=rw\nmntroot_test=grep-ro\n")
-        v = self.c(rw)
+        pw5 = "root_boot=rw\nroot_opts=rw,noatime,nodiratime,errors=remount-ro,data=ordered\nmntroot_test=grep-ro\n"
+        v = self.c(make_row(TMP.name, summary, checks, facts=pw5))
         self.assertEqual((v["class"], v["quirks"]), ("KNOWN", ["mntroot-grep-ro"]))
-        # / was ro after boot: the same failure is the package's.
-        ro = make_row(TMP.name, summary, checks, facts="root_boot=ro\nmntroot_test=grep-ro\n")
-        self.assertEqual(self.c(ro)["class"], "PACKAGE")
+        # KT2 5.12.2.2: / is rw after boot too, but no "ro" in the options:
+        # mntroot ro works there, so the same failure is the package's.
+        kt2 = "root_boot=rw\nroot_opts=rw,noatime,nodiratime,barrier=0,data=writeback\nmntroot_test=grep-ro\n"
+        self.assertEqual(self.c(make_row(TMP.name, summary, checks, facts=kt2))["class"], "PACKAGE")
+        # A firmware whose mntroot reads only the first option.
+        fixed = pw5.replace("grep-ro", "first-field")
+        self.assertEqual(self.c(make_row(TMP.name, summary, checks, facts=fixed))["class"], "PACKAGE")
         # A result from before the fact existed stays PACKAGE.
         self.assertEqual(self.c(make_row(TMP.name, summary, checks))["class"], "PACKAGE")
 

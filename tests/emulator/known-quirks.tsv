@@ -19,4 +19,4 @@ qemu-killed	INFRA	infra	-	SIGKILL	QEMU was killed (memory cap or OOM)
 boot-timeout	INFRA	infra	-	boot did not reach the framework	boot did not reach the framework in time
 instance-busy	INFRA	infra	-	instance missing or busy	the instance is missing or another run uses it
 jailbreak-incomplete	UNSUPPORTED	env	-	\(jailbreak\)$	jb.sh did not give KPM and an executable /mnt/us in the emulator
-mntroot-grep-ro	FIRMWARE	*	root_boot~^rw$	^root file system (still )?read-only( again)?$	/ was rw before the first scenario: mntroot of old firmware (e.g. PW5 5.14.1.1) greps 'ro' in the mount options, errors=remount-ro matches, so the boot's 'mntroot ro' is a no-op
+mntroot-grep-ro	FIRMWARE	*	root_opts~^rw,.*ro & mntroot_test~^grep-ro$	^root file system (still )?read-only( again)?$	mntroot of old firmware (PW5 5.14.1.1) greps 'ro' anywhere in the mount options; with errors=remount-ro shown it takes a rw root for ro, so 'mntroot ro' (boot and package) does nothing
