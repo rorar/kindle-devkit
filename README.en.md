@@ -66,7 +66,7 @@ The file is written as a file of its own and then renamed, so it is never half w
 kindle-devkit also writes the upstart job `/etc/upstart/kindle-devkit.conf`. It runs once per start, when the Kindle interface is ready (`framework_ready`), and starts `launch.sh boot-restore` in the background, so it does not hold up the start. `boot-restore`:
 
 1. does nothing if the file `/mnt/us/kindle-devkit/NO_AUTOSTART` exists (kill switch, can be created over USB),
-2. starts the watcher for blocking dialogs if `auto_dismiss_dialogs=on`; removes the job if `remember` and `auto_dismiss_dialogs` are both `off` by now, and `state.txt` if `remember` is `off`,
+2. starts the watcher for blocking dialogs if `auto_dismiss_dialogs=on` or `ui_watchdog=on`; removes the job if `remember`, `auto_dismiss_dialogs` and `ui_watchdog` are all `off` by now, and `state.txt` if `remember` is `off`,
 3. waits at most 120 seconds until `powerd` answers,
 4. puts the light back to `light_user`,
 5. turns "Infinite" on again. A mode with an end only goes on if the end still lies ahead, and ends at the same time as before; it is never extended. If the end lies more than 24 hours ahead (wrong clock), it stays off. The battery guard applies here too.
@@ -131,10 +131,18 @@ A Kindle without an Amazon account (not registered) shows the dialog "Cloud Not 
 How it appears: the library app of the Kindle (`KPPMainApp`, React Native) shows it as its own X window ("Modal Window", 864 × 371 pixels). No log line and no lipc event names it. It could only be suppressed by registering the Kindle or by changing the firmware app; kindle-devkit does neither. It closes the dialog instead:
 
 - **Close blocking dialogs** (`auto_dismiss_dialogs=on`) starts a watcher. Every 5 seconds it looks at the window list (`xwininfo`). Only when a modal window of the library app stands exactly at this place in this size, and the pixels of its title and text are exactly those of "Cloud Not Available" (English) or "Cloud ist nicht verfügbar" (German), it taps **Cancel**: it writes a finger tap to the touch device, the same events a finger makes. If the dialog is still there, it taps once more, else it waits a minute. Each closing is logged in `/tmp/kindle-devkit/kindle-devkit.log`.
+- It taps only when the screen is still: the user interface runs, no shutdown has begun, and at two looks 2 seconds apart the dialog, all visible windows and the app in front are the same (an app that opens or closes changes the window list). Right before the tap it reads the window list once more. At most one tap every 20 seconds and 10 per hour. After the tap it checks only the pixels, without asking X while the dialog closes. Each decision is in the log with the visible windows, for example `dialog seen: cloud-not-available-de; app com.lab126.KPPMainApp; windows: …`, `dialog …: not tapped, the screen changed` or `dialog …: tap at 541,786`.
 - So that the watcher also runs after a restart, **On** writes the same autostart job as **Remember after restart**.
 - `kdev dismiss` closes the known dialogs once, also "Application Error" (an app could not start); the watcher leaves that one, because it can report a crash. Other dialogs stay; `kdev dismiss` only names their window (`unknown …`).
 
 A dialog that kindle-devkit does not know exactly like this (another language, firmware or text) is never tapped.
+
+### White screen: UI guard and watchdog
+
+On 13 December 2026 a Paperwhite 4 (firmware 5.18.1) showed only a white screen. The X server of the Kindle had crashed (`Segmentation fault` in `/var/log/Xorg.0.log.old`). The Kindle starts X again by itself (upstart job `x_monitor`), but not its user interface (`lab126_gui` and `framework`): that starts only at boot. The same happened on 9 and 11 December, when an app closed and when KOReader started. On the 13th the crash came 3 seconds after the dialog watcher had tapped **Cancel**; whether the tap or the watcher's look at the window list played a part is not proven. Since then the watcher taps only when the screen is still (see above).
+
+- **UI guard** (always on while keep-awake, the dialog watcher or the watchdog runs): when `lab126_gui` or `framework` stay stopped for 45 seconds after they ran, it writes `/mnt/us/kindle-devkit/crash-DATE-TIME.log`: the state of the jobs, the X and upstart lines and the last 50 lines of `/var/log/messages`, the end of `Xorg.0.log.old` and of the kindle-devkit log, memory, and the names of the Kindle's newest crash reports. The newest 10 logs are kept. They are on the USB storage, so you can copy them to your computer. `kdev status` shows the newest as `ui_crash_last`.
+- **UI watchdog** (setting `ui_watchdog`, default `off`): with `on` the guard then starts the user interface again (`initctl start lab126_gui`), like **Restart the interface** in the power menu. At most 3 times an hour; not while KOReader runs (it may stop the interface itself), not during a shutdown, not when `/mnt/us/DONT_START_FRAMEWORK` exists. `on` also writes the autostart job, so the watchdog runs after a restart. Switch it with `kpm launch kindle-devkit ui-watchdog on|off|status`.
 
 ## Use from your computer
 
@@ -163,9 +171,9 @@ kdev reset                  # back to the start, the language stays (asks "Reall
 kdev help                   # all commands
 ```
 
-`kdev status` prints one `name=value` line per fact, for example `awake=on`, `awake_mode=timed` or `infinite`, `awake_left_min=95` or `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. After a mode ended it shows `awake_ended=time`, `battery` or `off`. For the light: `light=15`, `light_max=24`, `light_user=15` (the saved level, only when kindle-devkit changed the light), `light_dimmed=true` or `false`, `light_awake`, `light_dim_after`, `light_dim` and `touch_detect=true` (the Kindle reports touches). At the end: `remember=on` or `off`, `autostart=on` or `off` (the job exists), `no_autostart=true` (only if the kill switch exists) and `quick_actions=awake-4h,awake-off` (the entries in the library), then `auto_dismiss_dialogs=on` or `off`, `dialog_watcher=on` or `off` (the watcher runs), `dialogs_dismissed=2` (closed since the start) and `dialog_last=11:02 cloud-not-available-en`.
+`kdev status` prints one `name=value` line per fact, for example `awake=on`, `awake_mode=timed` or `infinite`, `awake_left_min=95` or `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. After a mode ended it shows `awake_ended=time`, `battery` or `off`. For the light: `light=15`, `light_max=24`, `light_user=15` (the saved level, only when kindle-devkit changed the light), `light_dimmed=true` or `false`, `light_awake`, `light_dim_after`, `light_dim` and `touch_detect=true` (the Kindle reports touches). At the end: `remember=on` or `off`, `autostart=on` or `off` (the job exists), `no_autostart=true` (only if the kill switch exists) and `quick_actions=awake-4h,awake-off` (the entries in the library), then `auto_dismiss_dialogs=on` or `off`, `dialog_watcher=on` or `off` (the watcher runs), `dialogs_dismissed=2` (closed since the start) and `dialog_last=11:02 cloud-not-available-en`, and last `ui_watchdog=on` or `off` and `ui_crash_last=/mnt/us/kindle-devkit/crash-20261213-151045.log` (only if there is one).
 
-On the Kindle itself the same works with `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff`, `remember on`, `remember off`, `remember status`, `quick LIST`, `dismiss`, `dialogs on`, `dialogs off`, `dialogs status`, `reset` and `status`.
+On the Kindle itself the same works with `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff`, `remember on`, `remember off`, `remember status`, `quick LIST`, `dismiss`, `dialogs on`, `dialogs off`, `dialogs status`, `ui-watchdog on`, `ui-watchdog off`, `ui-watchdog status`, `reset` and `status`.
 
 ## Settings
 
@@ -181,6 +189,7 @@ The app changes the settings itself. You can also edit `/mnt/us/kindle-devkit/se
 | `remember` | `off`, `on` (keep-awake and light come back after a restart) | `off` |
 | `quick_actions` | `off`, `on` (all) or a comma list of `awake-1h`, `awake-4h`, `awake-inf`, `awake-off`, `refresh`, `ui-restart` | `off` |
 | `auto_dismiss_dialogs` | `off`, `on` (close "Cloud Not Available" by itself) | `off` |
+| `ui_watchdog` | `off`, `on` (start the user interface again after a white screen, see [UI guard](#white-screen-ui-guard-and-watchdog)) | `off` |
 
 Invalid values count as the default. Uninstalling keeps the file. `remember` and `quick_actions` change the job and the library when you change them in the app, with `kdev` or with `kpm launch kindle-devkit remember|quick`; changed by hand in the file they apply at the next install (`remember=off` also at the next start).
 
@@ -191,12 +200,13 @@ Invalid values count as the default. Uninstalling keeps the file. `remember` and
 | `/mnt/us/kmc/kpm/packages/kindle-devkit/` | the package (KPM) |
 | `/mnt/us/kindle-devkit/settings.txt` | settings |
 | `/mnt/us/kindle-devkit/state.txt` | remembered state, only with `remember=on` |
-| `/etc/upstart/kindle-devkit.conf` | autostart job for `boot-restore`, only with `remember=on` or `auto_dismiss_dialogs=on` |
+| `/mnt/us/kindle-devkit/crash-*.log` | crash logs of the UI guard, the newest 10 |
+| `/etc/upstart/kindle-devkit.conf` | autostart job for `boot-restore`, only with `remember=on`, `auto_dismiss_dialogs=on` or `ui_watchdog=on` |
 | `/mnt/us/documents/kdev-*.sh` | the library entries: `kdev-app.sh` and the chosen quick actions |
 | `/var/local/mesquite/kindle-devkit/` and an entry in `/var/local/appreg.db` | the app page and its registration with the Kindle (as for every Kindle web app) |
 | `/tmp/kindle-devkit/` | keep-awake mode, saved light level, log, app session; gone after every restart |
 
-The package writes one file to the root file system and `/etc`, and only with `remember=on` or `auto_dismiss_dialogs=on`: the job `/etc/upstart/kindle-devkit.conf`. For it, the root file system is writable for a moment (`mntroot rw`) and read-only again at once; the job is read back and removed again if it is wrong. When both are off, kindle-devkit removes the job; so do **Reset** and uninstalling; an update keeps it. Kill switch: the file `/mnt/us/kindle-devkit/NO_AUTOSTART` (can be created over USB); then the job does nothing. Uninstalling ends keep-awake, brings the light back to the level from before, and removes the app, the library entries, the job and `state.txt`.
+The package writes one file to the root file system and `/etc`, and only with `remember=on`, `auto_dismiss_dialogs=on` or `ui_watchdog=on`: the job `/etc/upstart/kindle-devkit.conf`. For it, the root file system is writable for a moment (`mntroot rw`) and read-only again at once; the job is read back and removed again if it is wrong. When all three are off, kindle-devkit removes the job; so do **Reset** and uninstalling; an update keeps it. Kill switch: the file `/mnt/us/kindle-devkit/NO_AUTOSTART` (can be created over USB); then the job does nothing. Uninstalling ends keep-awake, brings the light back to the level from before, and removes the app, the library entries, the job and `state.txt`.
 
 ## Light
 

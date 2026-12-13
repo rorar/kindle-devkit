@@ -38,6 +38,8 @@ var AK = (function () {
     // A dialog or the loading screen covers the page; the page below stays.
     // A box with the class "ak-scroll" (fixed height, overflow hidden)
     // scrolls the same way when the finger starts in it, also in a dialog.
+    // The dialog overlay is such a box itself: a dialog longer than the
+    // screen scrolls with the finger (a box inside it scrolls first).
     // Text fields keep the normal mouse behaviour (caret, keyboard).
     var TAP_SLOP = 30;      // px. A press that moves further is no tap.
     var PRESS_MS = 120;     // a pressed button stays black at least this long
@@ -322,23 +324,36 @@ var AK = (function () {
 
     // ------------------------------------------------------------ dialogs
 
+    // The overlay is a scroll box (class ak-scroll): a dialog longer than
+    // the screen scrolls with the finger like the page.
     function overlay() {
         var ov = $("ak-overlay");
         if (!ov) {
             ov = document.createElement("div");
             ov.id = "ak-overlay";
-            ov.className = "overlay hidden";
+            ov.className = "overlay ak-scroll hidden";
             document.body.appendChild(ov);
         }
         return ov;
     }
 
+    // dialogTitle(html) is the text of the first title (class dtitle).
+    function dialogTitle(html) {
+        var m = /class="dtitle">([^<]*)</.exec(html);
+        return m ? m[1] : "";
+    }
+
     // dialog(html, handler) shows HTML in a full-screen overlay. Every
-    // button with data-a="NAME" calls handler(NAME, button).
+    // button with data-a="NAME" calls handler(NAME, button). A dialog with
+    // the title of the one on the screen (a redraw, such as a checkbox that
+    // changed) keeps its scroll position; any other starts at the top.
     function dialog(html, handler) {
-        var ov = overlay(), b, i;
+        var ov = overlay(), b, i, title = dialogTitle(html);
+        var keep = !hasClass(ov, "hidden") && ov.getAttribute("data-title") === title;
         onAction = handler;
         ov.innerHTML = '<div class="dialog">' + html + "</div>";
+        ov.setAttribute("data-title", title);
+        if (!keep && ov.scrollTop) { ov.scrollTop = 0; }
         show(ov, true);
         b = ov.getElementsByTagName("button");
         for (i = 0; i < b.length; i++) {
@@ -352,6 +367,7 @@ var AK = (function () {
         var ov = overlay();
         onAction = null;
         show(ov, false);
+        if (ov.scrollTop) { ov.scrollTop = 0; }
         setTimeout(function () { if (!onAction) { ov.innerHTML = ""; } }, 300);
     }
 
@@ -482,7 +498,8 @@ var AK = (function () {
             var html = '<div class="dtitle">' + esc(o.title || kt("folderTitle")) + "</div>", rows = "", i;
             if (cur) {
                 html += '<div class="dline fpath">' + esc(cur.path) + "</div>" +
-                    button("#up", esc(kt("folderUp")), "fup" + (cur.parent ? "" : " inactive"), "ak-folder-up");
+                    button("#up", '<img class="ficon" src="icons/up.svg" alt="">' + esc(kt("folderUp")),
+                           "fup" + (cur.parent ? "" : " inactive"), "ak-folder-up");
                 for (i = 0; i < cur.dirs.length; i++) {
                     rows += button("d:" + i, esc(cur.dirs[i]), "fdir", "ak-folder-" + i);
                 }
@@ -715,14 +732,18 @@ var AK = (function () {
 
     // Test hook: the session names elements (comma list) that are pressed
     // one after the other, 3 seconds apart, starting 4 seconds after load.
-    // "scroll-N" scrolls the page to N px instead (to see a long page).
+    // "scroll-N" scrolls to N px instead (to see a long page): the open
+    // dialog if there is one, else the page. N beyond the end scrolls to
+    // the end.
     function autotest() {
         if (!session || !session.autotest) { return; }
         var ids = session.autotest.split(","), i = 0;
         function next() {
             if (i >= ids.length) { return; }
-            if (/^scroll-[0-9]+$/.test(ids[i])) { window.scrollTo(0, parseInt(ids[i].substring(7), 10)); }
-            else { press(ids[i]); }
+            if (/^scroll-[0-9]+$/.test(ids[i])) {
+                if (dialogOpen()) { overlay().scrollTop = parseInt(ids[i].substring(7), 10); }
+                else { window.scrollTo(0, parseInt(ids[i].substring(7), 10)); }
+            } else { press(ids[i]); }
             i++;
             setTimeout(next, 3000);
         }

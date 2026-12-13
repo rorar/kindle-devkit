@@ -66,7 +66,7 @@ Die Datei entsteht erst als eigene Datei und wird dann umbenannt; sie ist nie ha
 Dazu legt kindle-devkit den upstart-Job `/etc/upstart/kindle-devkit.conf` an. Er läuft einmal je Start, wenn die Kindle-Oberfläche bereit ist (`framework_ready`), und startet `launch.sh boot-restore` im Hintergrund, damit er den Start nicht aufhält. `boot-restore`:
 
 1. tut nichts, wenn die Datei `/mnt/us/kindle-devkit/NO_AUTOSTART` existiert (Notschalter, über USB anlegbar),
-2. startet den Wächter für störende Dialoge, wenn `auto_dismiss_dialogs=on` ist; entfernt den Job, wenn `remember` und `auto_dismiss_dialogs` inzwischen beide `off` sind, und `state.txt`, wenn `remember` `off` ist,
+2. startet den Wächter für störende Dialoge, wenn `auto_dismiss_dialogs=on` oder `ui_watchdog=on` ist; entfernt den Job, wenn `remember`, `auto_dismiss_dialogs` und `ui_watchdog` inzwischen alle `off` sind, und `state.txt`, wenn `remember` `off` ist,
 3. wartet höchstens 120 Sekunden, bis `powerd` antwortet,
 4. setzt das Licht auf `light_user` zurück,
 5. schaltet „Unendlich“ wieder ein. Ein Wach-Modus mit Ende läuft nur weiter, wenn das Ende noch in der Zukunft liegt, und endet zur selben Zeit wie vorher; er wird nie verlängert. Liegt das Ende mehr als 24 Stunden in der Zukunft (falsche Uhr), bleibt er aus. Der Akku-Schutz gilt auch hier.
@@ -131,10 +131,18 @@ Ein Kindle ohne Amazon-Konto (nicht angemeldet) zeigt bei jedem Öffnen der Bibl
 So entsteht er: Die Bibliotheks-App des Kindle (`KPPMainApp`, React Native) zeigt ihn als eigenes X-Fenster („Modal Window“, 864 × 371 Pixel). Kein Log-Eintrag und kein lipc-Ereignis nennt ihn. Unterdrücken ließe er sich nur durch Anmelden des Kindle oder durch eine Änderung an der Firmware-App; das tut kindle-devkit nicht. Es schließt ihn stattdessen:
 
 - **Störende Dialoge schließen** (`auto_dismiss_dialogs=on`) startet einen Wächter. Er sieht alle 5 Sekunden in der Fensterliste nach (`xwininfo`). Nur wenn ein modales Fenster der Bibliotheks-App genau an dieser Stelle und in dieser Größe steht und die Pixel seines Titels und Textes genau denen von „Cloud ist nicht verfügbar“ (Deutsch) oder „Cloud Not Available“ (Englisch) gleichen, tippt er auf **Abbrechen**: Er schreibt einen Fingertipp auf das Touch-Gerät, wie ihn der Finger erzeugt. Ist der Dialog danach noch da, tippt er einmal nach und wartet sonst eine Minute. Jedes Schließen steht im Log `/tmp/kindle-devkit/kindle-devkit.log`.
+- Er tippt nur, wenn der Bildschirm ruhig ist: Die Oberfläche läuft, kein Herunterfahren hat begonnen, und bei zwei Blicken im Abstand von 2 Sekunden sind der Dialog, alle sichtbaren Fenster und die App im Vordergrund gleich (öffnet oder schließt sich eine App, ändert sich die Fensterliste). Direkt vor dem Tipp liest er die Fensterliste noch einmal. Höchstens ein Tipp alle 20 Sekunden und 10 pro Stunde. Nach dem Tipp prüft er nur die Pixel und fragt X nicht, während der Dialog schließt. Jede Entscheidung steht mit den sichtbaren Fenstern im Log, zum Beispiel `dialog seen: cloud-not-available-de; app com.lab126.KPPMainApp; windows: …`, `dialog …: not tapped, the screen changed` oder `dialog …: tap at 541,786`.
 - Damit der Wächter auch nach einem Neustart läuft, legt **An** denselben Autostart-Job an wie **Nach Neustart merken**.
 - `kdev dismiss` schließt die bekannten Dialoge einmal, auch „Softwarefehler“ (die Meldung, dass eine App nicht starten konnte); diesen schließt der Wächter nicht, weil er einen Absturz melden kann. Andere Dialoge bleiben, `kdev dismiss` nennt nur ihr Fenster (`unknown …`).
 
 Ein Dialog, den kindle-devkit nicht genau so kennt (andere Sprache, andere Firmware, anderer Text), wird nie angetippt.
+
+### Weißer Bildschirm: UI-Schutz und UI-Wächter
+
+Am 13. Dezember 2026 zeigte ein Paperwhite 4 (Firmware 5.18.1) nur noch einen weißen Bildschirm. Der X-Server des Kindle war abgestürzt (`Segmentation fault` in `/var/log/Xorg.0.log.old`). X startet der Kindle selbst neu (upstart-Job `x_monitor`), seine Oberfläche (`lab126_gui` und `framework`) aber nicht: Die startet nur beim Hochfahren. Dasselbe geschah am 9. und 11. Dezember, als sich eine App schloss und als KOReader startete. Am 13. kam der Absturz 3 Sekunden, nachdem der Dialog-Wächter **Abbrechen** getippt hatte; ob der Tipp oder der Blick des Wächters auf die Fensterliste beteiligt war, ist nicht bewiesen. Seitdem tippt der Wächter nur bei ruhigem Bildschirm (siehe oben).
+
+- **UI-Schutz** (immer an, solange der Wach-Modus, der Dialog-Wächter oder der UI-Wächter läuft): Bleiben `lab126_gui` oder `framework` 45 Sekunden lang gestoppt, nachdem sie liefen, schreibt er `/mnt/us/kindle-devkit/crash-DATUM-ZEIT.log`: den Zustand der Jobs, die X- und upstart-Zeilen und die letzten 50 Zeilen von `/var/log/messages`, das Ende von `Xorg.0.log.old` und des kindle-devkit-Logs, den Speicher und die Namen der neuesten Absturzberichte des Kindle. Die neuesten 10 Protokolle bleiben. Sie liegen im USB-Speicher, du kannst sie also auf den Computer kopieren. `kdev status` zeigt das neueste als `ui_crash_last`.
+- **UI-Wächter** (Einstellung `ui_watchdog`, Standard `off`): Mit `on` startet der Schutz die Oberfläche danach wieder (`initctl start lab126_gui`), wie **Oberfläche neu starten** im Ein/Aus-Menü. Höchstens 3-mal pro Stunde; nicht, solange KOReader läuft (der die Oberfläche selbst anhalten kann), nicht beim Herunterfahren und nicht, wenn `/mnt/us/DONT_START_FRAMEWORK` existiert. `on` schreibt auch den Autostart-Job, damit der Wächter nach einem Neustart läuft. Umschalten mit `kpm launch kindle-devkit ui-watchdog on|off|status`.
 
 ## Benutzen vom Computer
 
@@ -163,9 +171,9 @@ kdev reset                  # alles auf Anfang, Sprache bleibt (fragt „Really?
 kdev help                   # alle Befehle
 ```
 
-`kdev status` gibt eine Zeile `name=wert` pro Angabe aus, zum Beispiel `awake=on`, `awake_mode=timed` oder `infinite`, `awake_left_min=95` oder `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. Nach dem Ende eines Wach-Modus steht dort `awake_ended=time`, `battery` oder `off`. Zum Licht: `light=15`, `light_max=24`, `light_user=15` (die gemerkte Stufe, nur wenn kindle-devkit das Licht verändert hat), `light_dimmed=true` oder `false`, `light_awake`, `light_dim_after`, `light_dim` und `touch_detect=true` (der Kindle meldet Berührungen). Am Ende: `remember=on` oder `off`, `autostart=on` oder `off` (der Job existiert), `no_autostart=true` (nur, wenn der Notschalter existiert) und `quick_actions=awake-4h,awake-off` (die Einträge in der Bibliothek), dann `auto_dismiss_dialogs=on` oder `off`, `dialog_watcher=on` oder `off` (der Wächter läuft), `dialogs_dismissed=2` (seit dem Start geschlossen) und `dialog_last=11:02 cloud-not-available-de`.
+`kdev status` gibt eine Zeile `name=wert` pro Angabe aus, zum Beispiel `awake=on`, `awake_mode=timed` oder `infinite`, `awake_left_min=95` oder `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. Nach dem Ende eines Wach-Modus steht dort `awake_ended=time`, `battery` oder `off`. Zum Licht: `light=15`, `light_max=24`, `light_user=15` (die gemerkte Stufe, nur wenn kindle-devkit das Licht verändert hat), `light_dimmed=true` oder `false`, `light_awake`, `light_dim_after`, `light_dim` und `touch_detect=true` (der Kindle meldet Berührungen). Am Ende: `remember=on` oder `off`, `autostart=on` oder `off` (der Job existiert), `no_autostart=true` (nur, wenn der Notschalter existiert) und `quick_actions=awake-4h,awake-off` (die Einträge in der Bibliothek), dann `auto_dismiss_dialogs=on` oder `off`, `dialog_watcher=on` oder `off` (der Wächter läuft), `dialogs_dismissed=2` (seit dem Start geschlossen) und `dialog_last=11:02 cloud-not-available-de`, zuletzt `ui_watchdog=on` oder `off` und `ui_crash_last=/mnt/us/kindle-devkit/crash-20261213-151045.log` (nur, wenn es eins gibt).
 
-Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff`, `remember on`, `remember off`, `remember status`, `quick LIST`, `dismiss`, `dialogs on`, `dialogs off`, `dialogs status`, `reset` und `status`.
+Auf dem Kindle selbst gilt dasselbe mit `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff`, `remember on`, `remember off`, `remember status`, `quick LIST`, `dismiss`, `dialogs on`, `dialogs off`, `dialogs status`, `ui-watchdog on`, `ui-watchdog off`, `ui-watchdog status`, `reset` und `status`.
 
 ## Einstellungen
 
@@ -181,6 +189,7 @@ Die App ändert die Einstellungen selbst. Du kannst sie auch in `/mnt/us/kindle-
 | `remember` | `off`, `on` (Wach-Modus und Licht nach Neustart zurück) | `off` |
 | `quick_actions` | `off`, `on` (alle) oder eine Liste mit Kommas aus `awake-1h`, `awake-4h`, `awake-inf`, `awake-off`, `refresh`, `ui-restart` | `off` |
 | `auto_dismiss_dialogs` | `off`, `on` („Cloud ist nicht verfügbar“ selbst schließen) | `off` |
+| `ui_watchdog` | `off`, `on` (Oberfläche nach einem weißen Bildschirm neu starten, siehe [UI-Schutz](#weißer-bildschirm-ui-schutz-und-ui-wächter)) | `off` |
 
 Ungültige Werte gelten als Standard. Beim Deinstallieren bleibt die Datei erhalten. `remember` und `quick_actions` ändern Job und Bibliothek, wenn du sie in der App, mit `kdev` oder `kpm launch kindle-devkit remember|quick` änderst; von Hand in der Datei geändert gelten sie ab der nächsten Installation (`remember=off` auch beim nächsten Start).
 
@@ -191,12 +200,13 @@ Ungültige Werte gelten als Standard. Beim Deinstallieren bleibt die Datei erhal
 | `/mnt/us/kmc/kpm/packages/kindle-devkit/` | das Paket (KPM) |
 | `/mnt/us/kindle-devkit/settings.txt` | Einstellungen |
 | `/mnt/us/kindle-devkit/state.txt` | gemerkter Zustand, nur bei `remember=on` |
-| `/etc/upstart/kindle-devkit.conf` | Autostart-Job für `boot-restore`, nur bei `remember=on` oder `auto_dismiss_dialogs=on` |
+| `/mnt/us/kindle-devkit/crash-*.log` | Absturzprotokolle des UI-Schutzes, die neuesten 10 |
+| `/etc/upstart/kindle-devkit.conf` | Autostart-Job für `boot-restore`, nur bei `remember=on`, `auto_dismiss_dialogs=on` oder `ui_watchdog=on` |
 | `/mnt/us/documents/kdev-*.sh` | die Einträge in der Bibliothek: `kdev-app.sh` und die gewählten Quick Actions |
 | `/var/local/mesquite/kindle-devkit/` und ein Eintrag in `/var/local/appreg.db` | die App-Seite und ihre Anmeldung beim Kindle (wie bei jeder Kindle-Web-App) |
 | `/tmp/kindle-devkit/` | Wach-Modus, gemerkte Lichtstufe, Log, App-Sitzung; weg nach jedem Neustart |
 
-Ins Root-Dateisystem und nach `/etc` schreibt das Paket nur eine Datei, und nur bei `remember=on` oder `auto_dismiss_dialogs=on`: den Job `/etc/upstart/kindle-devkit.conf`. Dafür macht es das Root-Dateisystem kurz beschreibbar (`mntroot rw`) und gleich wieder schreibgeschützt, liest den Job zurück und entfernt ihn wieder, wenn er nicht stimmt. Sind beide aus, entfernt kindle-devkit den Job; ebenso **Zurücksetzen** und das Deinstallieren; ein Update behält ihn. Notschalter: die Datei `/mnt/us/kindle-devkit/NO_AUTOSTART` (über USB anlegbar); dann tut der Job nichts. Beim Deinstallieren endet der Wach-Modus, das Licht kommt auf die Stufe von vorher zurück, und App, Bibliothekseinträge, Job und `state.txt` verschwinden.
+Ins Root-Dateisystem und nach `/etc` schreibt das Paket nur eine Datei, und nur bei `remember=on`, `auto_dismiss_dialogs=on` oder `ui_watchdog=on`: den Job `/etc/upstart/kindle-devkit.conf`. Dafür macht es das Root-Dateisystem kurz beschreibbar (`mntroot rw`) und gleich wieder schreibgeschützt, liest den Job zurück und entfernt ihn wieder, wenn er nicht stimmt. Sind alle drei aus, entfernt kindle-devkit den Job; ebenso **Zurücksetzen** und das Deinstallieren; ein Update behält ihn. Notschalter: die Datei `/mnt/us/kindle-devkit/NO_AUTOSTART` (über USB anlegbar); dann tut der Job nichts. Beim Deinstallieren endet der Wach-Modus, das Licht kommt auf die Stufe von vorher zurück, und App, Bibliothekseinträge, Job und `state.txt` verschwinden.
 
 ## Licht
 

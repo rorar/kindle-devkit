@@ -5,7 +5,7 @@ _name=Deutsch
 _flag=de
 
 # Messages of the scripts
-usage=Aufruf: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | remember [on|off|status] | quick [off|on|LIST] | reset | dismiss | dialogs [on|off|status] | status
+usage=Aufruf: launch.sh app | awake-on [30m|4h|inf|until HH:MM] | awake-off | light [0-24|off|restore|status] | power [ui|refresh|reboot|poweroff] | remember [on|off|status] | quick [off|on|LIST] | reset | dismiss | dialogs [on|off|status] | ui-watchdog [on|off|status] | status
 bad_duration=Ungültige Dauer: {1} (Beispiele: 30m, 4h, inf, until 18:00)
 bad_time=Ungültige Uhrzeit: {1} (Beispiel: until 18:00)
 battery_too_low=Akku {1} % liegt unter dem Akku-Schutz von {2} %, und kein Ladegerät ist angeschlossen.
@@ -43,6 +43,10 @@ bad_dialogs=Unbekannter Wert: {1} (on, off oder status)
 dialogs_on=Störende Dialoge schließen ist an: „Cloud ist nicht verfügbar“ wird geschlossen, sobald er erscheint, auch nach einem Neustart. Autostart-Job: /etc/upstart/kindle-devkit.conf
 dialogs_off=Störende Dialoge schließen ist aus.
 dialogs_failed=Der Autostart-Job /etc/upstart/kindle-devkit.conf ließ sich nicht schreiben. Störende Dialoge schließen bleibt aus.
+bad_watchdog=Unbekannter Wert: {1} (on, off oder status)
+watchdog_on=Der UI-Wächter ist an: Bleibt die Oberfläche stehen (weißer Bildschirm), wird sie neu gestartet, auch nach einem Neustart. Autostart-Job: /etc/upstart/kindle-devkit.conf
+watchdog_off=Der UI-Wächter ist aus. Ein Absturzprotokoll wird weiter geschrieben, solange der Wach-Modus oder der Dialog-Wächter läuft.
+watchdog_failed=Der Autostart-Job /etc/upstart/kindle-devkit.conf ließ sich nicht schreiben. Der UI-Wächter bleibt aus.
 
 # App
 app.title=Kindle Devkit

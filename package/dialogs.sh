@@ -49,6 +49,14 @@ XORG_LOG=$KT_ROOT/var/log/Xorg.0.log
 DLG_PIDF=$AK_RUN_DIR/dialogs.pid
 DLG_LAST=$AK_RUN_DIR/dialogs.last      # "EPOCH NAME" of the last dismissal
 DLG_COUNT=$AK_RUN_DIR/dialogs.count    # dismissals since the start of the Kindle
+DLG_WIN=$AK_RUN_DIR/dialogs.windows    # the window list of the last look
+DLG_TAPS=$AK_RUN_DIR/dialogs.taps      # time of each tap in the last hour
+# Watcher limits: the screen must stay the same for DLG_STABLE seconds
+# before a tap, at least DLG_GAP seconds lie between two taps, and at most
+# DLG_PER_HOUR taps happen in one hour.
+DLG_STABLE=${KDEV_DIALOG_STABLE:-2}
+DLG_GAP=${KDEV_DIALOG_GAP:-20}
+DLG_PER_HOUR=${KDEV_DIALOG_PER_HOUR:-10}
 
 # dlg_kind WINDOW_LINE prints the kind of a modal window of xwininfo, or
 # nothing for any other window.
@@ -64,14 +72,40 @@ dlg_kind() {
     esac
 }
 
-# dlg_windows prints "KIND W H X Y" for each modal window on the screen.
+# dlg_snapshot asks X once for its window tree and keeps it in DLG_WIN for
+# the functions below. 1: X did not answer.
+dlg_snapshot() {
+    mkdir -p "$AK_RUN_DIR"
+    if sys xwininfo -root -tree -display :0 >"$DLG_WIN.tmp" 2>/dev/null && [ -s "$DLG_WIN.tmp" ]; then
+        mv -f "$DLG_WIN.tmp" "$DLG_WIN"
+        return 0
+    fi
+    rm -f "$DLG_WIN.tmp" "$DLG_WIN"
+    return 1
+}
+
+# dlg_windows prints "KIND W H X Y" for each modal window of the snapshot.
 dlg_windows() {
-    sys xwininfo -root -tree -display :0 2>/dev/null | while IFS= read -r _dl; do
+    [ -f "$DLG_WIN" ] || return 0
+    while IFS= read -r _dl; do
         _dk=$(dlg_kind "$_dl") || continue
         # "...)  864x371+104+508  +104+508  MapState=IsViewable"
         _dg=$(printf '%s\n' "$_dl" | sed -n 's/.*)  *\([0-9]*\)x\([0-9]*\)+\([0-9-]*\)+\([0-9-]*\)  .*/\1 \2 \3 \4/p')
         [ -n "$_dg" ] && echo "$_dk $_dg"
-    done
+    done <"$DLG_WIN"
+}
+
+# dlg_signature prints one checksum of all visible windows of the snapshot
+# (names, sizes, places). It changes when any window opens, closes or moves.
+dlg_signature() {
+    grep 'MapState=IsViewable' "$DLG_WIN" 2>/dev/null | md5sum | cut -d' ' -f1
+}
+
+# dlg_window_names prints the visible windows of the snapshot in short, for
+# the log: NAME@ID WxH+X+Y, separated by blanks.
+dlg_window_names() {
+    sed -n '/MapState=IsViewable/s/.*"L:[^"]*_N:\([^_"]*\)[^"]*_ID:\([^_"]*\)[^"]*".*)  *\([0-9]*x[0-9]*+[0-9-]*+[0-9-]*\)  .*/\1@\2 \3/p' \
+        "$DLG_WIN" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'
 }
 
 # fb_sum X Y W H prints the MD5 sum of the framebuffer bytes of a
@@ -88,8 +122,12 @@ fb_sum() {
     done | md5sum | cut -d' ' -f1
 }
 
-# dlg_find prints one line per modal window on the screen:
-#   known NAME AUTO TAPX TAPY     (absolute screen position of the button)
+# fb_still X Y W H MD5 returns 0 while the rectangle still shows MD5.
+fb_still() { [ "$(fb_sum "$1" "$2" "$3" "$4")" = "$5" ]; }
+
+# dlg_find prints one line per modal window of the snapshot:
+#   known NAME AUTO TAPX TAPY FX FY FW FH MD5
+#         (absolute screen positions of the button and of the fingerprint)
 #   unknown KIND W H X Y
 dlg_find() {
     dlg_windows | while read -r _wk _ww _wh _wx _wy; do
@@ -97,7 +135,7 @@ dlg_find() {
         while read -r _n _a _k _w _h _x _y _fx _fy _fw _fh _md5 _tx _ty; do
             [ "$_k $_w $_h $_x $_y" = "$_wk $_ww $_wh $_wx $_wy" ] || continue
             [ "$(fb_sum $((_x + _fx)) $((_y + _fy)) "$_fw" "$_fh")" = "$_md5" ] || continue
-            _found="known $_n $_a $((_x + _tx)) $((_y + _ty))"
+            _found="known $_n $_a $((_x + _tx)) $((_y + _ty)) $((_x + _fx)) $((_y + _fy)) $_fw $_fh $_md5"
             break
         done <<EOF
 $KNOWN_DIALOGS
@@ -158,36 +196,81 @@ touch_tap() {
     printf "$(_ev 3 47 0; _ev 3 57 -1; _ev 0 0 0)" >>"$_td"
 }
 
-# dlg_dismiss [auto] closes the known dialogs on the screen (with "auto"
-# only those the watcher may close). It prints one line per modal window:
+# dlg_rate_ok returns 0 if the watcher may tap now: the last tap is at least
+# DLG_GAP seconds ago and there were fewer than DLG_PER_HOUR in the last hour.
+dlg_rate_ok() {
+    _rn=$(now)
+    _rc=0
+    _rl=0
+    if [ -f "$DLG_TAPS" ]; then
+        while read -r _rt; do
+            case "$_rt" in ""|*[!0-9]*) continue ;; esac
+            [ $((_rn - _rt)) -lt 3600 ] && _rc=$((_rc + 1))
+            [ "$_rt" -gt "$_rl" ] && _rl=$_rt
+        done <"$DLG_TAPS"
+    fi
+    [ $((_rn - _rl)) -ge "$DLG_GAP" ] && [ "$_rc" -lt "$DLG_PER_HOUR" ]
+}
+
+# dlg_tap_note adds this moment to DLG_TAPS and drops taps older than an hour.
+dlg_tap_note() {
+    _rn=$(now)
+    mkdir -p "$AK_RUN_DIR"
+    { [ -f "$DLG_TAPS" ] && awk -v n="$_rn" '$1 ~ /^[0-9]+$/ && n - $1 < 3600' "$DLG_TAPS"; echo "$_rn"; } >"$DLG_TAPS.tmp" &&
+        mv -f "$DLG_TAPS.tmp" "$DLG_TAPS"
+}
+
+# dlg_tap TAPX TAPY FX FY FW FH MD5 taps the button and checks after
+# KDEV_DIALOG_SETTLE seconds (3) whether the fingerprint left the screen;
+# if not, it taps once more. The check reads only the framebuffer: no
+# request to X while the dialog closes and the screen below is drawn.
+# Return: 0 closed, 1 still there after two taps, 2 no touch device.
+dlg_tap() {
+    _try=0
+    while [ "$_try" -lt 2 ]; do
+        _try=$((_try + 1))
+        dlg_tap_note
+        touch_tap "$1" "$2" || return 2
+        sleep "${KDEV_DIALOG_SETTLE:-3}"
+        fb_still "$3" "$4" "$5" "$6" "$7" || return 0
+    done
+    return 1
+}
+
+# dlg_done NAME [MODE] logs and counts one dismissal.
+dlg_done() {
+    log "dialog dismissed: $1${2:+ ($2)}"
+    echo "$(now) $1" >"$DLG_LAST"
+    echo $(( $(cat "$DLG_COUNT" 2>/dev/null || echo 0) + 1 )) >"$DLG_COUNT"
+}
+
+# dlg_dismiss [auto] looks at the screen once and closes the known dialogs
+# on it (with "auto" only those the watcher may close). It prints one line
+# per modal window:
 #   dismissed NAME | failed NAME | skipped NAME | unknown KIND W H X Y
 # Return: 0 one or more closed, 1 no modal window, 2 only unknown or
 # skipped ones, 3 a known one did not close after two taps.
 dlg_dismiss() {
-    _dr=1
+    _dm=${1:-}
+    dlg_snapshot || return 1
     _dout=$(dlg_find)
     [ -n "$_dout" ] || return 1
     _dr=2
-    while read -r _s _n _a _tx _ty; do
+    while read -r _s _drest; do
         case "$_s" in
             known) ;;
-            *) echo "$_s $_n $_a $_tx $_ty"; continue ;;
+            *) echo "$_s $_drest"; continue ;;
         esac
-        if [ "${1:-}" = auto ] && [ "$_a" != auto ]; then
+        read -r _n _a _tx _ty _fx _fy _fw _fh _md5 <<EOF
+$_drest
+EOF
+        if [ "$_dm" = auto ] && [ "$_a" != auto ]; then
             echo "skipped $_n"
             continue
         fi
-        _ok=1
-        for _try in 1 2; do
-            touch_tap "$_tx" "$_ty" || break
-            sleep "${KDEV_DIALOG_SETTLE:-3}"
-            if ! dlg_find | grep -q "^known $_n "; then _ok=0; break; fi
-        done
-        if [ "$_ok" = 0 ]; then
+        if dlg_tap "$_tx" "$_ty" "$_fx" "$_fy" "$_fw" "$_fh" "$_md5"; then
             echo "dismissed $_n"
-            log "dialog dismissed: $_n${1:+ ($1)}"
-            echo "$(now) $_n" >"$DLG_LAST"
-            echo $(( $(cat "$DLG_COUNT" 2>/dev/null || echo 0) + 1 )) >"$DLG_COUNT"
+            dlg_done "$_n" "$_dm"
             [ "$_dr" = 3 ] || _dr=0
         else
             echo "failed $_n"
@@ -205,8 +288,101 @@ EOF
 # With the setting auto_dismiss_dialogs=on a watcher looks every
 # KDEV_DIALOG_INTERVAL seconds (5) for the "auto" dialogs and closes them.
 # One xwininfo call per look; the pixels are read only when a modal window
-# of the right size is there. After a dialog that would not close, it waits
-# a minute before it tries again.
+# of the right size is there.
+#
+# On 2026-12-13 the X server of a Paperwhite 4 crashed (SIGSEGV) 3 s after
+# such a tap, while the library was still settling after an app had
+# closed; X had crashed the same way twice before without any tap (an app
+# closing, KOReader starting). So the watcher taps only when the screen is
+# still:
+#   - the user interface runs (lab126_gui start/running) and no shutdown
+#     has begun;
+#   - the same dialog, the same visible windows and the same app in front
+#     at two looks DLG_STABLE seconds apart (an app that opens or closes
+#     changes the window list);
+#   - the window list once more right before the tap, unchanged;
+#   - at most one tap per DLG_GAP seconds and DLG_PER_HOUR per hour;
+#   - after the tap it checks the pixels only, no request to X while the
+#     dialog closes.
+# Each decision is logged with the visible windows. After a dialog that
+# would not close, it waits a minute before it looks again.
+
+# ui_job_state JOB prints running, down (stop/waiting), changing (any
+# other state of upstart) or unknown (no initctl, no answer).
+ui_job_state() {
+    _us=$(sys initctl status "$1" 2>/dev/null)
+    case "$_us" in
+        *start/running*) echo running ;;
+        *stop/waiting*) echo down ;;
+        "") echo unknown ;;
+        *) echo changing ;;
+    esac
+}
+
+# dlg_ui_ready returns 0 if a tap is allowed: no shutdown, and the user
+# interface runs (or upstart cannot be asked, as in tests).
+dlg_ui_ready() {
+    [ -f "$SHUTDOWN_FLAG" ] && return 1
+    case "$(ui_job_state lab126_gui)" in running|unknown) return 0 ;; esac
+    return 1
+}
+
+# dlg_look sets _dw_line (the first auto dialog of a fresh look, empty if
+# none) and _dw_key (dialog, windows and app in front). 1: no look possible.
+dlg_look() {
+    _dw_line=""
+    _dw_key=""
+    dlg_ui_ready || return 1
+    dlg_snapshot || return 1
+    _dw_line=$(dlg_find | grep '^known [^ ]* auto ' | head -n 1)
+    [ -n "$_dw_line" ] || return 0
+    _dw_key="${_dw_line#known } $(dlg_signature) $(sys lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)"
+}
+
+# dlg_watch_once is one look of the watcher. Return 3: a dialog did not
+# close. The watcher's own variables: _dw_seen (key of the dialog waited
+# for), _dw_said (key of the last "not now" log line).
+dlg_watch_once() {
+    dlg_look || return 0
+    [ -n "$_dw_line" ] || { _dw_seen=""; return 0; }
+    # shellcheck disable=SC2086 # the fields of one dlg_find line
+    set -- $_dw_line
+    _dwn=$2
+    shift 3     # now: TAPX TAPY FX FY FW FH MD5
+    if [ "$_dw_key" != "${_dw_seen:-}" ]; then
+        # New, or the screen changed since the last look: wait, look again.
+        _dw_seen=$_dw_key
+        log "dialog seen: $_dwn; app $(sys lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null); windows: $(dlg_window_names)"
+        sleep "$DLG_STABLE"
+        _dw_first=$_dw_key
+        dlg_look || return 0
+        if [ "$_dw_key" != "$_dw_first" ]; then
+            log "dialog $_dwn: not tapped, the screen changed (windows: $(dlg_window_names))"
+            _dw_seen=$_dw_key
+            return 0
+        fi
+    fi
+    if ! dlg_rate_ok; then
+        [ "${_dw_said:-}" = "$_dw_key" ] || log "dialog $_dwn: not tapped, tap limit (one per ${DLG_GAP}s, $DLG_PER_HOUR per hour)"
+        _dw_said=$_dw_key
+        return 0
+    fi
+    # Right before the tap: the same windows as at the look.
+    _dw_sig=$(dlg_signature)
+    if ! dlg_snapshot || [ "$(dlg_signature)" != "$_dw_sig" ]; then
+        log "dialog $_dwn: not tapped, the windows changed just before the tap"
+        _dw_seen=""
+        return 0
+    fi
+    log "dialog $_dwn: tap at $1,$2"
+    _dw_seen=""
+    if dlg_tap "$1" "$2" "$3" "$4" "$5" "$6" "$7"; then
+        dlg_done "$_dwn" auto
+        return 0
+    fi
+    log "dialog did not close: $_dwn"
+    return 3
+}
 
 dialog_watcher_running() {
     _dp=$(cat "$DLG_PIDF" 2>/dev/null)
@@ -232,19 +408,175 @@ stop_dialog_watcher() {
     rm -f "$DLG_PIDF"
 }
 
-# dialogs_apply starts or stops the watcher to follow the setting.
+# guard_wanted returns 0 if the watcher process has work: closing dialogs
+# or the watchdog of the user interface.
+guard_wanted() { [ "$(get auto_dismiss_dialogs)" = on ] || [ "$(get ui_watchdog)" = on ]; }
+
+# dialogs_apply starts or stops the watcher to follow the settings.
 dialogs_apply() {
-    if [ "$(get auto_dismiss_dialogs)" = on ]; then start_dialog_watcher; else stop_dialog_watcher; fi
+    if guard_wanted; then start_dialog_watcher; else stop_dialog_watcher; fi
 }
 
 do_dialog_watch() {
     echo $$ >"$DLG_PIDF"
-    log "dialog watcher on"
-    while [ "$(cat "$DLG_PIDF" 2>/dev/null)" = "$$" ] && [ "$(get auto_dismiss_dialogs)" = on ]; do
-        dlg_dismiss auto >/dev/null
-        if [ $? = 3 ]; then sleep 60; fi
+    log "dialog watcher on (auto_dismiss_dialogs=$(get auto_dismiss_dialogs), ui_watchdog=$(get ui_watchdog))"
+    _dw_seen=""
+    _dw_said=""
+    while [ "$(cat "$DLG_PIDF" 2>/dev/null)" = "$$" ] && guard_wanted; do
+        ui_guard_check
+        if [ "$(get auto_dismiss_dialogs)" = on ]; then
+            dlg_watch_once
+            if [ $? = 3 ]; then sleep 60; fi
+        fi
         sleep "${KDEV_DIALOG_INTERVAL:-5}"
     done
     [ "$(cat "$DLG_PIDF" 2>/dev/null)" = "$$" ] && rm -f "$DLG_PIDF"
     log "dialog watcher off"
+}
+
+# ---------------------------------------------------------------- UI guard
+#
+# The Kindle restarts X by itself when X crashes (upstart job x_monitor),
+# but not the user interface: lab126_gui starts only on events of the
+# boot, and its monitor gives up when X goes down. The screen then stays
+# white until the next restart (seen 2026-12-09, -11 and -13 on a
+# Paperwhite 4 with firmware 5.18.1). The watchers of kindle-devkit
+# (keep-awake and the dialog watcher) call ui_guard_check. When lab126_gui
+# or framework stay stopped for UI_GRACE seconds after they ran, it writes
+# /mnt/us/kindle-devkit/crash-DATE-TIME.log with the context. With the
+# setting ui_watchdog=on it then starts lab126_gui again (at most
+# UI_MAX_RESTARTS times per hour; not while KOReader runs, not during a
+# shutdown, not with /mnt/us/DONT_START_FRAMEWORK).
+
+UI_STATE=$AK_RUN_DIR/ui.state        # "running", "down EPOCH", "crashed EPOCH", "restarted EPOCH"
+UI_RESTARTS=$AK_RUN_DIR/ui.restarts  # time of each restart by the watchdog
+UI_GRACE=${KDEV_UI_GRACE:-45}
+UI_MAX_RESTARTS=${KDEV_UI_MAX_RESTARTS:-3}
+UI_CRASH_KEEP=10
+
+# koreader_running returns 0 while KOReader runs (it may stop the UI itself).
+koreader_running() {
+    sys ps 2>/dev/null | grep -q '[r]eader\.lua'
+}
+
+# ui_crash_log REASON SINCE writes a crash log to the data folder and
+# prints its path.
+ui_crash_log() {
+    mkdir -p "$AK_DATA_DIR"
+    _cf=$AK_DATA_DIR/crash-$(sys date +%Y%m%d-%H%M%S).log
+    {
+        echo "# kindle-devkit: the user interface of the Kindle stopped."
+        echo "# Written by the UI guard (README: ui_watchdog)."
+        echo "time=$(sys date '+%Y-%m-%d %H:%M:%S')"
+        echo "reason=$1"
+        echo "down_since=$(hm_of "$2")"
+        echo "uptime=$(cut -d' ' -f1 "$KT_ROOT/proc/uptime" 2>/dev/null)"
+        for _cj in lab126_gui framework x kb pillow; do
+            echo "job_$_cj=$(sys initctl status "$_cj" 2>/dev/null)"
+        done
+        echo "ui_watchdog=$(get ui_watchdog)"
+        echo "auto_dismiss_dialogs=$(get auto_dismiss_dialogs)"
+        echo "dialog_last=$(cat "$DLG_LAST" 2>/dev/null)"
+        if koreader_running; then echo "koreader_running=yes"; else echo "koreader_running=no"; fi
+        echo "## /var/log/messages: X, upstart and crash lines (last 40)"
+        grep -E 'Segmentation|XIO|x_monitor|lab126_gui|framework main|x main|terminated with|killed by|abnormal|oom|Out of memory|dump-stack' \
+            "$KT_ROOT/var/log/messages" 2>/dev/null | tail -n 40
+        echo "## /var/log/messages (last 50 lines)"
+        tail -n 50 "$KT_ROOT/var/log/messages" 2>/dev/null
+        echo "## Xorg.0.log.old (last 15 lines)"
+        tail -n 15 "$XORG_LOG.old" 2>/dev/null
+        echo "## kindle-devkit log (last 30 lines)"
+        tail -n 30 "$AK_LOG" 2>/dev/null
+        echo "## memory"
+        head -n 4 "$KT_ROOT/proc/meminfo" 2>/dev/null
+        echo "## newest crash reports of the Kindle"
+        # shellcheck disable=SC2010 # names only, for people to look up
+        ls -t "$KT_ROOT/mnt/us/documents" 2>/dev/null | grep '_crash_.*\.txt$' | head -n 3
+    } >"$_cf" 2>&1
+    # Keep the newest UI_CRASH_KEEP logs.
+    # shellcheck disable=SC2012 # names of our own files, no odd characters
+    ls -t "$AK_DATA_DIR"/crash-*.log 2>/dev/null | sed "1,${UI_CRASH_KEEP}d" | while IFS= read -r _co; do rm -f "$_co"; done
+    echo "$_cf"
+}
+
+# ui_restarts_ok returns 0 if the watchdog restarted the UI fewer than
+# UI_MAX_RESTARTS times in the last hour.
+ui_restarts_ok() {
+    _rn=$(now)
+    _rc=0
+    if [ -f "$UI_RESTARTS" ]; then
+        while read -r _rt; do
+            case "$_rt" in ""|*[!0-9]*) continue ;; esac
+            [ $((_rn - _rt)) -lt 3600 ] && _rc=$((_rc + 1))
+        done <"$UI_RESTARTS"
+    fi
+    [ "$_rc" -lt "$UI_MAX_RESTARTS" ]
+}
+
+# ui_guard_check: one check of the UI guard (see above).
+ui_guard_check() {
+    [ -f "$SHUTDOWN_FLAG" ] && return 0
+    _ug=$(ui_job_state lab126_gui)
+    [ "$_ug" = unknown ] && return 0
+    _uf=$(ui_job_state framework)
+    _uo=$(cat "$UI_STATE" 2>/dev/null)
+    mkdir -p "$AK_RUN_DIR"
+    if [ "$_ug" = running ] && [ "$_uf" = running ]; then
+        case "$_uo" in
+            running) ;;
+            crashed*|restarted*) log "ui guard: the user interface runs again"; echo running >"$UI_STATE" ;;
+            *) echo running >"$UI_STATE" ;;
+        esac
+        rm -f "$UI_STATE.why"
+        return 0
+    fi
+    [ "$_ug" = down ] || [ "$_uf" = down ] || return 0
+    _un=$(now)
+    case "$_uo" in
+        running)
+            # It ran before: count from now.
+            echo "down $_un" >"$UI_STATE" ;;
+        "down "*)
+            _ud=${_uo#down }
+            case "$_ud" in ""|*[!0-9]*) _ud=$_un ;; esac
+            [ $((_un - _ud)) -ge "$UI_GRACE" ] || return 0
+            _ucf=$(ui_crash_log "lab126_gui=$_ug framework=$_uf" "$_ud")
+            log "ui guard: lab126_gui $_ug, framework $_uf since $(hm_of "$_ud"); crash log $_ucf"
+            echo "crashed $_ud" >"$UI_STATE"
+            ui_watchdog_restart ;;
+        crashed*)
+            # Already logged; the watchdog may have been switched on since.
+            ui_watchdog_restart ;;
+        "restarted "*)
+            _ur=${_uo#restarted }
+            case "$_ur" in ""|*[!0-9]*) _ur=$_un ;; esac
+            if [ $((_un - _ur)) -ge $((UI_GRACE * 2)) ]; then
+                log "ui watchdog: the user interface did not come back"
+                echo "crashed $_ur" >"$UI_STATE"
+                ui_watchdog_restart
+            fi ;;
+    esac
+    # Never seen running (the boot), or restarted and not up yet: wait.
+    return 0
+}
+
+# ui_watchdog_restart starts lab126_gui if ui_watchdog=on and nothing speaks
+# against it; otherwise it logs why not (once per reason).
+ui_watchdog_restart() {
+    [ "$(get ui_watchdog)" = on ] || return 0
+    _uwhy=""
+    if koreader_running; then _uwhy="KOReader runs"
+    elif [ -f "$KT_ROOT/mnt/us/DONT_START_FRAMEWORK" ]; then _uwhy="/mnt/us/DONT_START_FRAMEWORK exists"
+    elif ! ui_restarts_ok; then _uwhy="$UI_MAX_RESTARTS restarts in the last hour"
+    fi
+    if [ -n "$_uwhy" ]; then
+        [ "$(cat "$UI_STATE.why" 2>/dev/null)" = "$_uwhy" ] || log "ui watchdog: no restart, $_uwhy"
+        echo "$_uwhy" >"$UI_STATE.why"
+        return 0
+    fi
+    rm -f "$UI_STATE.why"
+    log "ui watchdog: starting lab126_gui"
+    now >>"$UI_RESTARTS"
+    echo "restarted $(now)" >"$UI_STATE"
+    sys initctl start lab126_gui >/dev/null 2>&1 || sys initctl restart lab126_gui >/dev/null 2>&1
 }

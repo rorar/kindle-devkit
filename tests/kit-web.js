@@ -260,6 +260,57 @@ function page(opts) {
     check("after the dialog the page scrolls again", p.window.pageYOffset === 300);
 }());
 
+// ------------------------------------------------------------ long dialogs
+
+(function () {
+    var p = page(), ov, rows = "", i, n = 0, ev;
+    for (i = 0; i < 30; i++) { rows += p.AK.button("r" + i, "Row " + i, "", "row-" + i); }
+    p.AK.dialog('<div class="dtitle">Settings</div>' + rows, function () { n++; });
+    ov = p.ids["ak-overlay"];
+    check("the dialog overlay is a scroll box", /(^| )ak-scroll( |$)/.test(ov.className));
+    p.mouse("mousedown", p.ids["row-20"], 100, 900);
+    p.mouse("mousemove", p.ids["row-20"], 100, 700);
+    p.mouse("mouseup", p.ids["row-20"], 100, 500);
+    p.advance(300);
+    check("a swipe in a long dialog scrolls the dialog, not the page", ov.scrollTop === 400 && p.scrolls.length === 0);
+    check("a swipe that starts on a dialog button presses nothing", n === 0);
+    ov.clientHeight = 1000;
+    p.mouse("mousedown", p.ids["row-25"], 100, 800);
+    ev = p.mouse("mousewheel", p.ids["row-25"], 100, 800, { wheelDeltaY: -120 });
+    p.mouse("mouseup", p.ids["row-25"], 100, 800);
+    check("a wheel tick in a dialog is cancelled and moves it 75 % of its height", ev.prevented && ov.scrollTop === 1150);
+    p.tap("row-3");
+    check("a tap in a scrolled dialog presses its button", n === 1);
+    p.AK.dialog('<div class="dtitle">Settings</div>' + rows, function () {});
+    check("a redraw with the same title keeps the scroll position", ov.scrollTop === 1150);
+    p.AK.dialog('<div class="dtitle">Other</div>' + rows, function () {});
+    check("another dialog starts at the top", ov.scrollTop === 0);
+    ov.scrollTop = 300;
+    p.AK.closeDialog();
+    p.AK.dialog('<div class="dtitle">Other</div>' + rows, function () {});
+    check("a dialog opened again starts at the top", ov.scrollTop === 0);
+    p.AK.dialog('<div class="dtitle">Box</div><div id="inner" class="ak-scroll"><button id="in-b">x</button></div>', function () {});
+    p.mouse("mousedown", p.ids["in-b"], 100, 900);
+    p.mouse("mousemove", p.ids["in-b"], 100, 800);
+    p.mouse("mouseup", p.ids["in-b"], 100, 700);
+    check("a scroll box inside a dialog scrolls first", p.ids.inner.scrollTop === 200 && ov.scrollTop === 0);
+    p.AK.quickDialog(["a", "b", "c"], {}, [], function () {});
+    ov.scrollTop = 250;
+    p.tap("ak-quick-b");
+    check("quickDialog: a checkbox keeps the scroll position", ov.scrollTop === 250 && /sel/.test(p.ids["ak-quick-b"].className));
+}());
+
+(function () {
+    var p = page({ session: { port: 1, token: "a", autotest: "scroll-500,scroll-40" } });
+    p.AK.init({ appId: "x" });
+    p.AK.dialog('<div class="dtitle">T</div>', function () {});
+    p.advance(4100);
+    check("autotest scroll-N scrolls the open dialog, not the page", p.ids["ak-overlay"].scrollTop === 500 && p.scrolls.length === 0);
+    p.AK.closeDialog();
+    p.advance(3000);
+    check("autotest scroll-N without a dialog scrolls the page", p.window.pageYOffset === 40);
+}());
+
 // ------------------------------------------------------------ loading screen
 
 (function () {
@@ -426,6 +477,7 @@ function page(opts) {
     check("the list shows the subfolders", p.ids["ak-folder-0"] && p.ids["ak-folder-1"] &&
           /documents/.test(p.ids["ak-overlay"].innerHTML) && !/inactive/.test(p.ids["ak-folder-ok"].className));
     check("at /mnt/us the up button is inactive", /inactive/.test(p.ids["ak-folder-up"].className));
+    check("the up button has the up arrow icon", /id="ak-folder-up"><img class="ficon" src="icons\/up\.svg" alt="">/.test(p.ids["ak-overlay"].innerHTML));
     box = p.ids["ak-folder-list"];
     check("the list is a scroll box with a fixed height", /ak-scroll/.test(box.className) && /height:400px/.test(box.attrs.style));
     p.tap("ak-folder-0");

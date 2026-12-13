@@ -950,22 +950,45 @@ mkdir -p "$R/sys/class/graphics/fb0" "$R/dev/input" "$R/var/log" "$R/proc/bus/in
 echo 48 >"$R/sys/class/graphics/fb0/stride"
 echo 0,0 >"$R/sys/class/graphics/fb0/pan"
 awk 'BEGIN { for (i = 0; i < 48 * 30; i++) printf "%c", 65 + (i * 7) % 26 }' >"$R/fb"
-export KDEV_FB_DEV="$R/fb" KDEV_DIALOG_SETTLE=0
+export KDEV_FB_DEV="$R/fb" KDEV_DIALOG_SETTLE=0 KDEV_DIALOG_STABLE=0 KDEV_DIALOG_GAP=0
 FP=$( (r=8; while [ $r -lt 12 ]; do dd if="$R/fb" bs=1 skip=$((r * 48 + 11)) count=10 2>/dev/null; r=$((r + 1)); done) | md5sum | cut -d" " -f1)
+# The screen after the dialog closed: other pixels in its title.
+cp "$R/fb" "$STATE/fb.closed"
+printf 'ZZZZ' | dd of="$STATE/fb.closed" bs=1 seek=$((9 * 48 + 12)) conv=notrunc 2>/dev/null
 export KDEV_KNOWN_DIALOGS="test-auto auto kppmodal 20 12 8 6 3 2 10 4 $FP 5 7
 test-manual manual pillowalert 20 12 8 6 3 2 10 4 $FP 6 8"
 MODAL='     0x1a0002e "L:D_N:overlay_AKB:true_ID:com.lab126.KPPMainApp_A:Modal Window_LB:ON_FS:D_M:true_owner:com.lab126.KPPMainApp_S:-1_KIWI:Modal Window": ("KPPMainApp" "KPPMainApp")  20x12+8+6  +8+6  MapState=IsViewable'
 ALERT='     0xe00021 "L:D_N:pillowAlert_ID:system_PILLOW:simple-alert_M:true_SE:simpleAlertShow": ("pillowd" "Pillowd")  20x12+8+6  +8+6  MapState=IsViewable'
 APPWIN='     0x1a00025 "L:A_N:application_AKB:true_ASR:true_ID:com.lab126.KPPMainApp_A:KPPMainApp_WS:true_WT:true_PC:T_O:UD_SHOWT1:200_S:-1": ("KPPMainApp" "KPPMainApp")  1072x1347+0+101  +0+101  MapState=IsViewable'
 # xwininfo prints $STATE/windows; a tap (a write to the touch device) closes
-# the dialog unless $STATE/sticky exists.
+# the dialog unless $STATE/sticky exists. With $STATE/flicker_from N, the
+# N-th and every later call also lists a window that moves (an app opens).
+# usleep (between finger down and up) draws the closed screen.
 cat >"$R/stubs/xwininfo" <<'EOS'
 #!/bin/sh
 echo "xwininfo $*" >>"$STATE/calls"
+n=$(( $(cat "$STATE/xcount" 2>/dev/null || echo 0) + 1 )); echo $n >"$STATE/xcount"
 if [ -s "$KT_ROOT/dev/input/event2" ] && [ ! -f "$STATE/sticky" ]; then grep -v "_M:true" "$STATE/windows"; else cat "$STATE/windows"; fi
+if [ -f "$STATE/flicker_from" ] && [ "$n" -ge "$(cat "$STATE/flicker_from")" ]; then
+    echo "     0x99 \"L:A_N:toast_ID:test.toast\": (\"t\" \"t\")  10x10+$n+0  +$n+0  MapState=IsViewable"
+fi
 EOS
-printf '#!/bin/sh\nexit 0\n' >"$R/stubs/usleep"
+printf '#!/bin/sh\n[ -f "$STATE/sticky" ] || cp "$STATE/fb.closed" "$KDEV_FB_DEV"\nexit 0\n' >"$R/stubs/usleep"
 chmod 755 "$R/stubs/xwininfo" "$R/stubs/usleep"
+# initctl: "status JOB" prints $STATE/job_JOB, else start/running; start
+# and restart set the job running.
+cat >"$R/stubs/initctl" <<'EOS'
+#!/bin/sh
+echo "initctl $*" >>"$STATE/calls"
+case "$1" in
+    status) if [ -f "$STATE/job_$2" ]; then cat "$STATE/job_$2"; else echo "$2 start/running, process 1"; fi ;;
+    start|restart) echo "$2 start/running, process 2" >"$STATE/job_$2" ;;
+esac
+exit 0
+EOS
+chmod 755 "$R/stubs/initctl"
+find_now() { lib eval 'dlg_snapshot; dlg_find'; }
+xcalls() { grep -c "^xwininfo" "$STATE/calls" 2>/dev/null; }
 cat >"$R/proc/bus/input/devices" <<'EOS'
 I: Bus=0019 Vendor=0000 Product=0000 Version=0000
 N: Name="bd71827-power"
@@ -982,23 +1005,26 @@ check "fb_sum sums a rectangle of the framebuffer" '[ "$(lib fb_sum 11 8 10 4)" 
 check "fb_sum adds the pan offset" 'echo 0,2 >"$R/sys/class/graphics/fb0/pan"; [ "$(lib fb_sum 11 6 10 4)" = "$FP" ]; rc=$?; echo 0,0 >"$R/sys/class/graphics/fb0/pan"; [ $rc = 0 ]'
 check "no modal window: dismiss says none (exit 1) and taps nothing" 'out=$($L dismiss); [ $? = 1 ] && [ "$out" = none ] && [ ! -s "$R/dev/input/event2" ]'
 printf '%s\n%s\n' "$APPWIN" "$MODAL" >"$STATE/windows"
-check "dlg_find knows the dialog by place and pixels" '[ "$(lib dlg_find)" = "known test-auto auto 13 13" ]'
+check "dlg_find knows the dialog by place and pixels" '[ "$(find_now)" = "known test-auto auto 13 13 11 8 10 4 $FP" ]'
 printf '%s\n%s\n' "$APPWIN" "$(printf '%s' "$MODAL" | sed "s/20x12+8+6/20x12+9+6/")" >"$STATE/windows"
-check "another place makes it unknown" '[ "$(lib dlg_find)" = "unknown kppmodal 20 12 9 6" ]'
+check "another place makes it unknown" '[ "$(find_now)" = "unknown kppmodal 20 12 9 6" ]'
 printf '%s\n' "$MODAL" >"$STATE/windows"
 cp "$R/fb" "$R/fb.good"
 printf 'Z' | dd of="$R/fb" bs=1 seek=$((9 * 48 + 15)) conv=notrunc 2>/dev/null
-check "one other pixel in the title makes it unknown" '[ "$(lib dlg_find)" = "unknown kppmodal 20 12 8 6" ]'
+check "one other pixel in the title makes it unknown" '[ "$(find_now)" = "unknown kppmodal 20 12 8 6" ]'
 check "an unknown dialog is not tapped (exit 2)" 'out=$($L dismiss); [ $? = 2 ] && [ "$out" = "unknown kppmodal 20 12 8 6" ] && [ ! -s "$R/dev/input/event2" ]'
 cp "$R/fb.good" "$R/fb"
 check "touch_dev is the device X uses, else the one named -ts" 'printf "[ 29.3] (II) multitouch: devname: goodix-ts\n" >"$R/var/log/Xorg.0.log"; [ "$(lib touch_dev)" = "$R/dev/input/event2" ] && rm -f "$R/var/log/Xorg.0.log" && [ "$(lib touch_dev)" = "$R/dev/input/event2" ] && [ "$(KDEV_TOUCH_DEV=/x lib touch_dev)" = /x ]'
+n0=$(xcalls)
 $L dismiss >"$R/out"; rc=$?
 check "dismiss taps a known dialog and reports it (exit 0)" '[ $rc = 0 ] && [ "$(cat "$R/out")" = "dismissed test-auto" ]'
+check "after the tap only the pixels are checked, X is not asked" '[ "$(xcalls)" = $((n0 + 1)) ]'
 # The tap: slot 0, a tracking id, x 13, y 13, sync; then slot 0, id -1, sync.
 EVS=$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk '{ print $5, $6, ($8 == 65535 ? -1 : $7) }' | tr '\n' ',')
 check "the tap is multitouch protocol B at the button" 'case "$EVS" in "3 47 0,3 57 "*",3 53 13,3 54 13,0 0 0,3 47 0,3 57 -1,0 0 0,") true ;; *) false ;; esac'
 check "each dismissal is logged and counted" 'grep -q "dialog dismissed: test-auto" "$RUNDIR/kindle-devkit.log" && [ "$(cat "$RUNDIR/dialogs.count")" = 1 ] && grep -q " test-auto$" "$RUNDIR/dialogs.last"'
 check "status shows the setting, the watcher and the count" '$L status | grep -qx "auto_dismiss_dialogs=off" && $L status | grep -qx "dialog_watcher=off" && $L status | grep -qx "dialogs_dismissed=1" && $L status | grep -q "^dialog_last=.* test-auto$"'
+cp "$R/fb.good" "$R/fb"
 : >"$R/dev/input/event2"
 touch "$STATE/sticky"
 $L dismiss >"$R/out"; rc=$?
@@ -1006,10 +1032,47 @@ check "a dialog that stays: two taps, then failed (exit 3)" '[ $rc = 3 ] && [ "$
 rm -f "$STATE/sticky"
 : >"$R/dev/input/event2"
 printf '%s\n' "$ALERT" >"$STATE/windows"
+cp "$R/fb.good" "$R/fb"
 check "the watcher (auto) skips a manual dialog" '[ "$(lib dlg_dismiss auto)" = "skipped test-manual" ] && [ ! -s "$R/dev/input/event2" ]'
 check "dismiss closes a manual dialog" '[ "$($L dismiss)" = "dismissed test-manual" ] && [ -s "$R/dev/input/event2" ]'
 : >"$R/dev/input/event2"
-printf '%s\n' "$MODAL" >"$STATE/windows"
+cp "$R/fb.good" "$R/fb"
+printf '%s\n%s\n' "$APPWIN" "$MODAL" >"$STATE/windows"
+echo com.lab126.KPPMainApp >"$STATE/active_app"
+# One look of the watcher: two looks DLG_STABLE apart, the window list once
+# more right before the tap.
+: >"$STATE/calls"
+lib dlg_watch_once
+check "watcher: a still screen is tapped after two looks and one check right before" '[ -s "$R/dev/input/event2" ] && [ "$(xcalls)" = 3 ] && grep -q "dialog dismissed: test-auto (auto)" "$RUNDIR/kindle-devkit.log"'
+EVS=$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk '{ print $5, $6, ($8 == 65535 ? -1 : $7) }' | tr '\n' ',')
+check "watcher: the tap is at the button" 'case "$EVS" in "3 47 0,3 57 "*",3 53 13,3 54 13,0 0 0,3 47 0,3 57 -1,0 0 0,") true ;; *) false ;; esac'
+check "watcher: the decision is logged with the app and the windows" 'grep -q "dialog seen: test-auto; app com.lab126.KPPMainApp; windows: application@com.lab126.KPPMainApp 1072x1347+0+101 overlay@com.lab126.KPPMainApp 20x12+8+6$" "$RUNDIR/kindle-devkit.log" && grep -q "dialog test-auto: tap at 13,13$" "$RUNDIR/kindle-devkit.log"'
+cp "$R/fb.good" "$R/fb"; : >"$R/dev/input/event2"
+echo 1 >"$STATE/flicker_from"; : >"$STATE/xcount"
+lib dlg_watch_once
+check "watcher: no tap while the windows change (an app opens or closes)" '[ ! -s "$R/dev/input/event2" ] && grep -q "dialog test-auto: not tapped, the screen changed (windows: .*toast@test.toast" "$RUNDIR/kindle-devkit.log"'
+echo 3 >"$STATE/flicker_from"; : >"$STATE/xcount"
+lib dlg_watch_once
+check "watcher: no tap when the windows change right before the tap" '[ ! -s "$R/dev/input/event2" ] && grep -q "not tapped, the windows changed just before the tap" "$RUNDIR/kindle-devkit.log"'
+rm -f "$STATE/flicker_from"
+printf '%s\n' "lab126_gui stop/waiting" >"$STATE/job_lab126_gui"
+lib dlg_watch_once
+check "watcher: no tap while the user interface is stopped" '[ ! -s "$R/dev/input/event2" ]'
+printf '%s\n' "lab126_gui start/pre-start" >"$STATE/job_lab126_gui"
+lib dlg_watch_once
+check "watcher: no tap while the user interface starts" '[ ! -s "$R/dev/input/event2" ]'
+rm -f "$STATE/job_lab126_gui"
+touch "$R/tmp/shutdown_in_progress"
+lib dlg_watch_once
+check "watcher: no tap during a shutdown" '[ ! -s "$R/dev/input/event2" ]'
+rm -f "$R/tmp/shutdown_in_progress"
+( export KDEV_DIALOG_GAP=20; lib dlg_watch_once )
+check "watcher: at most one tap per 20 s" '[ ! -s "$R/dev/input/event2" ] && grep -q "not tapped, tap limit (one per 20s, 10 per hour)" "$RUNDIR/kindle-devkit.log"'
+( export KDEV_DIALOG_PER_HOUR=1; lib dlg_watch_once )
+check "watcher: at most DLG_PER_HOUR taps per hour" '[ ! -s "$R/dev/input/event2" ] && grep -q "tap limit (one per 0s, 1 per hour)" "$RUNDIR/kindle-devkit.log"'
+check "watcher: the taps of the last hour are kept" '[ "$(wc -l <"$RUNDIR/dialogs.taps")" -ge 1 ] && echo 5 >>"$RUNDIR/dialogs.taps" && lib dlg_tap_note && ! grep -qx 5 "$RUNDIR/dialogs.taps"'
+rm -f "$RUNDIR/dialogs.taps"
+cp "$R/fb.good" "$R/fb"; : >"$R/dev/input/event2"
 export KDEV_DIALOG_INTERVAL=1
 $L dialogs on >"$R/out"
 check "dialogs on: setting, autostart job and watcher" 'grep -qx "auto_dismiss_dialogs=on" "$SETTINGS" && [ -f "$JOB" ] && grep -q "boot-restore" "$JOB" && lib dialog_watcher_running'
@@ -1042,6 +1105,96 @@ unset KDEV_FB_DEV KDEV_DIALOG_SETTLE KDEV_KNOWN_DIALOGS KDEV_DIALOG_INTERVAL
 # shellcheck source=/dev/null
 kd() { ( . "$PKG_DIR/lib.sh"; printf '%s\n' "$KNOWN_DIALOGS" ); }
 check "the known dialogs of the package: 4 lines of 14 fields, md5 sums, auto or manual" '[ "$(kd | wc -l)" = 4 ] && [ "$(kd | awk "NF == 14 && \$12 ~ /^[0-9a-f]{32}\$/ && (\$2 == \"auto\" || \$2 == \"manual\")" | wc -l)" = 4 ]'
+cleanup_watchers
+
+# ---------------------------------------------------------------- UI guard
+
+setup uiguard
+sh "$PKG_DIR/install.sh" >/dev/null 2>&1
+JOB=$R/etc/upstart/kindle-devkit.conf
+cat >"$R/stubs/initctl" <<'EOS'
+#!/bin/sh
+echo "initctl $*" >>"$STATE/calls"
+case "$1" in
+    status) if [ -f "$STATE/job_$2" ]; then cat "$STATE/job_$2"; else echo "$2 start/running, process 1"; fi ;;
+    start|restart) echo "$2 start/running, process 2" >"$STATE/job_$2" ;;
+esac
+exit 0
+EOS
+printf '#!/bin/sh\ncat "$STATE/ps" 2>/dev/null\nexit 0\n' >"$R/stubs/ps"
+chmod 755 "$R/stubs/initctl" "$R/stubs/ps"
+mkdir -p "$R/var/log"
+printf '%s\n' "261213:151000 lxinit[3114]: I main:stopped:pid=3178,signal=0, status=0x6:" \
+    "261213:151001 init.exe: framework main process (5291) terminated with status 1" \
+    "261213:151007 system: I x_monitor:restart:: job=x " >"$R/var/log/messages"
+printf '%s\n' "[ 74959.739] Segmentation fault at address 0x316" >"$R/var/log/Xorg.0.log.old"
+export KDEV_UI_GRACE=0
+UIS=$RUNDIR/ui.state
+down() { echo "$1 stop/waiting" >"$STATE/job_$1"; }
+up() { rm -f "$STATE/job_$1"; }
+crashes() { _cn=0; for _c in "$R/mnt/us/kindle-devkit/"crash-*.log; do [ -f "$_c" ] && _cn=$((_cn + 1)); done; echo "$_cn"; }
+lib ui_guard_check
+check "ui guard: the running UI is noted" '[ "$(cat "$UIS")" = running ] && [ "$(crashes)" = 0 ]'
+down lab126_gui
+lib ui_guard_check
+check "ui guard: a stop is noted with its time, no log yet" 'grep -q "^down [0-9]" "$UIS" && [ "$(crashes)" = 0 ]'
+lib ui_guard_check
+check "ui guard: still stopped after the grace time: a crash log" '[ "$(crashes)" = 1 ] && grep -q "^crashed " "$UIS" && grep -q "ui guard: lab126_gui down, framework running since .*; crash log .*crash-" "$RUNDIR/kindle-devkit.log"'
+for CL in "$R/mnt/us/kindle-devkit/"crash-*.log; do break; done
+check "ui guard: the crash log has the jobs, the X crash and the messages" 'grep -qx "reason=lab126_gui=down framework=running" "$CL" && grep -qx "job_lab126_gui=lab126_gui stop/waiting" "$CL" && grep -q "Segmentation fault at address 0x316" "$CL" && grep -q "x_monitor:restart" "$CL" && grep -qx "ui_watchdog=off" "$CL"'
+check "ui guard: with ui_watchdog off nothing is started" '! grep -q "initctl start" "$STATE/calls"'
+check "status names the newest crash log" '$L status | grep -qx "ui_watchdog=off" && $L status | grep -q "^ui_crash_last=.*crash-.*\.log$"'
+lib ui_guard_check
+check "ui guard: one crash log per stop" '[ "$(crashes)" = 1 ]'
+echo "ui_watchdog=on" >>"$SETTINGS"
+echo "  1234 root  luajit ./reader.lua" >"$STATE/ps"
+lib ui_guard_check
+lib ui_guard_check
+check "watchdog: no restart while KOReader runs, said once" '! grep -q "initctl start" "$STATE/calls" && [ "$(grep -c "ui watchdog: no restart, KOReader runs" "$RUNDIR/kindle-devkit.log")" = 1 ]'
+rm -f "$STATE/ps"
+touch "$R/mnt/us/DONT_START_FRAMEWORK"
+lib ui_guard_check
+check "watchdog: no restart with DONT_START_FRAMEWORK" '! grep -q "initctl start" "$STATE/calls"'
+rm -f "$R/mnt/us/DONT_START_FRAMEWORK"
+lib ui_guard_check
+check "watchdog: starts lab126_gui" 'grep -qx "initctl start lab126_gui" "$STATE/calls" && grep -q "ui watchdog: starting lab126_gui" "$RUNDIR/kindle-devkit.log" && grep -q "^restarted " "$UIS"'
+lib ui_guard_check
+check "ui guard: back to running is logged" '[ "$(cat "$UIS")" = running ] && grep -q "ui guard: the user interface runs again" "$RUNDIR/kindle-devkit.log"'
+# Two more crashes: restarts 2 and 3; the 4th within the hour is refused.
+for i in 2 3 4; do down framework; lib ui_guard_check; lib ui_guard_check; up framework; up lab126_gui; lib ui_guard_check; done
+check "watchdog: at most 3 restarts per hour" '[ "$(grep -c "^initctl start lab126_gui" "$STATE/calls")" = 3 ] && grep -q "ui watchdog: no restart, 3 restarts in the last hour" "$RUNDIR/kindle-devkit.log"'
+check "ui guard: a framework stop alone is a crash too" 'grep -q "lab126_gui running, framework down since" "$RUNDIR/kindle-devkit.log"'
+check "ui guard: only the newest 10 crash logs are kept" 'n=0; while [ $n -lt 12 ]; do touch -t 202601010000 "$R/mnt/us/kindle-devkit/crash-2026010100$n.log"; n=$((n + 1)); done; lib ui_crash_log test 0 >/dev/null; [ "$(crashes)" = 10 ]'
+rm -f "$UIS" "$RUNDIR/ui.restarts"
+down lab126_gui
+lib ui_guard_check; lib ui_guard_check
+check "ui guard: a stop it never saw running (the boot) is no crash" '[ ! -s "$UIS" ] && [ "$(crashes)" = 10 ]'
+up lab126_gui; lib ui_guard_check; down lab126_gui
+touch "$R/tmp/shutdown_in_progress"
+lib ui_guard_check; lib ui_guard_check
+check "ui guard: nothing during a shutdown" '[ "$(cat "$UIS")" = running ]'
+rm -f "$R/tmp/shutdown_in_progress"
+up lab126_gui
+rm -f "$STATE/calls"
+sed -i "/^ui_watchdog=/d" "$SETTINGS"
+check "ui-watchdog with a bad value is refused" '$L ui-watchdog maybe >/dev/null; [ $? = 2 ]'
+$L ui-watchdog on >"$R/out"
+check "ui-watchdog on: setting, autostart job and watcher" 'grep -qx "ui_watchdog=on" "$SETTINGS" && [ -f "$JOB" ] && lib dialog_watcher_running && grep -q "watchdog" "$R/out"'
+check "the watcher logs both settings" 'n=0; while ! grep -q "dialog watcher on (auto_dismiss_dialogs=off, ui_watchdog=on)" "$RUNDIR/kindle-devkit.log" && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done; [ $n -lt 10 ]'
+$L ui-watchdog off >/dev/null
+sleep 1
+check "ui-watchdog off stops the watcher and removes the job" '! lib dialog_watcher_running && [ ! -f "$JOB" ] && grep -qx "ui_watchdog=off" "$SETTINGS"'
+# The keep-awake watcher runs the guard too.
+rm -f "$UIS" "$R/mnt/us/kindle-devkit/"crash-*.log
+: >"$RUNDIR/kindle-devkit.log"
+$L awake-on 1h >/dev/null
+sleep 2
+down lab126_gui
+n=0; while [ "$(crashes)" = 0 ] && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done
+check "the keep-awake watcher writes a crash log too" '[ $n -lt 10 ] && grep -q "ui guard: lab126_gui down" "$RUNDIR/kindle-devkit.log"'
+$L awake-off >/dev/null
+up lab126_gui
+unset KDEV_UI_GRACE
 cleanup_watchers
 
 # ---------------------------------------------------------------- app server

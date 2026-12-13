@@ -49,6 +49,11 @@
 #   dialogs on|off|status    on: a watcher closes "Cloud ist nicht verfügbar"
 #                            whenever it appears, also after a restart (the
 #                            autostart job); off: the watcher stops
+#   ui-watchdog on|off|status
+#                            on: when the user interface stays stopped (a
+#                            white screen after a crash of X), start it
+#                            again. A crash log is written either way while
+#                            a watcher of kindle-devkit runs (dialogs.sh)
 #   boot-restore             run by the autostart job once per boot: brings
 #                            back the remembered mode and light level
 #
@@ -61,8 +66,10 @@
 # The frontlight settings (light_awake, light_dim_after, light_dim) apply
 # while a mode runs; when it ends, the user's level comes back.
 # Nothing is written outside /tmp and the package and data folders, with
-# one exception: remember=on or auto_dismiss_dialogs=on writes the upstart
-# job /etc/upstart/kindle-devkit.conf. Without it a restart ends the mode.
+# one exception: remember=on, auto_dismiss_dialogs=on or ui_watchdog=on
+# writes the upstart job /etc/upstart/kindle-devkit.conf. Without it a
+# restart ends the mode. The UI guard writes crash-*.log into the data
+# folder /mnt/us/kindle-devkit.
 
 PKG_DIR=${PKG_DIR:-$(cd "$(dirname "$0")" && pwd)}
 # shellcheck source=package/lib.sh
@@ -181,6 +188,37 @@ do_status() {
     ak_autostart_allowed || echo "no_autostart=true"
     echo "quick_actions=$(ak_quick_selected | tr '\n' ',' | sed 's/,$//')"
     dialog_lines
+    ui_lines
+}
+
+# ui_lines prints the watchdog setting and the newest crash log of the UI
+# guard, if any.
+ui_lines() {
+    echo "ui_watchdog=$(get ui_watchdog)"
+    # shellcheck disable=SC2012 # names of our own files
+    _uc=$(ls -t "$AK_DATA_DIR"/crash-*.log 2>/dev/null | head -n 1)
+    [ -n "$_uc" ] && echo "ui_crash_last=$_uc"
+    return 0
+}
+
+# do_ui_watchdog on|off|status switches the watchdog of the user interface
+# (dialogs.sh, "UI guard"). on also writes the autostart job. 1: the job
+# could not be written (the setting stays off).
+do_ui_watchdog() {
+    case "${1:-status}" in
+        status) ui_lines; return 0 ;;
+        on|off) set_setting ui_watchdog "$1" || return 1 ;;
+        *) msg bad_watchdog "$1"; return 2 ;;
+    esac
+    if ! remember_apply; then
+        set_setting ui_watchdog off
+        remember_apply
+        dialogs_apply
+        msg watchdog_failed
+        return 1
+    fi
+    dialogs_apply
+    if [ "$1" = on ]; then msg watchdog_on; else msg watchdog_off; fi
 }
 
 # dialog_lines prints the dialog setting, whether its watcher runs, and the
@@ -290,7 +328,7 @@ do_boot_restore() {
     fi
     dialogs_apply
     if ! autostart_wanted; then
-        log "boot-restore: remember and auto_dismiss_dialogs are off, removing the autostart job"
+        log "boot-restore: remember, auto_dismiss_dialogs and ui_watchdog are off, removing the autostart job"
         ak_autostart_off
         rm -f "$STATE_FILE"
         return 0
@@ -502,6 +540,8 @@ do_watch() {
             fi
             # Other programs (for example the reader) can reset the property.
             prevent 1
+            # The UI guard (dialogs.sh): a crash log when the UI stopped.
+            ui_guard_check
             _da=$(get light_dim_after)
             if [ "$_da" = off ]; then _dim_after=""; else _dim_after=$((_da * _minute)); fi
             _dim_level=$(get light_dim)
@@ -574,6 +614,7 @@ case "${1:-}" in
     boot-restore) do_boot_restore ;;
     dismiss) do_dismiss ;;
     dialogs) do_dialogs "${2:-status}" ;;
+    ui-watchdog) do_ui_watchdog "${2:-status}" ;;
     dialog-watch) do_dialog_watch ;;
     watch) do_watch ;;
     *) msg usage; exit 2 ;;
