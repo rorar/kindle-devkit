@@ -147,12 +147,15 @@ class Classify(unittest.TestCase):
     def test_root_rw_after_boot_is_firmware(self):
         # PW5 5.14.1.1: mntroot greps "ro" in "rw,...,errors=remount-ro",
         # takes / for read-only and "mntroot ro" does nothing.
-        summary = [f"{KEY} ts_install FAIL 9s (1 failed checks)", f"{KEY} ts_uninstall FAIL 9s (1 failed checks)"]
+        summary = [f"{KEY} ts_install FAIL 9s (1 failed checks)", f"{KEY} ts_uninstall PASS 9s"]
         checks = {"ts_install": [(False, "root file system still read-only")],
-                  "ts_uninstall": [(False, "root file system read-only")]}
+                  "ts_uninstall": [(True, "root file system read-only")]}
         pw5 = "root_boot=rw\nroot_opts=rw,noatime,nodiratime,errors=remount-ro,data=ordered\nmntroot_test=grep-ro\n"
         v = self.c(make_row(TMP.name, summary, checks, facts=pw5))
         self.assertEqual((v["class"], v["quirks"]), ("KNOWN", ["mntroot-grep-ro"]))
+        # ts_uninstall runs after ts_rootfs, which left / read-only: its
+        # passing check does not make the quirk stale.
+        self.assertEqual(v["fixed"], [])
         # KT2 5.12.2.2: / is rw after boot too, but no "ro" in the options:
         # mntroot ro works there, so the same failure is the package's.
         kt2 = "root_boot=rw\nroot_opts=rw,noatime,nodiratime,barrier=0,data=writeback\nmntroot_test=grep-ro\n"

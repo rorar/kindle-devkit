@@ -45,7 +45,7 @@ DEFAULT_MACHINES="pw4-5.18.1-jb260 pw4-5.18.1"
 set_scenarios() {
     case "$1" in
         full) echo "$ALL" ;;
-        install) echo "env kpkg dk_install dk_awake dk_launcher dk_uninstall" ;;
+        install) echo "env kpkg dk_install dk_awake dk_launcher dk_rootfs dk_uninstall" ;;
         device|oldkernel) echo "env dk_install dk_awake dk_light dk_rootfs dk_uninstall" ;;
         *) return 1 ;;
     esac
