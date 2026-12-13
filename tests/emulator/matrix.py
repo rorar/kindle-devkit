@@ -82,7 +82,7 @@ FTVDB = "https://raw.githubusercontent.com/FTVDB/FTVDB/main/database/firmware/{}
 FW_COLS = ["key", "model", "version", "url", "sha256", "md5", "jailbreak", "tun", "kernel", "set", "priority", "note"]
 CAND_COLS = ["key", "model", "version", "url", "md5", "priority", "reason"]
 RES_COLS = ["key", "package", "status", "scenarios", "kernel", "tun_reason", "kpm", "seconds", "log", "date",
-            "class", "reason"]
+            "class", "reason", "commit", "version"]
 # A row with this many ERROR results in a row (same package state) is stuck:
 # it is not started again until "matrix.py retest KEY".
 MAX_ERRORS = 3
@@ -478,6 +478,38 @@ def record(res):
         f.write("\t".join(str(res.get(c, "")).replace("\t", " ").replace("\n", " ") for c in RES_COLS) + "\n")
 
 
+def head_commit():
+    """For each result: the last commit that changed package/ or tools/
+    (what package_state hashes; a commit of tests or docs keeps it) and the
+    package version."""
+    rev = subprocess.run(["git", "-C", str(REPO), "log", "-1", "--format=%h", "HEAD", "--", "package", "tools"],
+                         capture_output=True, text=True).stdout.strip()
+    version = json.loads((REPO / "package" / "manifest.json").read_text()).get("version", "")
+    if isinstance(version, list):
+        version = ".".join(str(x) for x in version)
+    return rev, version
+
+
+def wait_for_instance(key):
+    """Another process (the other repository's matrix, a run by hand) may
+    have the instance: wait up to EMU_INSTANCE_WAIT seconds (default 1800)
+    instead of recording an infrastructure error. False if it stayed busy."""
+    lock = EINK / "machines" / key.replace(".", "_") / ".test-lock"
+    deadline = time.time() + int(os.environ.get("EMU_INSTANCE_WAIT", "1800"))
+    while lock.exists():
+        with lock.open("a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(f, fcntl.LOCK_UN)
+                return True
+            except OSError:
+                pass
+        if time.time() > deadline:
+            return False
+        time.sleep(30)
+    return True
+
+
 def mem_available_mb():
     for line in Path("/proc/meminfo").read_text().splitlines():
         if line.startswith("MemAvailable:"):
@@ -528,12 +560,18 @@ def run_row(row, state, keep, lock_note):
     if row["jailbreak"] in ("jbsh221", "jbsh260") and not wait_for_memory(row["model"]):
         # Not recorded: the host was busy, the row stays queued.
         return {"key": key, "status": "BUSY", "scenarios": "not enough free memory on the host"}
+    if row["jailbreak"] in ("jbsh221", "jbsh260") and not wait_for_instance(key):
+        return {"key": key, "status": "BUSY", "scenarios": "another run uses the instance"}
+    if shutil.disk_usage(CACHE).free < MIN_FREE_BYTES:
+        return {"key": key, "status": "BUSY", "scenarios": f"less than {MIN_FREE_BYTES >> 30} GiB free in the cache"}
     t0 = time.time()
     stamp = time.strftime("%Y%m%d-%H%M%S")
     log = CACHE / "logs" / REPO_NAME / f"matrix-{stamp}-{key}"
     log.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, KINDLE_EMU_CACHE=str(CACHE))
-    res = {"key": key, "package": state, "log": str(log), "date": time.strftime("%Y-%m-%d %H:%M")}
+    commit, version = head_commit()
+    res = {"key": key, "package": state, "log": str(log), "date": time.strftime("%Y-%m-%d %H:%M"),
+           "commit": commit, "version": version}
     if row["jailbreak"] not in ("jbsh221", "jbsh260"):
         res.update(status="SKIP", scenarios=f"no jailbreak in the emulator ({row['jailbreak']}; {row['note']})",
                    seconds=0, reason=f"firmware.tsv says {row['jailbreak']}")

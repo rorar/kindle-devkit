@@ -23,7 +23,9 @@ Verdicts (field "class"):
 
 known-quirks.tsv, tab-separated: id, class, where, when, pattern, note.
   class    UNSUPPORTED, INFRA, SOURCE (where = setup or infra), or
-           EMULATOR, PACKAGE-KNOWN (where = a scenario name, * and ? allowed)
+           EMULATOR, FIRMWARE, PACKAGE-KNOWN (where = a scenario name, * and
+           ? allowed). FIRMWARE: Amazon's firmware behaves so, also on a
+           device; the check cannot pass there, the package is not at fault.
   where    setup: pattern is searched in the setup logs and the serial log
            infra: pattern is searched in the INFRA lines of summary.txt
            else:  pattern is searched in the text of a failed check
@@ -44,7 +46,7 @@ HERE = Path(__file__).resolve().parent
 QUIRKS_TSV = HERE / "known-quirks.tsv"
 QUIRK_COLS = ["id", "class", "where", "when", "pattern", "note"]
 SETUP_CLASSES = {"UNSUPPORTED", "INFRA", "SOURCE", "EMULATOR"}
-CHECK_CLASSES = {"EMULATOR", "PACKAGE-KNOWN", "UNSUPPORTED"}
+CHECK_CLASSES = {"EMULATOR", "FIRMWARE", "PACKAGE-KNOWN", "UNSUPPORTED"}
 TAIL_LINES = 60
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -215,7 +217,7 @@ def classify(logdir, key, repo="", quirks=None):
                 # A listed failure that passes where its line applies: the
                 # line is stale. (UNSUPPORTED lines describe the guest, not
                 # a failure that can be fixed here.)
-                if q and q["class"] in ("EMULATOR", "PACKAGE-KNOWN"):
+                if q and q["class"] in ("EMULATOR", "FIRMWARE", "PACKAGE-KNOWN"):
                     res["fixed"].append({"scenario": scen, "check": text, "quirk": q["id"]})
                 continue
             entry = {"scenario": scen, "check": text, "quirk": q["id"] if q else "", "class": q["class"] if q else "PACKAGE"}

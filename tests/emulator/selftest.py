@@ -142,6 +142,21 @@ class Classify(unittest.TestCase):
         self.assertEqual(self.c(old)["class"], "KNOWN")
         self.assertEqual(self.c(new)["class"], "PACKAGE")
 
+    def test_root_rw_after_boot_is_firmware(self):
+        # PW5 5.14.1.1: mntroot greps "ro" in "rw,...,errors=remount-ro",
+        # so / stays rw from the boot on; the package did not open it.
+        summary = [f"{KEY} ts_install FAIL 9s (1 failed checks)", f"{KEY} ts_uninstall FAIL 9s (1 failed checks)"]
+        checks = {"ts_install": [(False, "root file system still read-only")],
+                  "ts_uninstall": [(False, "root file system read-only")]}
+        rw = make_row(TMP.name, summary, checks, facts="root_boot=rw\nmntroot_test=grep-ro\n")
+        v = self.c(rw)
+        self.assertEqual((v["class"], v["quirks"]), ("KNOWN", ["mntroot-grep-ro"]))
+        # / was ro after boot: the same failure is the package's.
+        ro = make_row(TMP.name, summary, checks, facts="root_boot=ro\nmntroot_test=grep-ro\n")
+        self.assertEqual(self.c(ro)["class"], "PACKAGE")
+        # A result from before the fact existed stays PACKAGE.
+        self.assertEqual(self.c(make_row(TMP.name, summary, checks))["class"], "PACKAGE")
+
     def test_stale_quirk_is_reported(self):
         d = make_row(TMP.name, [f"{KEY} kpkg PASS 5s"], {"kpkg": [(True, "kpkg from tools/build.sh installs with KPM 0.2.2")]})
         v = self.c(d)

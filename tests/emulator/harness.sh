@@ -210,6 +210,14 @@ run_machine() {
 echo "config_tun=$(zcat /proc/config.gz 2>/dev/null | grep -E "^CONFIG_TUN=|CONFIG_TUN is not set")"
 echo "dev_net_tun=$(ls -l /dev/net/tun 2>&1)"
 echo "busybox=$(busybox 2>&1 | head -1)"'
+        # The state of / after boot, before any scenario: the checks "root
+        # file system read-only" mean something only if it was ro here.
+        # mntroot_test: how the firmware's mntroot reads that state (old
+        # firmware greps "ro" anywhere in the options, see known-quirks.tsv).
+        vm_ssh 'sh -s' <<'FACTS'
+awk '$2 == "/" { o = $4 } END { split(o, a, ","); print "root_boot=" a[1]; print "root_opts=" o }' /proc/mounts
+if grep -q "grep 'ro'" /usr/sbin/mntroot 2>/dev/null; then echo mntroot_test=grep-ro; else echo mntroot_test=first-field; fi
+FACTS
     } >"$FACTS" 2>/dev/null
     for s in "$@"; do
         if ! vm_alive; then
