@@ -14,6 +14,8 @@
 # that do not compile with current kernel headers and glibc (tc; for
 # 1.28.3 the applets that call stime()). The tests use busybox only as
 # "busybox sh" (ash), which keeps its code as in the Kindle's build.
+# Password hashing uses busybox's own crypt (USE_BB_CRYPT, the default),
+# so the build does not link libcrypt: Arch ships no static libcrypt.a.
 
 set -eu
 
@@ -42,8 +44,9 @@ for o in $off; do
     sed -i "s/^CONFIG_$o=y\$/# CONFIG_$o is not set/" .config
 done
 sed -i 's/^# CONFIG_STATIC is not set$/CONFIG_STATIC=y/' .config
+grep -q '^CONFIG_USE_BB_CRYPT=y$' .config || { echo "build-busybox: CONFIG_USE_BB_CRYPT is off" >&2; exit 1; }
 yes "" | make -s oldconfig >/dev/null 2>&1 || true
-make -s -j"$(nproc 2>/dev/null || echo 2)" busybox >"$WORK/build.log" 2>&1 || {
+make -s -j"$(nproc 2>/dev/null || echo 2)" CRYPT_AVAILABLE=n busybox >"$WORK/build.log" 2>&1 || {
     tail -n 40 "$WORK/build.log" >&2; echo "build-busybox: build of $VERSION failed" >&2; exit 1; }
 
 mkdir -p "$DEST"
