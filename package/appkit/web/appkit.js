@@ -432,6 +432,7 @@ var AK = (function () {
         var keep = !hasClass(ov, "hidden") && ov.getAttribute("data-title") === title;
         onAction = handler;
         ov.innerHTML = '<div class="dialog">' + html + "</div>";
+        linkSeen = {};
         ov.setAttribute("data-title", title);
         if (!keep && ov.scrollTop) { ov.scrollTop = 0; }
         show(ov, true);
@@ -724,16 +725,53 @@ var AK = (function () {
         return html;
     }
 
+    // linkText(text, links) is the HTML of a text with links in it, for the
+    // words of a notice ("[MIT license](license)"): each "[words](name)"
+    // becomes a link button with these words for the address links[name]
+    // (links: {name: url}); the rest of the text is escaped. A name that
+    // links lacks leaves the plain words. Ids ak-link-NAME, and
+    // ak-link-NAME-2 ... when a name comes again before the next dialog().
+    // The words are one button: keep them short. linkAction handles taps.
+    var linkSeen = {};
+    function linkText(text, links) {
+        var re = /\[([^\]]+)\]\(([a-z0-9_-]+)\)/g, html = "", last = 0, m, n, id;
+        text = String(text);
+        while ((m = re.exec(text)) !== null) {
+            html += esc(text.substring(last, m.index));
+            last = re.lastIndex;
+            if (!links || !links.hasOwnProperty(m[2])) { html += esc(m[1]); continue; }
+            n = linkSeen[m[2]] = (linkSeen[m[2]] || 0) + 1;
+            id = "ak-link-" + m[2] + (n > 1 ? "-" + n : "");
+            html += '<button type="button" class="ilink" data-a="ak-link:' + esc(m[2]) + '" id="' + esc(id) + '">' +
+                esc(m[1]) + "</button>";
+        }
+        return html + esc(text.substring(last));
+    }
+
+    // repoFile(repo, path) is the address of a file of a GitHub repository
+    // on its branch main; repoLinks(repo) the files every app names in its
+    // info dialog, for linkText: license (LICENSE), notice (NOTICE.md),
+    // third (THIRD_PARTY.md), changes (CHANGELOG.md).
+    function repoFile(repo, path) { return repo + "/blob/main/" + path; }
+    function repoLinks(repo) {
+        return { license: repoFile(repo, "LICENSE"), notice: repoFile(repo, "NOTICE.md"),
+                 third: repoFile(repo, "THIRD_PARTY.md"), changes: repoFile(repo, "CHANGELOG.md") };
+    }
+
     // linkAction(a, links, back) handles the action a of a dialog with
-    // linkButtons(links): it asks first (the browser needs Wi-Fi and leaves
-    // the app), then opens the address; Cancel and Open both call back(),
-    // which draws the dialog the links were in again. Returns true if a
-    // was a link. Ids ak-link-ok, ak-link-cancel.
+    // linkButtons(links) (links a list) or linkText(text, links) (links
+    // {name: url}): it asks first (the browser needs Wi-Fi and leaves the
+    // app), then opens the address; Cancel and Open both call back(), which
+    // draws the dialog the links were in again. Returns true if a was a
+    // link of links, else false (so a dialog with both kinds asks one,
+    // then the other). Ids ak-link-ok, ak-link-cancel.
     function linkAction(a, links, back) {
-        var l;
-        if (!a || a.indexOf("ak-link:") !== 0) { return false; }
-        l = links[parseInt(a.substring(8), 10)];
-        if (!l) { return true; }
+        var l, key;
+        if (!a || a.indexOf("ak-link:") !== 0 || !links) { return false; }
+        key = a.substring(8);
+        if (!links.hasOwnProperty(key)) { return false; }
+        l = links[key];
+        l = { url: typeof l === "string" ? l : l.url };
         dialog('<div class="dtitle">' + esc(kt("linkTitle")) + "</div>" +
                '<div class="dline fpath">' + esc(l.url) + "</div>" +
                '<div class="dhint">' + esc(kt("linkHint")) + "</div>" +
@@ -965,7 +1003,8 @@ var AK = (function () {
         dialog: dialog, closeDialog: closeDialog, dialogOpen: dialogOpen, button: button,
         buttonPair: buttonPair, langDialog: langDialog, langButton: langButton,
         quickDialog: quickDialog, folderPicker: folderPicker, folderNameError: folderNameError, NAME_MAX: NAME_MAX,
-        openUrl: openUrl, linkButtons: linkButtons, linkAction: linkAction,
+        openUrl: openUrl, linkButtons: linkButtons, linkText: linkText, linkAction: linkAction,
+        repoFile: repoFile, repoLinks: repoLinks,
         schedule: schedule, press: press,
         loading: loading, online: online, offline: offline, isLoading: isLoading,
         TAP_SLOP: TAP_SLOP

@@ -497,6 +497,61 @@ function busy(p) { return /(^| )ak-busy( |$)/.test(p.body.className) && !/hidden
     check("links: outside the Kindle openUrl says no", page().AK.openUrl("https://x") === false);
 }());
 
+// Links in a text (AK.linkText): the words of a notice open a file of the
+// repository, with the same question as the link buttons.
+(function () {
+    var R = "https://github.com/rorar/kindle-devkit", p = page({ kindle: true }), backs = 0, other = 0, ov, ev;
+    var list = [{ label: "Code", url: R }], files = p.AK.repoLinks(R);
+    function draw() {
+        backs++;
+        p.AK.dialog('<div class="dtitle">Info</div><div class="dtext">' +
+            p.AK.linkText("x 1.0 · [MIT license](license) · <b> & [Changes](changes) · [gone](nope)", files) + "</div>" +
+            '<div class="dtext">' + p.AK.linkText("[Third-party parts](third): [NOTICE.md](notice), [THIRD_PARTY.md](third)", files) +
+            "</div>" + p.AK.linkButtons(list),
+            function (a) { if (!p.AK.linkAction(a, list, draw) && !p.AK.linkAction(a, files, draw)) { other++; } });
+    }
+    check("links in text: repoLinks names LICENSE, NOTICE.md, THIRD_PARTY.md and CHANGELOG.md on main",
+          files.license === R + "/blob/main/LICENSE" && files.notice === R + "/blob/main/NOTICE.md" &&
+          files.third === R + "/blob/main/THIRD_PARTY.md" && files.changes === R + "/blob/main/CHANGELOG.md" &&
+          p.AK.repoFile(R, "README.md") === R + "/blob/main/README.md");
+    draw();
+    ov = p.ids["ak-overlay"].innerHTML;
+    check("links in text: the words are an inline link button, the rest is escaped text",
+          /x 1\.0 · <button type="button" class="ilink" data-a="ak-link:license" id="ak-link-license">MIT license<\/button> · &lt;b&gt; &amp; /.test(ov) &&
+          p.ids["ak-link-changes"] && p.ids["ak-link-notice"] && !/\[|\]\(/.test(ov));
+    check("links in text: a name without address stays plain text", /· gone</.test(ov) && !/ak-link:nope/.test(ov));
+    check("links in text: a name that comes again gets its own id", p.ids["ak-link-third"] && p.ids["ak-link-third-2"] &&
+          !p.ids["ak-link-third-3"]);
+    check("links in text: never disabled", !/disabled/.test(ov));
+    ev = p.mouse("mousedown", p.ids["ak-link-license"], 100, 500);
+    check("links in text: mousedown takes no focus and marks the words", ev.prevented && /pressed/.test(p.ids["ak-link-license"].className));
+    p.mouse("mousemove", p.ids["ak-link-license"], 100, 460);
+    p.mouse("mouseup", p.ids["ak-link-license"], 100, 460);
+    p.advance(300);
+    check("links in text: a swipe that starts on the words opens nothing", !p.ids["ak-link-ok"] && backs === 1 && other === 0);
+    p.mouse("mousedown", p.ids["ak-link-license"], 100, 500);
+    p.mouse("mouseup", p.ids["ak-link-license"], 120, 520);
+    p.advance(300);
+    check("links in text: a tap (less than 30 px) asks first and opens nothing yet",
+          p.ids["ak-link-ok"] && p.starts.length === 0 && /blob\/main\/LICENSE</.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-link-cancel");
+    check("links in text: Cancel goes back, the ids are the same again", backs === 2 && p.starts.length === 0 &&
+          p.ids["ak-link-third-2"] && !/ak-link-third-3/.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-link-changes");
+    p.tap("ak-link-ok");
+    check("links in text: Open starts the browser with CHANGELOG.md", p.starts.length === 1 &&
+          p.starts[0] === "app://com.lab126.browser?view=" + R + "/blob/main/CHANGELOG.md" && backs === 3);
+    p.tap("ak-link-third-2");
+    p.tap("ak-link-ok");
+    check("links in text: the second THIRD_PARTY.md opens the same file", p.starts[1] === "app://com.lab126.browser?view=" + R + "/blob/main/THIRD_PARTY.md");
+    p.tap("ak-link-0");
+    p.tap("ak-link-ok");
+    check("links in text: the link buttons of the same dialog still work", p.starts[2] === "app://com.lab126.browser?view=" + R && other === 0);
+    check("links in text: linkAction says false for another action or an unknown name",
+          p.AK.linkAction("close", files, draw) === false && p.AK.linkAction("ak-link:nope", files, draw) === false &&
+          p.AK.linkAction("ak-link:license", list, draw) === false && p.AK.linkAction("ak-link:5", list, draw) === false);
+}());
+
 // ------------------------------------------------------------ hex
 
 (function () {
@@ -1033,6 +1088,58 @@ if (process.argv[3]) {
         last().answer(0, null);
         p.loadScript(p.scripts.length - 1, { port: 45111, token: "def" });
         check("app: a new session after reopening reloads the page once", p.reloads.length === 1);
+    }());
+
+    // The info dialog with the real texts (finger test 2026-12-13): the
+    // words of the license and notice lines open LICENSE, NOTICE.md,
+    // THIRD_PARTY.md and CHANGELOG.md on GitHub, after the question.
+    (function () {
+        var path = require("path"), appJs = fs.readFileSync(process.argv[3], "utf8"), html = fs.readFileSync(process.argv[4], "utf8");
+        var R = "https://github.com/rorar/kindle-devkit/blob/main/";
+        function texts() {
+            var all = {};
+            ["en", "de"].forEach(function (c) {
+                all[c] = {};
+                [path.join(path.dirname(process.argv[2]), "..", "i18n", c + ".txt"),
+                 path.join(path.dirname(process.argv[3]), "..", "..", "i18n", c + ".txt")].forEach(function (f) {
+                    fs.readFileSync(f, "utf8").split("\n").forEach(function (l) {
+                        var i = l.indexOf("=");
+                        if (l.charAt(0) !== "#" && i > 0) { all[c][l.substring(0, i)] = l.substring(i + 1); }
+                    });
+                });
+            });
+            return all;
+        }
+        function open(lang) {
+            var p = page({ kindle: true, i18n: texts(), session: { port: 45000, token: "abc" }, app: { js: appJs, html: html } });
+            p.requests[p.requests.length - 1].answer(200, { ok: true, "package": "0.6.1", lang: lang, awake: false, battery: 65,
+                                                            charging: false, quick_actions: "" });
+            p.tap("b-info");
+            return p;
+        }
+        function text(p, id) { return p.ids[id] && p.ids["ak-overlay"].innerHTML.split('id="' + id + '">')[1].split("<")[0]; }
+        var p = open("en"), q, ov = p.ids["ak-overlay"].innerHTML;
+        check("app: the info dialog links the words MIT license, Changes, Third-party parts, NOTICE.md and THIRD_PARTY.md",
+              text(p, "ak-link-license") === "MIT license" && text(p, "ak-link-changes") === "Changes" &&
+              text(p, "ak-link-third") === "Third-party parts" && text(p, "ak-link-notice") === "NOTICE.md" &&
+              text(p, "ak-link-third-2") === "THIRD_PARTY.md" && /kindle-devkit 0\.6\.1 · /.test(ov));
+        check("app: no link marker is left in the info dialog", !/\]\(|\[[A-Z]/.test(ov));
+        p.tap("ak-link-license");
+        check("app: the license link asks before it opens the browser", p.ids["ak-link-ok"] && p.starts.length === 0 &&
+              new RegExp(">" + R.replace(/\./g, "\\.") + "LICENSE<").test(p.ids["ak-overlay"].innerHTML));
+        p.tap("ak-link-cancel");
+        check("app: Cancel returns to the info dialog with its links", p.ids["d-reload"] && p.ids["ak-link-license"] && p.starts.length === 0);
+        [["ak-link-license", "LICENSE"], ["ak-link-notice", "NOTICE.md"], ["ak-link-third", "THIRD_PARTY.md"],
+         ["ak-link-third-2", "THIRD_PARTY.md"], ["ak-link-changes", "CHANGELOG.md"], ["ak-link-0", ""]].forEach(function (l, i) {
+            p.tap(l[0]);
+            p.tap("ak-link-ok");
+            check("app: Open on " + l[0] + " starts the browser with " + (l[1] || "the repository"),
+                  p.starts[i] === "app://com.lab126.browser?view=" + (l[1] ? R + l[1] : R.replace(/\/blob\/main\/$/, "")) && p.ids["d-reload"]);
+        });
+        q = open("de");
+        check("app: in German the words are Änderungen and MIT-Lizenz, Teile Dritter",
+              text(q, "ak-link-changes") === "Änderungen" && text(q, "ak-link-license") === "MIT-Lizenz" &&
+              text(q, "ak-link-third") === "Teile Dritter" && text(q, "ak-link-notice") === "NOTICE.md");
     }());
 }
 

@@ -410,11 +410,13 @@
 
     // links() for the info dialog: the repository and the guide in the
     // language in use, on GitHub (opened in the Kindle's browser; no copy
-    // of the documents in the package).
-    var REPO = "https://github.com/rorar/kindle-devkit";
+    // of the documents in the package). FILES: the license, the notices,
+    // the third-party list and the changes, linked in the words of the
+    // texts infoLicense and infoThirdParty (AK.linkText).
+    var REPO = "https://github.com/rorar/kindle-devkit", FILES = AK.repoLinks(REPO);
     function links() {
         return [{ label: t("linkRepo"), url: REPO },
-                { label: t("linkReadme"), url: REPO + "/blob/main/" + (AK.lang() === "de" ? "README.md" : "README.en.md") }];
+                { label: t("linkReadme"), url: AK.repoFile(REPO, AK.lang() === "de" ? "README.md" : "README.en.md") }];
     }
 
     // About: unofficial tool, trademarks, license, version; Reload; links.
@@ -422,8 +424,8 @@
         var html = '<div class="dtitle">' + esc(t("infoTitle")) + "</div>" +
             '<div class="dtext">' + esc(t("infoUnofficial")) + "</div>" +
             '<div class="dtext">' + esc(t("infoTrademarks")) + "</div>" +
-            '<div class="dtext">' + esc(t("infoLicense", status ? status.package : "")) + "</div>" +
-            '<div class="dtext">' + esc(t("infoThirdParty")) + "</div>" +
+            '<div class="dtext">' + AK.linkText(t("infoLicense", status ? status.package : ""), FILES) + "</div>" +
+            '<div class="dtext">' + AK.linkText(t("infoThirdParty"), FILES) + "</div>" +
             '<div class="dtext">' + esc(t("reloadHelp")) + "</div>" +
             AK.button("reload", esc(AK.kt("reload")), "next", "d-reload") +
             '<div class="dtext">' + esc(t("linksHint")) + "</div>" +
@@ -432,7 +434,7 @@
         // Reload loads the page again without closing the app (app kit 2.1).
         AK.dialog(html, function (a) {
             if (a === "reload") { AK.reload(); return; }
-            if (AK.linkAction(a, links(), openInfo)) { return; }
+            if (AK.linkAction(a, links(), openInfo) || AK.linkAction(a, FILES, openInfo)) { return; }
             AK.closeDialog();
         });
     }

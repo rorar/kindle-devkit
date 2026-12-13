@@ -3,12 +3,13 @@
 #
 #   1. Every language file has _name and _flag, and the flag image exists.
 #   2. Every key of en.txt exists in every other language file, with the
-#      same placeholders {1}, {2} ...; no file has keys that en.txt lacks.
+#      same placeholders {1}, {2} ... and the same links [words](name)
+#      (AK.linkText); no file has keys that en.txt lacks.
 #   3. Every key used in the scripts (msg KEY) and in app.js (t("KEY"))
 #      exists in en.txt.
 #   4. The kit texts in package/appkit/i18n: keys kit.* only, every key of
 #      the kit's en.txt in every kit language file with the same
-#      placeholders, a kit file for every language of the app, and every
+#      placeholders and links, a kit file for every language of the app, and every
 #      key used in appkit.js (kt("KEY")) in the kit's en.txt.
 # A missing translation is an error, so a new language is complete or
 # visibly incomplete.
@@ -22,6 +23,8 @@ fail() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
 keys() { sed -n 's/^\([A-Za-z0-9_.-]*\)=.*/\1/p' "$1" | sort; }
 text() { sed -n "s/^$2=//p" "$1" | head -n 1; }
 holders() { printf '%s' "$1" | grep -o '{[0-9]}' | sort | tr -d '\n'; }
+# linknames TEXT: the names of the links "[words](name)", sorted.
+linknames() { printf '%s' "$1" | grep -o '\]([a-z0-9_-]*)' | sort | tr -d '\n'; }
 
 [ -f "$DIR/en.txt" ] || fail "en.txt missing"
 for f in "$DIR"/*.txt; do
@@ -41,6 +44,8 @@ for f in "$DIR"/*.txt; do
             fail "$c: key $k missing"
         elif [ "$(holders "$t")" != "$(holders "$(text "$DIR/en.txt" "$k")")" ]; then
             fail "$c: key $k has other placeholders than en"
+        elif [ "$(linknames "$t")" != "$(linknames "$(text "$DIR/en.txt" "$k")")" ]; then
+            fail "$c: key $k has other links than en"
         fi
     done
     for k in $(keys "$f"); do
@@ -79,6 +84,8 @@ for f in "$KIT"/*.txt; do
             fail "$c: key $k missing"
         elif [ "$(holders "$t")" != "$(holders "$(text "$KIT/en.txt" "$k")")" ]; then
             fail "$c: key $k has other placeholders than en"
+        elif [ "$(linknames "$t")" != "$(linknames "$(text "$KIT/en.txt" "$k")")" ]; then
+            fail "$c: key $k has other links than en"
         fi
     done
 done
