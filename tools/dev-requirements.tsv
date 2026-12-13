@@ -1,0 +1,57 @@
+# tools/dev-requirements.tsv - the tools of the development checks of
+# kindle-tailscale and kindle-devkit. The same file is in both repositories
+# (tools/sync-devtools.sh). tools/dev-check.sh reads it; tools/dev/Containerfile
+# installs every tool at the version of the column pinned.
+#
+# Columns (tab-separated):
+#   tool     name in the output of dev-check.sh
+#   min      lowest version that works, - = any
+#   pinned   the version of tools/dev/Containerfile (ARG <TOOL>_VERSION), - = the Ubuntu package
+#   need     required: dev-check.sh exits 1 without it; optional: tests are skipped
+#   profile  the check-all.sh profile that uses it: fast, full (also fast), emu, other (not run by check-all)
+#   repos    both, kindle-tailscale or kindle-devkit
+#   probe    shell command: exits 0 if the tool is there and prints its version
+#   used_by  what is skipped (or fails) without it
+#   arch     Arch Linux package
+#   debian   Debian/Ubuntu package
+#tool	min	pinned	need	profile	repos	probe	used_by	arch	debian
+sh	-	-	required	full	both	-	tests/run.sh, tools/*.sh (POSIX sh; dash, bash or busybox ash)	bash	dash
+coreutils	8.30	-	required	full	both	date --version 2>&1 | grep -q GNU && date --version	tests/run.sh: date -d @N, env -u, timeout, sha256sum, base64, od, mktemp	coreutils	coreutils
+grep	-	-	required	full	both	grep --version 2>&1 || command -v grep	all scripts	grep	grep
+sed	-	-	required	full	both	sed --version 2>&1 || command -v sed	all scripts	sed	sed
+awk	-	-	required	full	both	command -v awk	all scripts (gawk, mawk or busybox awk)	gawk	mawk
+find	-	-	required	full	both	find --version 2>&1 || command -v find	tests/run.sh, tools/build.sh	findutils	findutils
+cmp	-	-	required	full	both	cmp --version 2>&1 || command -v cmp	tests/run.sh	diffutils	diffutils
+ps	-	-	required	full	both	ps -eo pid,args >/dev/null 2>&1 && (ps --version 2>&1 || echo found)	tests/run.sh: processes of the suite (ps -eo)	procps-ng	procps
+setsid	-	-	required	full	both	setsid --version 2>&1 || command -v setsid	tests/run.sh: detached starts	util-linux	util-linux
+tar	1.30	-	required	full	both	tar --version 2>&1 | grep -q GNU && tar --version	tools/build.sh (GNU tar: --owner, --numeric-owner); tests/run.sh: package archive	tar	tar
+gzip	-	-	required	full	both	gzip --version 2>&1	tools/build.sh, tests/run.sh	gzip	gzip
+git	2.25	-	required	fast	both	git --version	tools/sync-appkit.sh, tools/sync-devtools.sh (git archive)	git	git
+python3	3.10	-	required	full	both	python3 --version 2>&1	tools/build.sh (manifest), tests/run.sh: JSON checks, kimage.py, ko-variant.py; tests/emulator/selftest.py	python	python3
+shellcheck	0.10	0.12.0	required	fast	both	shellcheck --version	check-all: shell lint	shellcheck	- (Containerfile: GitHub release; Ubuntu 24.04 has 0.9)
+bash	4.4	-	optional	full	both	bash --version	kindle-devkit tests/run.sh: power: kdev on the computer; kindle-tailscale tests/run.sh: TUN module and DNS: make-index.sh, build-tun.sh; host/kdev, tests/emulator/*.sh	bash	bash
+node	18	22.24.0	optional	full	both	node --version	tests/run.sh: app page (tests/kit-web.js, tests/app-web.js), i18n.js and app.js parse, New folder and Rename of the page	nodejs-lts-jod	- (Containerfile: nodejs.org; Ubuntu 24.04 has 18.19)
+luajit	2.1	-	optional	full	kindle-tailscale	luajit -v	tests/run.sh: KOReader proxy	luajit	luajit
+busybox-1.28.3	1.28.3	1.28.3	optional	full	both	bb=$(kindle_busybox 1.28.3) && "$bb" 2>&1 | head -n 1	check-all: tests/run.sh with BUSYBOX=busybox 1.28.3 (ash of firmware 5.11 to 5.15)	- (sh tools/dev/build-busybox.sh 1.28.3 ~/.local/opt/busybox-1.28.3)	- (Containerfile builds it)
+busybox-1.34.1	1.34.1	1.34.1	optional	full	both	bb=$(kindle_busybox 1.34.1) && "$bb" 2>&1 | head -n 1	check-all: tests/run.sh with BUSYBOX=busybox 1.34.1 (ash of firmware 5.16 to 5.19)	- (sh tools/dev/build-busybox.sh 1.34.1 ~/.local/opt/busybox-1.34.1)	- (Containerfile builds it)
+pillow	9.0	13.0.0	optional	full	both	python3 -I -c 'import PIL; print(PIL.__version__)' 2>&1	tests/run.sh: library tiles and app icon, tools/make-icon.py; the byte compare of the icons needs Pillow 13 (Ubuntu's 10.2 places text at a fractional x differently: the tile "always" of kindle-devkit FAILS)	python-pillow	- (Containerfile: the PyPI wheel; Ubuntu 24.04 has python3-pil 10.2)
+rsvg-convert	2.50	-	optional	full	both	rsvg-convert --version	tests/run.sh: icons made from tools/icons/ (tools/icons.sh)	librsvg	librsvg2-bin
+dejavu-serif-bold	-	-	optional	full	both	fc-match -f '%{file}' 'DejaVu Serif:bold' 2>/dev/null | grep DejaVuSerif-Bold	tests/run.sh: icons made from tools/icons/ (the name on the tiles; fc-match finds it)	ttf-dejavu fontconfig	fonts-dejavu-core fontconfig
+zlib-ng-compat	-	2.3.3	optional	full	both	python3 -I -c 'import zlib, hashlib; d = b"".join(bytes([(i * i + j) % 251 if (i // 7) % 3 else 255 for j in range(97)]) for i in range(900)); h = hashlib.sha256(zlib.compress(d, 9)).hexdigest()[:16]; print(zlib.ZLIB_RUNTIME_VERSION.replace(".", "-"), h); exit(h != "88ff921f0025549e")'	tests/run.sh: the icons made from tools/icons/ are compared byte for byte; the committed PNGs were compressed by zlib-ng-compat 2.3.3 (the probe compresses a sample and compares the hash). Other zlib versions give the same pixels in other bytes: the check FAILS, it is not skipped	zlib-ng-compat	- (Containerfile builds it)
+dejavu-arch-build	-	2.37+18+g9b5d1b2f-8	optional	full	both	for d in /usr/share/fonts/TTF /usr/share/fonts/truetype/dejavu /usr/share/fonts/dejavu /usr/share/fonts/dejavu-serif-fonts; do [ -f "$d/DejaVuSerif-Bold.ttf" ] && { sha256sum "$d/DejaVuSerif-Bold.ttf" | cut -c1-16; break; }; done | grep -x 8061b471398f4903	tests/run.sh: the icons made from tools/icons/ are compared byte for byte; tools/make-icon.py draws the names with the first DejaVuSerif-Bold.ttf it finds, and the committed tiles were drawn with the one of Arch's ttf-dejavu 2.37+18+g9b5d1b2f (Debian's 2.37 has other outlines for some letters): with another font file the check FAILS, it is not skipped	ttf-dejavu	- (Containerfile takes the font of the Arch package)
+lzop	1.03	-	optional	full	kindle-tailscale	lzop --version 2>&1 | sed -n 's/^lzop \([0-9.]*\).*/\1/p' | grep .	tests/run.sh: TUN module and DNS: report-from-firmware.sh	lzop	lzop
+e2fsprogs	1.43	-	optional	full	kindle-tailscale	mke2fs -V 2>&1 | head -n 1 && command -v debugfs >/dev/null	tests/run.sh: TUN module and DNS: report-from-firmware.sh (mke2fs -d, debugfs)	e2fsprogs	e2fsprogs
+ruff	0.15	0.17.7	optional	fast	both	dev_ruff --version	check-all: Python lint (ruff on PATH, else uvx ruff@PINNED)	ruff	- (Containerfile: GitHub release)
+actionlint	1.7	1.7.12	optional	fast	both	dev_actionlint --version 2>&1 | head -n 1	check-all: lint of .github/workflows/ (actionlint on PATH, else uvx actionlint-py)	actionlint	- (Containerfile: GitHub release)
+curl	-	-	optional	other	both	curl --version	tools/dev/build-busybox.sh, tests/emulator/setup.sh, tools/kmod/	curl	curl
+podman	-	-	optional	other	both	podman --version 2>&1 || docker --version	tools/dev/Containerfile (podman or docker), tools/kmod/build-tun.sh	podman	podman
+ssh	-	-	optional	other	kindle-devkit	ssh -V 2>&1	host/kdev (connects to the Kindle)	openssh	openssh-client
+cc	-	-	optional	emu	both	cc --version 2>&1 | head -n 1	tests/emulator/setup.sh: QEMU and KindleTool build	base-devel	build-essential
+ninja	-	-	optional	emu	both	ninja --version	tests/emulator/setup.sh: QEMU build	ninja	ninja-build
+pkg-config	-	-	optional	emu	both	pkg-config --version	tests/emulator/setup.sh: QEMU build	pkgconf	pkg-config
+qemu-build-libs	-	-	optional	emu	both	pkg-config --modversion glib-2.0 pixman-1 slirp 2>&1 | tr '\n' ' ' && pkg-config --exists glib-2.0 pixman-1 slirp	tests/emulator/setup.sh: QEMU build (GLib, Pixman, slirp headers)	glib2 pixman libslirp	libglib2.0-dev libpixman-1-dev libslirp-dev zlib1g-dev flex bison
+kindletool-libs	-	-	optional	emu	both	command -v kindletool || pkg-config --exists libarchive nettle && pkg-config --modversion libarchive	tests/emulator/setup.sh: KindleTool build (or kindletool on PATH)	libarchive nettle	libarchive-dev nettle-dev
+ssh-keygen	-	-	optional	emu	both	command -v ssh-keygen && command -v ssh	tests/emulator/: SSH into the emulated Kindle	openssh	openssh-client
+e2fsck	-	-	optional	emu	both	e2fsck -V 2>&1 | head -n 1	tests/emulator/setup.sh: disk images	e2fsprogs	e2fsprogs
+flock	-	-	optional	emu	both	flock --version	tests/emulator/: locks of the cache	util-linux	util-linux
+ss	-	-	optional	emu	both	ss --version 2>&1	tests/emulator/vm.sh: free ports	iproute2	iproute2

@@ -271,7 +271,32 @@ shellcheck host/kdev tools/build.sh tools/icons.sh
 shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/scriptlets/*.sh tests/*.sh
 ```
 
-`tests/run.sh` prüft die JavaScript-Dateien mit `node`, wenn es installiert ist, und ruft dann auch `tests/kit-web.js` auf.
+`tests/run.sh` prüft die JavaScript-Dateien mit `node`, wenn es installiert ist, und ruft dann auch `tests/kit-web.js` auf. Jeder Testblock, der nicht laufen kann, schreibt `skip - GRUPPE: needs WERKZEUG`; die letzte Zeile zählt sie („693 passed, 0 failed, 0 skipped“).
+
+### Alle Prüfungen in einem Lauf
+
+```sh
+sh tools/dev-check.sh            # welche Werkzeuge da sind, welche Tests ohne die anderen entfallen
+sh tools/check-all.sh --fast     # statische Prüfungen: shellcheck, ruff, actionlint, Texte, gemeinsame Dateien, etwa 15 s
+sh tools/check-all.sh            # --full: auch tests/run.sh mit busybox 1.28.3 und 1.34.1, etwa 6 min
+sh tools/check-all.sh --strict   # ein übersprungener Test zählt als Fehler (CI)
+```
+
+`tools/dev-requirements.tsv` nennt jedes Werkzeug mit der niedrigsten Version, der Version im Entwicklungs-Container, was ohne es übersprungen wird, und den Paketen für Arch und Debian. `tools/dev-check.sh` endet mit 1, wenn ein Pflicht-Werkzeug fehlt. `tools/check-all.sh` endet mit jedem Schritt, seiner Zeit und dem Grund jedes Überspringens; `--emu` nimmt `tests/emulator/run.sh` dazu (nicht in der CI: zu schwer; der nächtliche Timer aus `tests/emulator/ci/` führt es aus).
+
+Kindles mit Firmware 5.11 bis 5.15 haben busybox 1.28.3, Firmware 5.16 bis 5.19 hat 1.34.1 (im Emulator gelesen). `--full` führt `tests/run.sh` mit jeder davon als `BUSYBOX` aus; `sh tools/dev/build-busybox.sh 1.28.3 ~/.local/opt/busybox-1.28.3` baut eine (statisch, von busybox.net, per SHA-256 geprüft). Manche Tests brauchen außerdem den kindle-tailscale-Checkout daneben (oder `KTS_REPO`) und einen anderen Benutzer als root.
+
+Die Symbol-Tests vergleichen PNG-Dateien Byte für Byte; die eingecheckten PNGs entstanden unter Arch Linux (Pillow 13, zlib-ng-compat 2.3.3, DejaVu Serif Bold aus `ttf-dejavu` 2.37+18+g9b5d1b2f). Eine andere zlib ergibt dieselben Pixel in anderen Bytes, und Pillow 10.2 (Ubuntu 24.04) zeichnet „always“ um einen Bruchteil eines Pixels verschoben, dort schlagen diese Tests fehl; `tools/dev-check.sh` zeigt es (`pillow`, `zlib-ng-compat`, `dejavu-arch-build`).
+
+`tools/dev/Containerfile` (Ubuntu 24.04) hat jedes Werkzeug in einer festen Version (ein datierter Ubuntu-Snapshot; Release-Downloads und Quell-Builds per SHA-256 geprüft). Darin läuft `tools/check-all.sh --strict` ohne übersprungenen Test:
+
+```sh
+podman build -t kindle-dev -f tools/dev/Containerfile tools/dev
+podman run --rm --userns=keep-id -v "$PWD:/src/kindle-devkit:Z" -v "$PWD/../kindle-tailscale:/src/kindle-tailscale:Z" \
+    -w /src/kindle-devkit kindle-dev sh tools/check-all.sh --strict
+```
+
+`.github/workflows/check.yml` macht dasselbe bei jedem Push auf `main` und jedem Pull Request. `tools/dev-check.sh`, `tools/check-all.sh`, `tools/dev-requirements.tsv`, `tools/sync-devtools.sh`, `tools/dev/` und `.github/workflows/check.yml` sind in kindle-tailscale gleich; dieses Repository ist ihre Quelle. Nach einer Änderung `sh tools/sync-devtools.sh --write` ausführen, committen und sie mit dem `tools/sync-devtools.sh` von kindle-tailscale dorthin kopieren. `sh tools/sync-devtools.sh --check [<kindle-tailscale-Checkout>]` (Teil von `--fast`) schlägt fehl, wenn eine Datei nur in einem Repository geändert wurde.
 
 Emulator-Tests führen das Paket auf emulierten Kindles mit Amazons Firmware und einem echten Jailbreak aus. Emulator und Firmware sind nicht in diesem Repository; `tests/emulator/setup.sh` holt sie in festgelegten Versionen nach `~/.cache/kindle-emu`:
 
