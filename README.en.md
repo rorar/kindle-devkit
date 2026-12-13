@@ -237,7 +237,7 @@ If the Kindle shows an app without a title bar, or no home screen, the interface
    ```sh
    kdev checkup
    ```
-   Each line starts with `ok` or `FAIL`. On a `FAIL`, the command ends with code 1. `x_restarts_since_boot` is a `FAIL` when X crashed since the start; `xorg_crash_lines` counts crash lines in `Xorg.0.log` and `Xorg.0.log.old`, `crash_reports_in_documents` the Kindle's crash reports, `devkit_crash_logs` the logs of the UI guard. While the interface is down it also shows the end of `Xorg.0.log.old` and the newest rotated system log in `/var/local/log/`.
+   Each line starts with `ok` or `FAIL`. On a `FAIL`, the command ends with code 1. `x_restarts_since_boot` is a `warn` line when X crashed since the start (only `FAIL` lines, a stopped interface, give code 1); `xorg_crash_lines` counts crash lines in `Xorg.0.log` and `Xorg.0.log.old`, `crash_reports_in_documents` the Kindle's crash reports, `devkit_crash_logs` the logs of the UI guard. While the interface is down it also shows the end of `Xorg.0.log.old` and the newest rotated system log in `/var/local/log/`.
 2. Start the user interface again:
    ```sh
    kdev ui-restart

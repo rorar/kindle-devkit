@@ -295,8 +295,9 @@ rmdir /mnt/us/.kdev-kpm 2>/dev/null
 exit $rc
 '
 
-# Remote shell snippet: one line per check, "ok NAME detail" or
-# "FAIL NAME detail". Read-only. Expanded on the Kindle, not here.
+# Remote shell snippet: one line per check, "ok NAME detail", "FAIL NAME
+# detail" (the user interface does not run) or "warn NAME detail" (it runs,
+# but X crashed since the start). Read-only. Expanded on the Kindle.
 # shellcheck disable=SC2016
 CHECKUP_SH='
 chk() { if [ "$2" = 0 ]; then echo "ok   $1 $3"; else echo "FAIL $1 $3"; fi; }
@@ -313,7 +314,8 @@ ps=$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null); echo "info
 c=$(grep -c "exitcode=139" /var/log/messages 2>/dev/null); echo "info app_crashes_since_log_rotation=${c:-0}"
 # The X server that crashed wrote Xorg.0.log.old; the running one Xorg.0.log.
 # x.restarts counts the restarts of X by the firmware since the boot.
-xr=$(cat /var/run/upstart/x.restarts 2>/dev/null); [ "${xr:-0}" = 0 ]; chk "x_restarts_since_boot" $? "${xr:-0}"
+xr=$(cat /var/run/upstart/x.restarts 2>/dev/null)
+if [ "${xr:-0}" = 0 ]; then echo "ok   x_restarts_since_boot 0"; else echo "warn x_restarts_since_boot ${xr} (X crashed since the start)"; fi
 x=$(cat /var/log/Xorg.0.log /var/log/Xorg.0.log.old 2>/dev/null | grep -c "segfault\|Segmentation\|Caught signal"); echo "info xorg_crash_lines=${x:-0}"
 n=$(ls /mnt/us/documents 2>/dev/null | grep -c "_crash_.*\.txt$"); echo "info crash_reports_in_documents=${n:-0}"
 n=$(ls /mnt/us/kindle-devkit 2>/dev/null | grep -c "^crash-.*\.log$"); echo "info devkit_crash_logs=${n:-0}"

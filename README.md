@@ -237,7 +237,7 @@ Zeigt der Kindle eine App ohne Titelleiste oder keinen Startbildschirm, ist oft 
    ```sh
    kdev checkup
    ```
-   Jede Zeile beginnt mit `ok` oder `FAIL`. Bei einem `FAIL` endet der Befehl mit Code 1. `x_restarts_since_boot` ist ein `FAIL`, wenn X seit dem Start abstürzte; `xorg_crash_lines` zählt Absturzzeilen in `Xorg.0.log` und `Xorg.0.log.old`, `crash_reports_in_documents` die Absturzberichte des Kindle, `devkit_crash_logs` die Protokolle des UI-Schutzes. Solange die Oberfläche steht, zeigt er auch das Ende von `Xorg.0.log.old` und das neueste rotierte Systemlog in `/var/local/log/`.
+   Jede Zeile beginnt mit `ok` oder `FAIL`. Bei einem `FAIL` endet der Befehl mit Code 1. `x_restarts_since_boot` ist eine `warn`-Zeile, wenn X seit dem Start abstürzte (nur `FAIL`-Zeilen, eine stehende Oberfläche, ergeben Code 1); `xorg_crash_lines` zählt Absturzzeilen in `Xorg.0.log` und `Xorg.0.log.old`, `crash_reports_in_documents` die Absturzberichte des Kindle, `devkit_crash_logs` die Protokolle des UI-Schutzes. Solange die Oberfläche steht, zeigt er auch das Ende von `Xorg.0.log.old` und das neueste rotierte Systemlog in `/var/local/log/`.
 2. Starte die Oberfläche wieder:
    ```sh
    kdev ui-restart
