@@ -1114,14 +1114,17 @@ def update_verified(path, text):
     markers; nothing else in it changes."""
     begin, end = f"<!-- matrix.py report {REPO_NAME}: begin -->", f"<!-- matrix.py report {REPO_NAME}: end -->"
     path = Path(path).expanduser()
-    old = path.read_text()
-    if old.count(begin) != 1 or old.count(end) != 1 or old.index(begin) > old.index(end):
-        raise ValueError(f"{path} needs the lines {begin} and {end} once each")
-    head, rest = old.split(begin, 1)
-    _section, tail = rest.split(end, 1)
-    tmp = path.with_name(path.name + ".new")
-    tmp.write_text(head + begin + "\n" + text + end + tail)
-    tmp.replace(path)
+    # Both repositories' nightly runs write the same file: one at a time.
+    with path.with_name(path.name + ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = path.read_text()
+        if old.count(begin) != 1 or old.count(end) != 1 or old.index(begin) > old.index(end):
+            raise ValueError(f"{path} needs the lines {begin} and {end} once each")
+        head, rest = old.split(begin, 1)
+        _section, tail = rest.split(end, 1)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.new")
+        tmp.write_text(head + begin + "\n" + text + end + tail)
+        tmp.replace(path)
 
 
 def cmd_report(args):
