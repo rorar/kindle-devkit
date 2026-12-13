@@ -2,12 +2,17 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-13
+
 ### Added
 
 - Emulator tests in `tests/emulator/`: the package built from the working tree runs on emulated Kindles (eink-emulator, Amazon's firmware, jb.sh with KPM 0.2.2 and a newer KPM) through install, keep-awake, light, app, the library tiles through the jailbreak's launcher, and uninstall; `matrix.py` runs the scenarios over the pinned firmware rows of `firmware.tsv`. The emulator and the firmware are fetched into `~/.cache/kindle-emu`, not into the repository.
 
 ### Fixed
 
+- App kit 2.1: **New folder** and **Rename** in the folder picker answered every name with "This name is not allowed" (finger test on a Paperwhite 4, names like `test`). The page sent its cache buster as `n=<time>`, the same name as the folder name `n`, and the server's `param` took the last one: 13 digits, no valid hex. The cache buster is `_` now (`AK.api`), and `param` refuses a parameter given twice instead of taking one. The unit tests of `reply_mkdir` had built their URLs without the cache buster, and the page tests cut it off, so neither saw the clash. New tests send the URLs that `appkit.js` builds for New folder and Rename (`tests/kit-web.js` with `KIT_URL_LOG`) through the real `appkit/server.sh`, with busybox ash, for `test`, `Testordner` and a rename to `Neue Bücher 2`; `tests/kit-web.js` checks that no URL of the page has a parameter twice.
+- `kdev kpm-install` (and `kdev install-devkit`) left the repository copy in `/mnt/us/documents/ID-repo` and its entry in KPM. The copy now goes to `/mnt/us/.kdev-kpm/ID` (outside `documents/`, so the library never indexes it) and is removed after the install, together with the KPM entry if kdev added it. A copy and entry left in `documents/` by an older kdev are removed too. Repositories the user added stay.
+- `tests/run.sh` left its temporary folders in `/tmp` when a run ended early. It now cleans up on every exit (trap), ends every process whose command line has its temporary folder, and checks at the end that none is left.
 - App kit 2.1: `msg` printed the raw text with `{1}` on busybox ash 1.28 (Kindle firmware 5.12 and 5.13: Paperwhite 2 and 3, Voyage, Kindle 7, found in the emulator with kindle-tailscale's "kernel too old" message): that ash misreads `"{$i}"` inside `${var%%…}`. The placeholder is now in a variable. A test checks the pattern, runs `msg` with characters of shell patterns in the argument, and with `BUSYBOX=<busybox>` also in that shell.
 - App kit 2.1: `app_open` started the session watcher with `sys setsid … &`. busybox ash runs a function in the background in a forked shell that kept a copy of the caller's output while the watcher ran, so the library tile of the app did not finish (an orphaned `fbink` stayed, seen in the emulator). busybox 1.28 also passes saved descriptors to every background program, even without a function. New kit function `ak_spawn CMD ARGS`: a subshell closes the descriptors 3 to 19, sets stdin, stdout and stderr to `/dev/null` and execs `setsid CMD`; `app_open` starts the watcher with it. Checked with busybox 1.28.1 and 1.36.1. A test runs `launch.sh app` through a pipe with busybox ash and checks that no script starts a shell function in the background. `docs/appkit.md`: "Background programs".
 

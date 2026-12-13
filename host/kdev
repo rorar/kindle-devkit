@@ -128,6 +128,8 @@ Development
   kdev screenshot [FILE]   save the screen as PNG (default kindle-<time>.png)
   kdev push SRC DEST       copy a file or folder to the Kindle
   kdev kpm-install DIR ID  install package ID from a KPM repository folder DIR
+                           (the copy on the Kindle and its KPM entry are removed
+                           afterwards)
   kdev launch ID ACTION [ARG ...]
                            kpm launch ID ACTION ARG ...
   kdev rescan              make the library index new files
@@ -236,15 +238,54 @@ cmd_push() {
     echo "copied $src to $dest/$(basename "$src")"
 }
 
+# cmd_kpm_install DIR ID: copy the KPM repository DIR to the Kindle, install
+# package ID from it with KPM, and remove what kdev made for that: the
+# copy (/mnt/us/.kdev-kpm/ID, outside documents/ so the library never
+# indexes it) and the repository entry in KPM, if kdev added it. Older kdev
+# versions left the copy in /mnt/us/documents/ID-repo with an entry in KPM;
+# both go too. Repositories that the user added stay.
 cmd_kpm_install() {
     [[ $# -eq 2 ]] || die "usage: kdev kpm-install REPO_DIR PACKAGE_ID"
-    local dir=$1 id=$2 name
+    local dir=$1 id=$2 rid
     [[ -f $dir/manifest.v2.json ]] || die "$dir has no manifest.v2.json"
-    name=$id-repo
-    tar -C "$dir" -cf - . | k "rm -rf /mnt/us/documents/$name && mkdir -p /mnt/us/documents/$name && tar -xf - -C /mnt/us/documents/$name"
-    k "$KPM list-repo 2>&1 | grep -q 'file:///mnt/us/documents/$name/manifest.v2.json' || $KPM add-repo file:///mnt/us/documents/$name/manifest.v2.json >/dev/null 2>&1
-       $KPM update >/dev/null 2>&1; $KPM -y install $id 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -n 4"
+    [[ $id =~ ^[A-Za-z0-9._-]+$ ]] || die "bad package id: $id"
+    rid=$(sed -n 's/^  "id": *"\([^"]*\)".*/\1/p' "$dir/manifest.v2.json" | head -n 1)
+    [[ $rid =~ ^[A-Za-z0-9._-]+$ ]] || die "$dir/manifest.v2.json has no repository id"
+    tar -C "$dir" -cf - . | k "rm -rf /mnt/us/.kdev-kpm/$id && mkdir -p /mnt/us/.kdev-kpm/$id && tar -xf - -C /mnt/us/.kdev-kpm/$id"
+    k "$(sed -e "s|@KPM@|$KPM|g" -e "s|@ID@|$id|g" -e "s|@RID@|$rid|g" <<<"$KPM_INSTALL_SH")"
 }
+
+# Remote part of kpm-install. @KPM@, @ID@ and @RID@ are filled in (checked
+# names). Exit code: the one of "kpm install".
+# shellcheck disable=SC2016
+KPM_INSTALL_SH='
+d=/mnt/us/.kdev-kpm/@ID@
+u=file://$d/manifest.v2.json
+old=/mnt/us/documents/@ID@-repo
+if [ -f "$old/manifest.v2.json" ]; then
+    oid=$(sed -n "s/^  \"id\": *\"\([^\"]*\)\".*/\1/p" "$old/manifest.v2.json" | head -n 1)
+    if [ -n "$oid" ] && @KPM@ list-repo 2>&1 | grep -qF "file://$old/manifest.v2.json"; then
+        @KPM@ -y remove-repo "$oid" >/dev/null 2>&1
+    fi
+    rm -rf "$old"
+    echo "removed $old (left by an older kdev)"
+fi
+added=0
+if ! @KPM@ list-repo 2>&1 | grep -qF "$u"; then
+    @KPM@ -y add-repo "$u" >/dev/null 2>&1 && added=1
+fi
+@KPM@ update >/dev/null 2>&1
+out=$(@KPM@ -y install @ID@ 2>&1)
+rc=$?
+printf "%s\n" "$out" | sed "s/\x1b\[[0-9;]*m//g" | tail -n 4
+if [ "$added" = 1 ]; then
+    @KPM@ -y remove-repo @RID@ >/dev/null 2>&1
+    @KPM@ update >/dev/null 2>&1
+fi
+rm -rf "$d"
+rmdir /mnt/us/.kdev-kpm 2>/dev/null
+exit $rc
+'
 
 # Remote shell snippet: one line per check, "ok NAME detail" or
 # "FAIL NAME detail". Read-only. Expanded on the Kindle, not here.

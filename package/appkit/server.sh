@@ -61,9 +61,17 @@ QUERY=""
 case "$TARGET" in *\?*) QUERY=${TARGET#*\?} ;; esac
 
 # param NAME prints the value of NAME from the query, or nothing if it is
-# missing or has other characters than A-Z a-z 0-9 . _ , -
+# missing, given more than once, or has other characters than
+# A-Z a-z 0-9 . _ , -
+# A name given twice is refused, not guessed: before kit 2.1 the page's
+# cache buster "n" also matched the name parameter n of mkdir and rename,
+# and the last one won. The page sends the cache buster as "_" now; "t"
+# (the token) and "_" are reserved, an app uses other names.
 param() {
-    _pv=$(printf '&%s&' "$QUERY" | sed -n "s/.*&$1=\([^&]*\)&.*/\1/p" | head -n 1)
+    _pv=$(printf '%s\n' "$QUERY" | awk -v k="$1=" '{
+        c = split($0, a, "&")
+        for (i = 1; i <= c; i++) if (index(a[i], k) == 1) { n++; v = substr(a[i], length(k) + 1) }
+    } END { if (n == 1) printf "%s", v }')
     case "$_pv" in *[!A-Za-z0-9._,-]*) _pv="" ;; esac
     printf '%s' "$_pv"
 }

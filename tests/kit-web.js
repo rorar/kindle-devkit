@@ -478,7 +478,7 @@ function page(opts) {
 (function () {
     var p = page({ session: { port: 45000, token: "abc" } }), ov, n;
     function last() { return p.requests[p.requests.length - 1]; }
-    function url() { return last().url.replace(/^http:\/\/127\.0\.0\.1:45000\/api\//, "").replace(/[?&]t=abc&n=[0-9]+$/, ""); }
+    function url() { return last().url.replace(/^http:\/\/127\.0\.0\.1:45000\/api\//, "").replace(/[?&]t=abc&_=[0-9]+$/, ""); }
     p.AK.folderPicker("", function () {}, {});
     last().answer(200, { ok: true, path: "/mnt/us", parent: null, fixed: true, dirs: ["documents"], more: false });
     check("folderPicker without edit has no New folder and Rename", !p.ids["ak-folder-new"] && !p.ids["ak-folder-rename"]);
@@ -605,7 +605,7 @@ if (process.argv[3]) {
                    light_dim: "0", touch_detect: true, remember: "off", autostart: false, no_autostart: false,
                    quick_actions: "awake-4h,awake-off", auto_dismiss_dialogs: "off", dialogs_dismissed: 0, dialog_last: "" };
         function last() { return p.requests[p.requests.length - 1]; }
-        function path() { return last().url.replace(/^http:\/\/127\.0\.0\.1:45000\/api\//, "").replace(/[?&]t=abc&n=[0-9]+$/, ""); }
+        function path() { return last().url.replace(/^http:\/\/127\.0\.0\.1:45000\/api\//, "").replace(/[?&]t=abc&_=[0-9]+$/, ""); }
         check("app: the page asks for the status first", path() === "status");
         check("app: until the first status only the loading screen shows", /ak-busy/.test(p.body.className) && p.AK.isLoading() &&
               /Kindle Devkit/.test(html) && html.indexOf('id="ak-loading"') < html.indexOf('class="phead"'));
@@ -658,6 +658,44 @@ if (process.argv[3]) {
               /dialogsLast/.test(p.ids["s-dialogs"].textContent));
     }());
 }
+
+// ------------------------------------------------------------ folder picker: the URLs the server gets
+
+// Finger test of kit 2: "New folder" with the name "test" said "This name
+// is not allowed". The page added its cache buster as "n", the same name
+// as the folder name, and the server took the last one. Each parameter must
+// appear once in every URL the page builds. With KIT_URL_LOG=FILE the URLs
+// of New folder and Rename are written to FILE ("LABEL URL" per line), and
+// tests/run.sh sends them to the real appkit/server.sh.
+(function () {
+    var p = page({ session: { port: 45000, token: "abc" } }), log = [], i, names, dup = "";
+    function last() { return p.requests[p.requests.length - 1]; }
+    function create(label, name) {
+        p.tap("ak-folder-new");
+        p.ids["ak-folder-name"].value = name;
+        p.tap("ak-folder-name-ok");
+        log.push(label + " " + last().url);
+        last().answer(200, { ok: true, path: "/mnt/us/music/" + name });
+        last().answer(200, { ok: true, path: "/mnt/us/music/" + name, parent: "/mnt/us/music", fixed: false, dirs: [], more: false });
+    }
+    p.AK.folderPicker("/mnt/us/music", function () {}, { edit: true });
+    last().answer(200, { ok: true, path: "/mnt/us/music", parent: "/mnt/us", fixed: false, dirs: [], more: false });
+    create("mkdir-test", "test");
+    p.tap("ak-folder-up");
+    last().answer(200, { ok: true, path: "/mnt/us/music", parent: "/mnt/us", fixed: false, dirs: ["test"], more: false });
+    create("mkdir-Testordner", "Testordner");
+    p.tap("ak-folder-rename");
+    p.ids["ak-folder-name"].value = "Neue Bücher 2";
+    p.tap("ak-folder-name-ok");
+    log.push("rename-Testordner " + last().url);
+    for (i = 0; i < p.requests.length; i++) {
+        names = (p.requests[i].url.split("?")[1] || "").split("&").map(function (kv) { return kv.split("=")[0]; }).sort();
+        names.forEach(function (n, j) { if (j && names[j - 1] === n) { dup = p.requests[i].url; } });
+    }
+    check("every URL of the page names each parameter once (cache buster _, token t)", dup === "" &&
+          /&t=abc&_=[0-9]+$/.test(last().url) && /^rename\?p=[0-9a-f]+&n=[0-9a-f]+&t=abc&_=/.test(last().url.replace(/^.*\/api\//, "")));
+    if (process.env.KIT_URL_LOG) { fs.writeFileSync(process.env.KIT_URL_LOG, log.join("\n") + "\n"); }
+}());
 
 console.log("kit-web: " + pass + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

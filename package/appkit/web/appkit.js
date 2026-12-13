@@ -255,6 +255,8 @@ var AK = (function () {
 
     // api("status", done) calls /api/status of this session's server.
     // done(data, httpStatus); data is null if the answer is not JSON.
+    // It adds the token t and a cache buster "_"; an app's own parameters
+    // use other names (the server refuses a name given twice).
     function api(path, done) {
         if (!session) { done(null, 0); return; }
         var x = new XMLHttpRequest();
@@ -266,7 +268,7 @@ var AK = (function () {
             done(data, x.status);
         };
         x.open("GET", "http://127.0.0.1:" + session.port + "/api/" + path + sep +
-               "t=" + session.token + "&n=" + new Date().getTime(), true);
+               "t=" + session.token + "&_=" + new Date().getTime(), true);
         x.send(null);
     }
 

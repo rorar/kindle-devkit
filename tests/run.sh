@@ -92,6 +92,41 @@ cleanup_watchers() {
     done
 }
 
+# leftover_pids prints the processes whose command line contains TMP_BASE
+# (watchers, jobs, servers of the tests). /proc works with every ps, also
+# busybox on a Kindle.
+leftover_pids() {
+    for _d in /proc/[0-9]*; do
+        _lp=${_d#/proc/}
+        [ "$_lp" = "$$" ] && continue
+        case "$(tr '\000' ' ' <"$_d/cmdline" 2>/dev/null)" in *"$TMP_BASE"*) echo "$_lp" ;; esac
+    done
+}
+
+# kill_leftovers ends them and the background jobs of this shell.
+kill_leftovers() {
+    cleanup_watchers
+    # shellcheck disable=SC2046
+    kill $(jobs -p) 2>/dev/null
+    for _try in 1 2 3 4 5; do
+        _left=$(leftover_pids)
+        [ -n "$_left" ] || return 0
+        # shellcheck disable=SC2086
+        if [ "$_try" -lt 5 ]; then kill $_left 2>/dev/null; sleep 1; else kill -9 $_left 2>/dev/null; fi
+    done
+}
+
+# The suite cleans up on every exit, also after Ctrl-C or a failed check
+# (folders kdev-test.* were left in /tmp by runs that ended early).
+finish() {
+    kill_leftovers
+    chmod -R u+w "$TMP_BASE" 2>/dev/null
+    rm -rf "$TMP_BASE"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 left_min() { $L status | sed -n 's/^awake_left_min=//p'; }
 prevent_is() { [ "$(cat "$STATE/prevent" 2>/dev/null)" = "$1" ]; }
 # shellcheck source=/dev/null
@@ -623,6 +658,28 @@ check "reply_mkdir creates a folder (200 and its path)" '[ "$(kbody "/api/mkdir?
 check "reply_mkdir: 409 exists, 400 name, 400 path" '[ "$(kcode "/api/mkdir?p=$HMU&n=$(hx "Hörbücher")&$T")" = 409 ] && [ "$(kcode "/api/mkdir?p=$HMU&n=$(hx ..)&$T")" = 400 ] && [ "$(kbody "/api/mkdir?p=$HMU&n=$(hx .x)&$T")" = "{\"ok\":false,\"error\":\"name\"}" ] && [ "$(kbody "/api/mkdir?p=$(hx /etc)&n=$(hx x)&$T")" = "{\"ok\":false,\"error\":\"path\"}" ] && [ "$(kcode "/api/mkdir?p=$HMU&$T")" = 400 ] && [ ! -e "$R/etc/x" ]'
 check "reply_mkdir: a name of 41 characters gives 400 long, 40 umlauts work" '[ "$(kbody "/api/mkdir?p=$HMU&n=$(hx "${U40}ü")&$T")" = "{\"ok\":false,\"error\":\"long\"}" ] && [ "$(kcode "/api/mkdir?p=$HMU&n=$(hx "$U40")&$T")" = 200 ] && [ -d "$U/music/$U40" ]'
 check "reply_rename renames (200), 409 exists, 403 fixed" '[ "$(kbody "/api/rename?p=$(hx "/mnt/us/music/Hörbücher")&n=$(hx Audio)&$T")" = "{\"ok\":true,\"path\":\"/mnt/us/music/Audio\"}" ] && [ "$(kcode "/api/rename?p=$(hx /mnt/us/music/Audio)&n=$(hx Other)&$T")" = 409 ] && [ "$(kbody "/api/rename?p=$(hx /mnt/us/documents)&n=$(hx x)&$T")" = "{\"ok\":false,\"error\":\"fixed\"}" ] && [ -d "$U/documents" ]'
+# Finger test of kit 2: "New folder" named "test" said "not allowed". The
+# page sent its cache buster as a second "n" (13 digits, odd: no hex), and
+# param took the last one. A parameter given twice is refused now.
+check "param refuses a parameter given twice, also the token" '[ "$(kbody "/api/mkdir?p=$HMU&n=$(hx test)&$T&n=1765432101234")" = "{\"ok\":false,\"error\":\"name\"}" ] && [ ! -e "$U/music/test" ] && [ "$(kcode "/api/echo?v=61&$T&$T")" = 403 ] && [ "$(kbody "/api/echo?v=61&$T&_=1765432101234")" = "{\"ok\":true,\"v\":\"a\"}" ]'
+check "param takes a name only whole (v is not vv)" '[ "$(kbody "/api/echo?vv=62&v=61&$T")" = "{\"ok\":true,\"v\":\"a\"}" ] && [ "$(kcode "/api/echo?vv=62&$T")" = 400 ]'
+# The same path as on the Kindle: the URLs that appkit.js builds for New
+# folder and Rename (tests/kit-web.js, KIT_URL_LOG) go to the real server,
+# with busybox ash if there is one.
+BB=${BUSYBOX:-$(command -v busybox 2>/dev/null)}
+[ -n "$BB" ] || { [ -x /usr/lib/initcpio/busybox ] && BB=/usr/lib/initcpio/busybox; }
+if command -v node >/dev/null 2>&1; then
+    KIT_URL_LOG=$R/urls.txt node "$HERE/kit-web.js" "$REPO/package/appkit/web/appkit.js" >/dev/null 2>&1
+    # preq LABEL: the request of the page with that label, through server.sh.
+    preq() {
+        _u=$(sed -n "s|^$1 http://127\.0\.0\.1:45000||p" "$R/urls.txt")
+        [ -n "$_u" ] || return 1
+        printf 'GET %s HTTP/1.1\r\nHost: 127.0.0.1:45000\r\n\r\n' "$_u" | AK_TOKEN=abc AK_API=$R/api-kit.sh ${BB:+"$BB"} sh "$PKG_DIR/appkit/server.sh" | tail -n 1
+    }
+    rm -rf "$U/music/test" "$U/music/Testordner"
+    check "New folder of the page: test and Testordner are created through server.sh" '[ "$(preq mkdir-test)" = "{\"ok\":true,\"path\":\"/mnt/us/music/test\"}" ] && [ -d "$U/music/test" ] && [ "$(preq mkdir-Testordner)" = "{\"ok\":true,\"path\":\"/mnt/us/music/Testordner\"}" ] && [ -d "$U/music/Testordner" ]'
+    check "Rename of the page: Testordner becomes \"Neue Bücher 2\" through server.sh" '[ "$(preq rename-Testordner)" = "{\"ok\":true,\"path\":\"/mnt/us/music/Neue Bücher 2\"}" ] && [ -d "$U/music/Neue Bücher 2" ] && [ ! -e "$U/music/Testordner" ]'
+fi
 unset AK_TOKEN AK_PORT
 
 # ---------------------------------------------------------------- kit: icons
@@ -1000,7 +1057,7 @@ body() { req "$@" | tail -n 1; }
 T="t=$AK_TOKEN"
 check "status with token answers 200" '[ "$(code "/api/status?$T")" = 200 ]'
 body "/api/status?$T" >"$R/status.json"
-check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.6.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
+check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.6.1\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
 if command -v python3 >/dev/null 2>&1; then
     check "status parses as JSON" 'python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" "$R/status.json"'
 fi
@@ -1339,9 +1396,10 @@ fi
 
 # ---------------------------------------------------------------- end
 
-cleanup_watchers
-chmod -R u+w "$TMP_BASE" 2>/dev/null
-rm -rf "$TMP_BASE"
+kill_leftovers
+check "no process of the suite is left over" '[ -z "$(leftover_pids)" ]'
+finish
+trap - EXIT
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

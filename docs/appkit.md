@@ -10,7 +10,7 @@ The kit grew out of the app of kindle-tailscale: server rules, session watcher, 
 | --- | --- | --- |
 | 1 | kindle-devkit 0.5.0 | first version |
 | 2 | kindle-devkit 0.6.0 | loading screen in the HTML (`<body class="ak-busy">` and the block, see [Loading screen](#loading-screen)); cancel callbacks `onCancel` of `AK.langDialog`, `AK.quickDialog`, `AK.folderPicker`; folder picker `o.edit` with **New folder** and **Rename** (`mkdir) reply_mkdir ;;`, `rename) reply_rename ;;`), `ak_mkdir`, `ak_rename`, `ak_valid_name`, `ak_name_chars`, `ak_resolve`, `ak_is_fixed`, `AK_FIXED_DIRS`, `AK_NAME_MAX`, field `fixed` in the `dirs` answer; folder names up to 40 characters with a live counter (`AK.NAME_MAX`); icon `folder-new.svg`; 14 kit texts; `make-icon.py --badge`. Nothing of kit 1 was removed or renamed. |
-| 2.1 | kindle-devkit after 0.6.0 (unreleased) | Fixes only, no change of the API: `msg` fills `{1}`, `{2}` also in busybox ash 1.28 (firmware 5.12 and 5.13, for example Paperwhite 2 and 3, Voyage, Kindle 7), which printed the raw text before; new `ak_spawn CMD ARGS` starts a program detached from the caller's output; `app_open` starts the session watcher with it, so `launch.sh app` no longer keeps the caller's output open while the watcher runs. See [Background programs](#background-programs). |
+| 2.1 | kindle-devkit 0.6.1 | Fixes only, no change of the API: **New folder** and **Rename** of the folder picker refused every name ("This name is not allowed"): `AK.api` sent its cache buster as `n`, the name parameter of `mkdir` and `rename`, and `param` took the last one. The cache buster is `_` now, and `param` refuses a name given twice instead of guessing; an app that used `_` as a parameter name must rename it. `msg` fills `{1}`, `{2}` also in busybox ash 1.28 (firmware 5.12 and 5.13, for example Paperwhite 2 and 3, Voyage, Kindle 7), which printed the raw text before; new `ak_spawn CMD ARGS` starts a program detached from the caller's output; `app_open` starts the session watcher with it, so `launch.sh app` no longer keeps the caller's output open while the watcher runs. See [Background programs](#background-programs). |
 
 ## Files
 
@@ -224,7 +224,7 @@ Functions for `app_route`:
 | --- | --- |
 | `reply STATUS JSON` | answers and ends the request |
 | `fail STATUS ERROR` | answers `{"ok":false,"error":ERROR}` and ends the request |
-| `param NAME` | value of NAME from the query, or nothing if missing or if it has other characters than `A-Z a-z 0-9 . _ , -` |
+| `param NAME` | value of NAME from the query, or nothing if missing, given more than once (kit 2.1), or if it has other characters than `A-Z a-z 0-9 . _ , -`. The names `t` (token) and `_` (cache buster of `AK.api`) are reserved |
 | `param_hex NAME` | text of a hex-encoded parameter, for paths and other text; 1 and no output if missing or invalid, see [Hex parameters](#hex-parameters) |
 | `reply_dirs` | answers the subfolders of `p` (hex, default `/mnt/us`) for `AK.folderPicker`, or 400 `path` |
 | `reply_mkdir`, `reply_rename` | create the folder `n` (hex) in `p` (hex), or rename the folder `p` to `n`, for **New folder** and **Rename** of `AK.folderPicker`; 400 `path` / `name` / `long` (more than 40 characters), 403 `fixed`, 409 `exists`, 500 `failed` |
@@ -470,7 +470,7 @@ For **New folder** and **Rename** (`o.edit`) the app adds two more lines:
 
 ## Hex parameters
 
-`param` refuses every value with other characters than `A-Z a-z 0-9 . _ , -`, so no value reaches a shell command with `/`, spaces or quotes. For paths and other text, the page sends the value as hex digits of its UTF-8 bytes, `AK.hex("/mnt/us/Bücher")` = `2f6d6e742f75732f42c3bc63686572`, and the app reads it with `param_hex NAME`:
+`param` refuses every value with other characters than `A-Z a-z 0-9 . _ , -`, so no value reaches a shell command with `/`, spaces or quotes. It also refuses a name that the query has twice (`n=1&n=2`), so a value is never guessed. `AK.api` adds `t=TOKEN&_=TIME` to every request: do not use `t` or `_` as names of your own parameters. For paths and other text, the page sends the value as hex digits of its UTF-8 bytes, `AK.hex("/mnt/us/Bücher")` = `2f6d6e742f75732f42c3bc63686572`, and the app reads it with `param_hex NAME`:
 
 ```sh
 _dir=$(param_hex d) || fail "400 Bad Request" "value"
