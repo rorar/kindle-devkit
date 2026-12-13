@@ -414,6 +414,9 @@ if command -v node >/dev/null 2>&1; then
 fi
 printf '# comment\nbattery_min=20\n' >"$SETTINGS"
 check "set_setting keeps comments" 'lib set_setting battery_min 10 && grep -q "^# comment" "$SETTINGS" && grep -qx "battery_min=10" "$SETTINGS"'
+# kit 2.1: the value is written as it is (a sed replacement made "&" the
+# old line). Values with spaces, umlauts, & | and backslash round-trip.
+check "set_setting writes & | \\ spaces and umlauts as they are, setting reads them back" '( . "$PKG_DIR/lib.sh"; valid_setting() { return 0; }; set_setting note "/mnt/us/A & B|c\\d ä" && set_setting note "/mnt/us/Neue Bücher & Co" && [ "$(setting note "")" = "/mnt/us/Neue Bücher & Co" ] ) && grep -qxF "note=/mnt/us/Neue Bücher & Co" "$SETTINGS" && [ "$(grep -c "^note=" "$SETTINGS")" = 1 ] && grep -q "^# comment" "$SETTINGS"'
 check "set_setting refuses an invalid value" '! lib set_setting battery_min 99 && grep -qx "battery_min=10" "$SETTINGS"'
 check "set_setting refuses an unknown name" '! lib set_setting reboot now && ! grep -q reboot "$SETTINGS"'
 check "set_setting refuses a language without catalog" '! lib set_setting lang xx'

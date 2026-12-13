@@ -328,7 +328,9 @@ check_settings() {
 }
 
 # set_setting NAME VALUE writes one validated setting. Other lines and
-# comments stay as they are.
+# comments stay as they are. The value is written as it is (awk reads it
+# from the environment): before kit 2.1 a sed replacement turned "&" in a
+# value into the whole old line, and "|" or "\" broke it.
 set_setting() {
     valid_setting "$1" "$2" || return 1
     mkdir -p "$AK_DATA_DIR" || return 1
@@ -337,9 +339,18 @@ set_setting() {
     fi
     _ak_tmp=$AK_SETTINGS_FILE.tmp
     if clean_text "$AK_SETTINGS_FILE" | grep -q "^[[:space:]]*$1[[:space:]]*="; then
-        clean_text "$AK_SETTINGS_FILE" | sed "s|^[[:space:]]*$1[[:space:]]*=.*|$1=$2|" >"$_ak_tmp"
+        clean_text "$AK_SETTINGS_FILE" | AK_SET_NAME=$1 AK_SET_LINE="$1=$2" awk '{
+            n = $0
+            sub(/^[ \t]+/, "", n)
+            k = ENVIRON["AK_SET_NAME"]
+            if (index(n, k) == 1) {
+                r = substr(n, length(k) + 1)
+                sub(/^[ \t]+/, "", r)
+                if (substr(r, 1, 1) == "=") { print ENVIRON["AK_SET_LINE"]; next }
+            }
+            print }' >"$_ak_tmp"
     else
-        { clean_text "$AK_SETTINGS_FILE"; echo "$1=$2"; } >"$_ak_tmp"
+        { clean_text "$AK_SETTINGS_FILE"; printf '%s=%s\n' "$1" "$2"; } >"$_ak_tmp"
     fi
     mv -f "$_ak_tmp" "$AK_SETTINGS_FILE" || return 1
     log "setting $1=$2"
