@@ -8,6 +8,7 @@ No network, no emulator: every log is written by the test itself.
 
 import hashlib
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ TMP = tempfile.TemporaryDirectory()
 os.environ["KINDLE_EMU_CACHE"] = TMP.name  # matrix.py must not touch a real cache
 os.environ.pop("FIRMWARE_AUTO", None)
 import classify  # noqa: E402
+import fwfacts  # noqa: E402
 import matrix  # noqa: E402
 
 KEY = "pw4-5.18.1"
@@ -332,6 +334,74 @@ class Results(unittest.TestCase):
         matrix.RESULTS.write_text("# old\nk\ts1\tPASS\tenv:PASS\tLinux\t\t0.2.2\t10\t/nowhere/run\t2026-01-01 00:00\n")
         r = matrix.last_results("s1")["k"]
         self.assertEqual((r["class"], r["status"]), ("PASS", "PASS"))
+
+
+def fake_ko(magic, crcs):
+    """A minimal ELF32 relocatable file with .modinfo and __versions."""
+    modinfo = f"license=GPL\0vermagic={magic}\0".encode()
+    vers = b"".join(struct.pack("<I", c) + n.encode().ljust(60, b"\0") for n, c in crcs.items())
+    names = b"\0.modinfo\0__versions\0.shstrtab\0"
+    body = modinfo + vers + names
+    shoff = 52 + len(body)
+    sh = [bytes(40)]
+    off = 52
+    for name_off, data in ((1, modinfo), (10, vers), (21, names)):
+        sh.append(struct.pack("<10I", name_off, 1, 0, 0, off, len(data), 0, 0, 1, 0))
+        off += len(data)
+    ident = b"\x7fELF\x01\x01\x01" + bytes(9)
+    header = ident + struct.pack("<HHIIIIIHHHHHH", 1, 40, 1, 0, 0, shoff, 0, 52, 0, 0, 40, 4, 3)
+    return header + body + b"".join(sh)
+
+
+class FirmwareFacts(unittest.TestCase):
+    def test_kernel_level(self):
+        self.assertEqual([fwfacts.kernel_level(r) for r in ("3.0.35-lab126", "3.1.0", "3.2.0", "4.9.77-lab126", "x")],
+                         ["old", "old", "ok", "ok", ""])
+
+    def test_module_matching_follows_lib_sh(self):
+        magic = "4.1.15-lab126 SMP preempt mod_unload modversions ARMv7 p2v8"
+        ko = fake_ko(magic, {"module_layout": 0x1234, "printk": 0x55})
+        self.assertEqual(fwfacts.vermagic(ko), magic)
+        self.assertEqual(fwfacts.versions(ko), {"module_layout": 0x1234, "printk": 0x55})
+        rel = "4.1.15-lab126"
+        self.assertEqual(fwfacts.ko_fits(ko, magic, {"module_layout": 0x1234, "printk": 0x55, "other": 1}, rel), "ok")
+        self.assertEqual(fwfacts.ko_fits(ko, magic, {"module_layout": 0x1234, "printk": 0x56}, rel), "crc")
+        self.assertEqual(fwfacts.ko_fits(ko, magic, {"printk": 0x55}, rel), "crc")  # module_layout must be common
+        self.assertEqual(fwfacts.ko_fits(ko, magic + " x", {}, rel), "vermagic")
+        self.assertEqual(fwfacts.ko_fits(ko, "", {}, rel), "ok")  # no system modules: the release decides
+        self.assertEqual(fwfacts.ko_fits(b"not an elf", magic, {}, rel), "vermagic")
+
+    def test_difference_is_reported(self):
+        row = {"key": "x-1", "tun": "no_match", "kernel": "ok"}
+        same = {"tun": "no_match", "kernel": "ok", "release": "4.1.15-lab126", "how": "-"}
+        self.assertEqual(matrix.derived_differs(row, same), "")
+        # builtin and the kernel level are known in both repositories;
+        # bundled/compatible/no_match only where package/kmod exists.
+        self.assertIn("tun builtin", matrix.derived_differs(row, dict(same, tun="builtin")))
+        self.assertIn("kernel old", matrix.derived_differs(row, dict(same, tun="-", kernel="old")))
+        self.assertEqual(matrix.derived_differs(row, {"error": "not imported"}), "")
+
+
+class Report(unittest.TestCase):
+    def test_verified_section_is_replaced_between_markers(self):
+        p = Path(TMP.name) / "verified.md"
+        b, e = f"<!-- matrix.py report {matrix.REPO_NAME}: begin -->", f"<!-- matrix.py report {matrix.REPO_NAME}: end -->"
+        p.write_text(f"# Hand\n\nintro\n\n{b}\nold table\n{e}\n\n## Findings\nkept\n")
+        matrix.update_verified(p, "new table\n")
+        self.assertEqual(p.read_text(), f"# Hand\n\nintro\n\n{b}\nnew table\n{e}\n\n## Findings\nkept\n")
+        p.write_text("no markers\n")
+        with self.assertRaises(ValueError):
+            matrix.update_verified(p, "x\n")
+        self.assertEqual(p.read_text(), "no markers\n")
+
+
+class Shared(unittest.TestCase):
+    def test_shared_files_match_shared_sha256(self):
+        # The same files are in kindle-tailscale and kindle-devkit: a change
+        # in one repository only fails here (sync-shared.sh --stamp / --from).
+        import subprocess
+        p = subprocess.run(["sh", str(HERE / "sync-shared.sh"), "--check"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
 
 
 if __name__ == "__main__":

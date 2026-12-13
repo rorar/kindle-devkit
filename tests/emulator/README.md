@@ -8,10 +8,12 @@ powerd, appmgrd, X and the mesquite WebKit), jailbroken with jb.sh, booted in
 stubs cannot: KPM, powerd, the library launcher, the app in the firmware's
 browser.
 
-The same `setup.sh`, `vm.sh`, `harness.sh`, `matrix.py`, `classify.py`,
-`selftest.py`, `known-quirks.tsv`, `firmware.tsv`, `firmware-candidates.tsv`
-and `ci/` are in kindle-tailscale and kindle-devkit. Only `run.sh` (the
-scenarios) differs.
+Every file of this folder except `run.sh` (the scenarios) and this README is
+the same in kindle-tailscale and kindle-devkit. `shared.sha256` lists them;
+`selftest.py` fails when one differs from it. After a change:
+`sh tests/emulator/sync-shared.sh --stamp`, commit, then in the other
+checkout `sh tests/emulator/sync-shared.sh --from PATH_OF_THIS_CHECKOUT` and
+commit there (`--compare OTHER` shows differences between two checkouts).
 
 ## Nothing of the emulator is in this repository
 
@@ -151,7 +153,8 @@ What a person still does:
 - **Look at a `PACKAGE` row once.** `latest.md` names the failed checks and
   the log. Then either fix the package, fix the test and run
   `matrix.py retest KEY`, or add a line to `known-quirks.tsv` (an emulator
-  quirk as `EMULATOR`, a package bug that stays for now as `PACKAGE-KNOWN`).
+  quirk as `EMULATOR`, behaviour of Amazon's firmware that a device shows too
+  as `FIRMWARE`, a package bug that stays for now as `PACKAGE-KNOWN`).
   From then on the row is `KNOWN`. When such a check passes again, the
   summary says that the line is stale.
 - **Decide about new hardware and new tools**: a Kindle model the emulator
@@ -178,15 +181,46 @@ user who runs the tests; that part has no sandbox.
 
 ### On this PC: systemd user timer
 
-`tests/emulator/ci/` has `kindle-emu-nightly@.service`, `.timer` and
-`kindle-emu-notify@.service`; the head of the service file says how to
-install them. The instance name is the escaped path of the checkout. The
-service ties QEMU's scope to itself (`VM_BIND_UNIT`), so a stop or the
-timeout also ends the VM. A failed run (exit 1 or 3) shows in
-`systemctl --user --failed` and as a desktop notification.
+```sh
+KINDLE_EMU_CACHE=~/emu-cache sh tests/emulator/ci/install-timer.sh --time 02:30 \
+    [--ref main] [--verified FILE]
+```
 
-The timer tests what is checked out. To follow a branch, add a drop-in with
-`ExecStartPre=/usr/bin/git -C %f pull --ff-only`.
+installs `kindle-emu-nightly@.service`, `.timer` and
+`kindle-emu-notify@.service` from `tests/emulator/ci/` as user units, with a
+drop-in per repository (time, cache, branch). Give the two repositories
+different times; they share the instances. The timer has its own checkout
+(`$KINDLE_EMU_CACHE/runner/<package>`, a git worktree with a detached HEAD):
+before each run it checks out the branch (`--ref`, default `main`), so the
+run tests what is committed there, never uncommitted work. Then:
+
+1. `matrix.py guard` checks the disk: at least `EMU_MIN_FREE_GB` (30) free
+   and the cache at most `EMU_CACHE_MAX_GB` (150). If not, it deletes
+   downloads of rows whose instance is ready, then logs older than 30 days;
+   if that is not enough, the run does not start (exit 3).
+2. `matrix.py nightly` runs, under `MemoryMax=2G` for the runner; each QEMU
+   has its own scope with a cap of guest RAM + 1 GiB, bound to the service
+   (`VM_BIND_UNIT`): a stop or the 12 h timeout ends the VMs too.
+   `ci/stop-vms.sh` (ExecStopPost) stops any scope still bound to it.
+3. `latest.md` and `latest.json` in `$KINDLE_EMU_CACHE/matrix/<package>/nightly/`;
+   with `--verified FILE` also this repository's section of FILE, between
+   the lines `<!-- matrix.py report <package>: begin -->` and `... end -->`.
+
+A failed run (exit 1 or 3) shows in `systemctl --user --failed` and as a
+desktop notification. Without `loginctl enable-linger` the timer runs only
+while the user is logged in. `install-timer.sh --uninstall` removes it.
+
+### Expectations from the firmware
+
+The columns `tun` and `kernel` of a row are what the firmware's kernel
+predicts. `fwfacts.py` reads them from the imported firmware: the kernel
+release and `CONFIG_TUN` from the boot image (IKCONFIG), and, in
+kindle-tailscale, which bundled `tun.ko` would load by the rules of
+`package/lib.sh` (exact `proc_version`, or vermagic and symbol CRCs of the
+firmware's own modules from `rootfs.img`). `matrix.py derive` compares every
+row with it; rows that `nightly` pins get their expectation from it before
+their first run (the guess of `MODELS` only until then). A row of
+`firmware.tsv` is never rewritten: a difference is part of its result.
 
 ### On GitHub
 

@@ -1,10 +1,11 @@
 # Starts kindle-emu-nightly@.service every night; see that file.
+# install-timer.sh sets the time per repository in a drop-in.
 [Unit]
 Description=Nightly Kindle emulator matrix for %f
 
 [Timer]
 OnCalendar=*-*-* 01:30:00
-RandomizedDelaySec=30min
+RandomizedDelaySec=10min
 # A night the PC was off is caught up after the next start.
 Persistent=true
 
