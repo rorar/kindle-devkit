@@ -151,6 +151,21 @@ Development
   kdev ui-restart [--force]  start the user interface again if it is down, then check;
                            saves the traces first (kdev-evidence-<time>.txt here)
   kdev log [N]             last N lines of the system log (default 40)
+
+App updates (app kit 3) on this Kindle, with checks
+  kdev update-test APP [STEP] [--repo DIR] [--shots DIR] [--to VERSION]
+                           STEP: setup (a test version of the installed
+                           one, only the version raised, as a repository on
+                           the Kindle; settings saved; update_url to it),
+                           check ("Check now"), install ("Install now"),
+                           downgrade (the updater's way back to the version
+                           before), restore (everything as saved, files
+                           byte-identical to the real build), or all
+                           (default; a summary, exit 1 on a failure).
+                           APP: a kit app, e.g. kindle-tailscale; DIR: its
+                           checkout with dist/repo of the installed version
+                           (default: next to kindle-devkit). KDEV_LOCK: a
+                           lock directory that each step takes.
 EOF
 }
 
@@ -566,5 +581,10 @@ case "${1:-help}" in
     checkup) cmd_checkup ;;
     ui-restart) shift; cmd_ui_restart "$@" ;;
     log) shift; k "tail -n ${1:-40} /var/log/messages" ;;
+    update-test)
+        shift
+        # shellcheck source=/dev/null  # host/update-test.sh, checked on its own
+        . "$(dirname "$(readlink -f "$0")")/update-test.sh"
+        cmd_update_test "$@" ;;
     *) die "unknown command $1 (kdev help)" ;;
 esac

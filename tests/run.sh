@@ -1688,6 +1688,15 @@ if command -v bash >/dev/null 2>&1 && env -u KINDLE_HOST true 2>/dev/null; then
     check "kdev reset refuses other arguments" '$KD reset now 2>&1 | grep -q "usage: kdev reset"'
     check "kdev quick and remember check their arguments" '$KD quick "on;id" 2>&1 | grep -q "usage: kdev quick" && $KD quick awake-2h 2>&1 | grep -q "usage: kdev quick" && $KD quick 2>&1 | grep -q "usage: kdev quick" && $KD remember yes 2>&1 | grep -q "usage: kdev remember" && $KD quick awake-1h,refresh 2>&1 | grep -q "KINDLE_HOST is not set" && $KD remember on 2>&1 | grep -q "KINDLE_HOST is not set"'
     check "kdev help lists reset, remember and quick" '$KD help | grep -q "kdev reset \[-y\]" && $KD help | grep -q "kdev remember on|off" && $KD help | grep -q "kdev quick off|on|LIST"'
+    # kdev update-test: arguments, plan and lock, all before the Kindle
+    KU="env -u KINDLE_HOST -u KINDLE_TS_HOST -u KDEV_LOCK -u KDEV_UPDATE_TEST_REPO KDEV_CONFIG=$R/no-config KDEV_UPDATE_TEST_DIR=$R/ut bash $REPO/host/kdev"
+    check "kdev update-test refuses a missing or bad app, step, option or version" 'for a in "" "a;b" "kindle-devkit bogus" "kindle-devkit check extra" "kindle-devkit --what" "kindle-devkit check --to 1.x" "kindle-devkit check --repo"; do out=$($KU update-test $a 2>&1); [ $? = 1 ] && echo "$out" | grep -q "usage: kdev update-test APP" || exit 1; done'
+    check "kdev update-test setup needs the checkout of the app" 'out=$($KU update-test kindle-devkit setup --repo "$R/none" 2>&1); [ $? = 1 ] && echo "$out" | grep -q "no checkout of kindle-devkit at"'
+    check "kdev update-test check without a setup fails before it connects" 'out=$($KU update-test kindle-tailscale check 2>&1); [ $? = 1 ] && echo "$out" | grep -q "no test planned for kindle-tailscale: run setup first" && echo "$out" | grep -q "== kindle-tailscale check: FAIL" && ! echo "$out" | grep -q KINDLE_HOST'
+    KL="env -u KINDLE_HOST -u KINDLE_TS_HOST KDEV_CONFIG=$R/no-config KDEV_UPDATE_TEST_DIR=$R/ut KDEV_LOCK=$R/lock KDEV_LOCK_WAIT=0 bash $REPO/host/kdev"
+    check "kdev update-test waits for a busy device lock and leaves it" 'mkdir "$R/lock" && out=$($KL update-test kindle-devkit restore 2>&1); [ $? = 1 ] && echo "$out" | grep -q "device lock busy" && [ -d "$R/lock" ] && rmdir "$R/lock"'
+    check "kdev update-test takes and gives back a free lock" 'out=$($KL update-test kindle-devkit downgrade 2>&1); [ $? = 1 ] && echo "$out" | grep -q "run setup first" && [ ! -e "$R/lock" ]'
+    check "kdev help lists update-test" '$KD help | grep -q "kdev update-test APP \[STEP\]"'
 else
     skip "power: kdev on the computer" "bash and GNU env"
 fi

@@ -176,12 +176,28 @@ kdev dialogs on             # always close "Cloud Not Available" by itself
 kdev crash capture on       # record X crashes (troubleshooting; changes core_pattern)
 kdev crash pull             # copy the X cores here and show where X stopped
 kdev reset                  # back to the start, the language stays (asks "Really? [y/N]")
+kdev update-test kindle-tailscale  # test an app update on this Kindle and go back (see below)
 kdev help                   # all commands
 ```
 
 `kdev status` prints one `name=value` line per fact, for example `awake=on`, `awake_mode=timed` or `infinite`, `awake_left_min=95` or `inf`, `awake_until=18:00`, `battery=58`, `charging=false`, `battery_guard=15`, `ssh=on`, `ssh_port=22`, `wifi_address=192.0.2.17`. After a mode ended it shows `awake_ended=time`, `battery` or `off`. For the light: `light=15`, `light_max=24`, `light_user=15` (the saved level, only when kindle-devkit changed the light), `light_dimmed=true` or `false`, `light_awake`, `light_dim_after`, `light_dim` and `touch_detect=true` (the Kindle reports touches). At the end: `remember=on` or `off`, `autostart=on` or `off` (the job exists), `no_autostart=true` (only if the kill switch exists) and `quick_actions=awake-4h,awake-off` (the entries in the library), then `auto_dismiss_dialogs=on` or `off`, `dialog_watcher=on` or `off` (the watcher runs), `dialogs_dismissed=2` (closed since the start) and `dialog_last=11:02 cloud-not-available-en`, then `ui_watchdog=on` or `off`, `x_restarts=1` (only after an X crash), `ui_crash_last=/mnt/us/kindle-devkit/crash-20261213-151045.log` (only if there is one), and last `crash_capture=on` or `off`, `core_pattern=ours` or `system` and `cores=0`.
 
 On the Kindle itself the same works with `kpm launch kindle-devkit awake-on 4h`, `awake-on inf`, `awake-on until 18:00`, `awake-off`, `light 5`, `light restore`, `light status`, `power ui`, `power refresh`, `power reboot`, `power poweroff`, `remember on`, `remember off`, `remember status`, `quick LIST`, `dismiss`, `dialogs on`, `dialogs off`, `dialogs status`, `ui-watchdog on`, `ui-watchdog off`, `ui-watchdog status`, `reset` and `status`.
+
+### Test an app update on the Kindle
+
+`kdev update-test APP [STEP]` runs the self-update of a kit app (app kit 3; `kindle-tailscale`, `kindle-devkit` or another) on the connected Kindle and puts everything back. The test version is the real build of the installed version from `dist/repo/` of the app's checkout (`--repo DIR`; default: the folder next to kindle-devkit) with only the version raised and a "What is new" text; it is never published.
+
+| Step | What it does and checks |
+| --- | --- |
+| `setup` | Checks that the installed files are the real build, makes the test version (patch + 1, or `--to X.Y.Z`), saves settings, update state, library entry, KPM repositories, autostart job, `core_pattern` and (kindle-tailscale) tailscaled with a hash of its login, copies the test repository to `/mnt/us/update-test/APP` and sets `update_url` to it. |
+| `check` | Opens the app and asks its app server `update-check`, as **Check now** does. State `available` with the test version, "What is new", the `# Icon:` line of the library entry is the badge; screenshots of the page and the library. |
+| `install` | `update-install`, as **Install now** does; follows `running` to `updated`, the new version, the update log, the kit's health check again, the tile `updated`. A loop on the Kindle samples every 2 s: state, tile, version; kindle-tailscale: tailscaled's PID, `BackendState`, `tailscale0`, a page through its proxy; kindle-devkit: keep-awake and its watchers. |
+| `downgrade` | **OK** on the note, then the updater's way back: a live `update.pid` makes `uninstall.sh` keep everything, `kpm -y uninstall APP`, `kpm -y install file://BACKUP` (the backup the update made, if it has the files of the real build), the kit's health check. Same samples. |
+| `restore` | `update_url`, update state and KPM repositories as saved, `/mnt/us/update-test` removed; checks the installed files byte for byte against the real build, settings and library entry against the saved ones, and `kdev checkup`. |
+| `all` | The five steps (default); `restore` also after a failure. A summary, exit code 0 only if all passed. |
+
+Each step waits until the user interface runs and prints `ok`, `FAIL` and `info` lines with times; a crash of X during a step (the firmware counter `x.restarts` grew) is a `FAIL`, because the interface restarted under the test. The files (plan, saved state, the samples of each run) are in `~/.local/state/kindle-devkit/update-test/APP`, screenshots in `shots/` there or in `--shots DIR`. `KDEV_LOCK=DIR` makes each step take a lock directory shared with other tools (tries every 30 s for `KDEV_LOCK_WAIT` seconds, default 1200). Tailscale stays logged in; the Kindle does not restart.
 
 ## Settings
 
@@ -271,7 +287,7 @@ sh tests/run.sh             # device logic, app server, session, texts; also run
 sh tests/check-i18n.sh      # language files complete
 node tests/kit-web.js package/appkit/web/appkit.js package/app/waf/app.js package/app/waf/index.html   # touch and loading screen of the kit, buttons of the app
 sh tools/icons.sh           # all tiles and app.png again from tools/icons/ (needs Pillow and rsvg-convert)
-shellcheck host/kdev tools/build.sh tools/icons.sh
+shellcheck host/kdev host/update-test.sh tools/build.sh tools/icons.sh
 shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/scriptlets/*.sh tests/*.sh
 ```
 

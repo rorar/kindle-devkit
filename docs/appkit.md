@@ -533,6 +533,10 @@ Server actions (`reply_update`): `update-status`, `update-check` (in the backgro
 
 A test source on USB storage works the same: copy `dist/repo/` to the Kindle and set `update_url=file:///mnt/us/FOLDER/manifest.v2.json`.
 
+### Testing on a Kindle
+
+`kdev update-test APP` (kindle-devkit's `host/kdev`, see its README) does this for any kit app and checks every step on the real device: a test version that differs from the installed real build only in the version of `manifest.json`; **Check now** and **Install now** through the app server of the open app (`update-check`, `update-install`); the states, the `# Icon:` line of the library entry, the update log and `ak-update health`; while the update runs, samples every 2 s on the Kindle (for kindle-tailscale: tailscaled's PID, `BackendState`, `tailscale0` and a page through its proxy). The way back to the version before is the updater's rollback (`updater.sh`, `fail`): with a live `update.pid`, `uninstall.sh` keeps settings, programs and the autostart job (`ak_update_keep_on_uninstall`); then `kpm -y uninstall APP` and `kpm -y install file://BACKUP` with the backup the update made, and `ak-update health`. KPM 0.2.4 does not install a lower version over a higher one, so there is no shorter way back. `restore` checks the installed files byte for byte against the real build.
+
 ## Folder picker
 
 `AK.folderPicker(start, onPick, o)` lets the user choose a folder on the USB storage: the path, **One level up** (with `icons/up.svg`), the subfolders (a tap opens one; the list scrolls with the finger in an `ak-scroll` box), **Cancel** and **Choose this folder**, which calls `onPick(path)`. Ids: `ak-folder-up`, `ak-folder-N` (row N), `ak-folder-ok`, `ak-folder-cancel`. A start folder that cannot be read falls back to `/mnt/us`. `o` (optional): `{action, title, onCancel, edit, mkdirAction, renameAction}`.
