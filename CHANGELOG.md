@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.2] - 2026-12-15
+
+<!-- update-action: none -->
+
+App updates checks when it opens, so "The app is up to date" means now (app kit 3.3).
+
+### Changed
+
+- **App updates checks when it opens.** "The app is up to date." only said what the last check found, and that check could be hours or days old; it read like a statement about now, and invited closing the dialog without a check. Now, with Wi-Fi, opening **App updates** starts a check at once: the line shows **Checking** with the moving dots, then **The app is up to date.** with the time of this check (or the offered version, or why the check did not work). It installs nothing, it is a check like **Check now**. It is left out when a check that worked ended less than a minute ago (the dialog opened again at once; the line shows the time of that check), and while an update runs; a check that already runs (in the background, or the one started before the dialog was closed) is followed, not started a second time.
+- **Without Wi-Fi App updates says what is true.** It starts no check, and the line says **At the last check on TIME the app was up to date.**, with the hint **No Wi-Fi. Switch Wi-Fi on to check.** (German: **Beim letzten Prüfen am ZEIT war die App aktuell.**, **Kein WLAN. Zum Prüfen WLAN einschalten.**). Before the first check it stays **Not checked yet.**; a check that did not work keeps its texts. The banner at the top of the app and the library tile never claimed the app was up to date, so they stay as they are.
+- App kit 3.3 (see the table in `docs/appkit.md`): `update-check?why=open`, `ak_update_check open`, status field `wifi`, `checked` is the time the answer was read, 2 texts. Nothing was removed or renamed.
+
 ## [0.8.1] - 2026-12-14
 
 <!-- update-action: none -->

@@ -1146,32 +1146,60 @@ var AK = (function () {
         }
         return html + "</div>";
     }
-    // updKnown(u) is what the app knows about updates (kit 3.2), as
-    // {line: the bold status line (HTML), hints: smaller lines (text)}:
+    // updKnown(u, checking) is what the app knows about updates (kit 3.2),
+    // as {line: the bold status line (HTML), hints: smaller lines (text)}:
     // checking (with dots), an offered, running (with dots) or failed
     // update, else what the last check said: it did not work (when, why),
     // the app is up to date, or there was no check yet. "Up to date" only
-    // after a check that worked, with its time.
+    // after a check that worked, with its time. Without Wi-Fi (kit 3.3:
+    // u.wifi false, so the dialog could not check when it opened) the
+    // line says what is true: when the app was up to date ("At the last
+    // check on TIME ..."), and a hint says that there is no Wi-Fi.
     function updKnown(u, checking) {
         var failed = !!u.check_error, k = { line: "", hints: [] }, failText = kt("updCheckFailed", updDate(u.check_failed));
-        if (checking || u.checking) { k.line = dotsHtml(kt("updChecking")); }
+        var busy = checking || u.checking, offline = u.wifi === false && !busy, past = false;
+        if (busy) { k.line = dotsHtml(kt("updChecking")); }
         else if (u.state === "available") { k.line = esc(kt("updAvailable", u.version)); }
         else if (u.state === "running") { k.line = dotsHtml(kt("updRunning", u.version)); }
         else if (u.state === "failed") { k.line = esc(kt("updFailed", u.version)); }
         else if (failed) { k.line = esc(failText); }
+        else if (u.checked && offline) { k.line = esc(kt("updLatestAt", updDate(u.checked))); past = true; }
         else if (u.checked) { k.line = esc(kt("updLatest")); }
         else { k.line = esc(kt("updNotChecked")); }
-        if (failed && !checking && !u.checking) {
+        if (failed && !busy) {
             if (k.line !== esc(failText)) { k.hints.push(failText); }
             k.hints.push(updWhy(u.check_error));
             k.hints.push(kt("updLastOk", updDate(u.checked)));
-        } else if (u.checked) {
+        } else if (u.checked && !past) {
             k.hints.push(kt("updLast", updDate(u.checked)));
         }
+        // (a check that failed for want of Wi-Fi says so in its reason)
+        if (offline && u.check_error !== "wifi") { k.hints.push(kt("updNoWifi")); }
         return k;
     }
+    // When App updates opens (kit 3.3) it checks at once if there is
+    // Wi-Fi: the line then says what is true now, not what a check hours
+    // or days ago said. Not when a check that worked ended less than
+    // UPD_FRESH_S seconds ago (the dialog opened again at once: the same
+    // answer, for the price of Wi-Fi, a fetch and two e-ink redraws; the
+    // line still shows its time), not while an update runs, and never a
+    // second check while one runs: the dialog follows it (a check in the
+    // background has u.checking; one that this page started, also after
+    // the dialog was closed and opened again, is updRun). A check never
+    // installs; it is a check like "Check now", without recording a
+    // missing Wi-Fi as a failed check.
+    var UPD_FRESH_S = 60;
+    var updRun = { at: 0, before: null }, updGen = 0;
+    function updFresh(u) {
+        var age = now() / 1000 - (u.checked || 0);
+        return !!u.checked && !u.check_error && age >= 0 && age < UPD_FRESH_S;
+    }
+    function updRunning() { return updRun.before !== null && now() - updRun.at < 70000; }
+    function updWants(u) {
+        return u.wifi === true && !u.checking && u.state !== "running" && !updFresh(u);
+    }
     function updateDialog(s, o) {
-        var u = (s && s.update) || {}, checking = false, tries = 0, before = null;
+        var u = (s && s.update) || {}, checking = false, tries = 0, before = null, gen = ++updGen;
         o = o || {};
         function draw() {
             var html = '<div class="dtitle">' + esc(kt("updTitle")) + "</div>", k = updKnown(u, checking), i;
@@ -1199,30 +1227,51 @@ var AK = (function () {
                 updRow("interval", u.interval, [["daily", kt("updDaily")], ["weekly", kt("updWeekly")], ["monthly", kt("updMonthly")]],
                        u.auto !== "off" && u.interval !== "off");
             html += buttonPair(ibutton("#close", esc(kt("updClose")), "close", "cancel", "ak-upd-close"),
-                               ibutton("#check", esc(kt("updCheckNow")), "search", checking ? "inactive" : "", "ak-upd-check"));
+                               ibutton("#check", esc(kt("updCheckNow")), "search", checking || u.checking ? "inactive" : "", "ak-upd-check"));
             dialog(html, act);
         }
         function took(data) {
             if (data && data.update) { u = data.update; if (data.package) { s.package = data.package; } }
         }
+        // mine(): this dialog is the one on the screen (not closed, not
+        // another dialog such as What is new over it).
+        function mine() { return dialogOpen() && onAction === act; }
         // mark() is what changes when a check ends: the time of the last
         // check that worked or did not work.
         function mark() { return (u.checked || 0) + "/" + (u.check_failed || 0); }
+        function done(data) {
+            checking = false;
+            before = null;
+            updRun.before = null;
+            if (mine()) { draw(); }
+            if (o.done) { o.done(data); }
+        }
         function wait() {
             // The check runs in the background; ask until it ended (60 s at
             // most). After "Check now" it has ended when its result is there
             // (a time changed), or after 3 answers without it (a check that
             // did not start, such as one already running elsewhere).
             api("update-status", function (data) {
+                if (gen !== updGen) { return; } // a newer App updates follows
                 took(data);
                 tries++;
                 if (tries < 30 && (u.checking || (before !== null && mark() === before && tries < 3))) {
                     schedule("ak-upd", wait, 2000); return;
                 }
-                checking = false;
-                before = null;
-                if (dialogOpen()) { draw(); }
-                if (o.done) { o.done(data); }
+                done(data);
+            });
+        }
+        // check(open) starts a check: "Check now", or (open) the one when
+        // the dialog opens, which the server leaves out without Wi-Fi.
+        function check(open) {
+            checking = true; tries = 0; before = mark();
+            updRun.at = now(); updRun.before = before;
+            draw();
+            api("update-check" + (open ? "?why=open" : ""), function (data, code) {
+                if (gen !== updGen) { return; }
+                took(data);
+                if (open && code === 200 && !u.checking) { done(data); return; }
+                schedule("ak-upd", wait, 2000);
             });
         }
         function act(a, btn) {
@@ -1231,20 +1280,39 @@ var AK = (function () {
             if (a === "#changes") { updChangesDialog(u, draw); return; }
             if (a === "#install") { updInstall(o, draw, u); return; }
             if (a === "#act") { updAct(o, draw, u); return; }
-            if (a === "#check") {
-                checking = true; tries = 0; before = mark(); draw();
-                api("update-check", function (data) { took(data); schedule("ak-upd", wait, 2000); });
-                return;
-            }
+            if (a === "#check") { check(false); return; }
             if (a && a.indexOf("auto:") === 0) {
                 updApi("update-set?k=update_auto&v=" + a.substring(5), o, function (data) { took(data); draw(); });
             } else if (a && a.indexOf("interval:") === 0) {
                 updApi("update-set?k=update_check&v=" + a.substring(9), o, function (data) { took(data); draw(); });
             }
         }
-        draw();
-        // a check that runs already (in the background): follow it
-        if (u.checking) { tries = 0; schedule("ak-upd", wait, 2000); }
+        if (updRunning()) {
+            // the check that this page started is still running: follow it
+            checking = true; tries = 0; before = updRun.before;
+            draw();
+            schedule("ak-upd", wait, 2000);
+        } else if (u.checking) {
+            // a check that runs already (in the background): follow it
+            draw();
+            tries = 0; schedule("ak-upd", wait, 2000);
+        } else if (updWants(u)) {
+            check(true);
+        } else {
+            draw();
+            // The status of the app may be some seconds old: without Wi-Fi
+            // in it, ask once more whether there is Wi-Fi now.
+            if (u.wifi === false) {
+                api("update-status", function (data) {
+                    var was = JSON.stringify(u);
+                    if (gen !== updGen || !mine()) { return; }
+                    took(data);
+                    if (u.checking) { tries = 0; draw(); schedule("ak-upd", wait, 2000); }
+                    else if (updWants(u)) { check(true); }
+                    else if (JSON.stringify(u) !== was) { draw(); } // (e-ink: no redraw for nothing)
+                });
+            }
+        }
     }
 
     // ------------------------------------------------------------ timers

@@ -2080,10 +2080,13 @@ echo "NOT_CONNECTED" >"$STATE/wifi"
 lib set_setting update_url "https://example.invalid/r/manifest.v2.json"
 check "without Wi-Fi a check from the network waits" '[ "$($L ak-update check force)" = wifi ]'
 check "without Wi-Fi an install from the network waits" '[ "$($L ak-update install)" = wifi ] && [ "$(upd state)" = available ]'
-check "Check now without Wi-Fi is a check that did not work: the reason and its time, the last good check stays" 'c0=$(upd checked) && [ "$($L ak-update check force)" = wifi ] && [ "$(upd check_error)" = wifi ] && [ -n "$(upd check_failed)" ] && [ "$(upd checked)" = "$c0" ] && ( cd "$R"; . "$PKG_DIR/lib.sh"; kit_status_fields ) | grep -q "\"check_error\":\"wifi\",\"check_failed\":[0-9][0-9]*}"'
+check "Check now without Wi-Fi is a check that did not work: the reason and its time, the last good check stays" 'c0=$(upd checked) && [ "$($L ak-update check force)" = wifi ] && [ "$(upd check_error)" = wifi ] && [ -n "$(upd check_failed)" ] && [ "$(upd checked)" = "$c0" ] && ( cd "$R"; . "$PKG_DIR/lib.sh"; kit_status_fields ) | grep -q "\"check_error\":\"wifi\",\"check_failed\":[0-9][0-9]*,\"wifi\":false}"'
 check "the background check without Wi-Fi tried nothing and records nothing" 'lib ak_upd_set checked 0 tried 0 check_error "" && [ "$($L ak-update check)" = wifi ] && [ -z "$(upd check_error)" ]'
+check "the check when App updates opens, without Wi-Fi: tries nothing, records nothing (kit 3.3)" 'lib ak_upd_set checked 0 tried 0 check_error "" && [ "$($L ak-update check open)" = wifi ] && [ -z "$(upd check_error)" ] && [ "$(upd tried)" = 0 ]'
+check "the status says whether a check can reach its source: no Wi-Fi" '( cd "$R"; . "$PKG_DIR/lib.sh"; kit_status_fields ) | grep -q "\"wifi\":false}"'
 lib set_setting update_url ""
-check "a file:// source needs no Wi-Fi" '[ "$($L ak-update check force)" = available ]'
+check "a file:// source needs no Wi-Fi (also in the status)" '( cd "$R"; . "$PKG_DIR/lib.sh"; kit_status_fields ) | grep -q "\"wifi\":true}" && [ "$($L ak-update check force)" = available ]'
+check "the check when App updates opens is not held back by the interval (kit 3.3)" 't0=$(date +%s) && lib ak_upd_set checked "$t0" && [ "$($L ak-update check)" = notdue ] && [ "$($L ak-update check open)" = available ] && [ "$(upd checked)" -ge "$t0" ]'
 check "a check that worked clears the failure" '[ -z "$(upd check_error)" ] && ( cd "$R"; . "$PKG_DIR/lib.sh"; kit_status_fields ) | grep -q "\"check_error\":\"\","'
 lib set_setting update_url "file://$R/repo/missing/manifest.v2.json"
 check "a source without an answer: check_error fetch" '[ "$($L ak-update check force)" = fetch ] && [ "$(upd check_error)" = fetch ]'
@@ -2263,6 +2266,15 @@ check "update-status answers the update fields" 'ureq "/api/update-status?t=$AK_
 check "update-set changes update_auto and refuses other names" 'ureq "/api/update-set?t=$AK_TOKEN&k=update_auto&v=check" | head -n 1 | grep -q " 200 " && [ "$(lib get update_auto)" = check ] && ureq "/api/update-set?t=$AK_TOKEN&k=lang&v=de" | head -n 1 | grep -q " 400 "'
 check "update-install without an offered version answers 409 none" 'ureq "/api/update-install?t=$AK_TOKEN" | tail -n 1 | grep -q "\"error\":\"none\""'
 check "update-dismiss ends the note" 'ureq "/api/update-dismiss?t=$AK_TOKEN" | tail -n 1 | grep -q "\"state\":\"none\""'
+# App updates opens (kit 3.3): update-check?why=open
+echo "NOT_CONNECTED" >"$STATE/wifi"
+lib set_setting update_url "https://example.invalid/r/manifest.v2.json"
+lib ak_upd_set check_error "" check_failed "" tried 7
+check "update-check?why=open without Wi-Fi: 200, wifi false, no check started or recorded" 'ureq "/api/update-check?why=open&t=$AK_TOKEN" >"$R/uc.out" && head -n 1 "$R/uc.out" | grep -q " 200 " && tail -n 1 "$R/uc.out" | grep -q "\"checking\":false,.*\"wifi\":false}" && sleep 1 && [ -z "$(upd check_error)" ] && [ "$(upd tried)" = 7 ] && [ ! -d "$RUNDIR/update-check.lock" ]'
+check "update-check (Check now) without Wi-Fi still records the missing Wi-Fi" 'ureq "/api/update-check?t=$AK_TOKEN" | head -n 1 | grep -q " 202 " && _n=0; while [ -z "$(upd check_error)" ] && [ $_n -lt 20 ]; do sleep 0.25; _n=$((_n + 1)); done; [ "$(upd check_error)" = wifi ]'
+rm -f "$STATE/wifi"
+lib set_setting update_url ""
+check "update-check?why=open with a reachable source: 202, a check runs and records its time" 'lib ak_upd_set checked 1 && ureq "/api/update-check?why=open&t=$AK_TOKEN" | head -n 1 | grep -q " 202 " && _n=0; while [ "$(upd checked)" = 1 ] && [ $_n -lt 40 ]; do sleep 0.25; _n=$((_n + 1)); done; [ "$(upd checked)" -gt 1 ] && [ -z "$(upd check_error)" ]'
 unset AK_TOKEN AK_PORT AK_API
 sh "$PKG_DIR/uninstall.sh" >/dev/null 2>&1
 check "the full uninstall removes the update folder" '[ ! -e "$UD" ]'

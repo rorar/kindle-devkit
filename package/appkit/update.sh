@@ -272,19 +272,23 @@ ak_update_check_failed() {
     echo "$1"
 }
 
-# ak_update_check [force]: reads the update source and records the newest
-# version. Without "force" only when due and with Wi-Fi (a file://
-# source needs none). Prints a result word: available, latest, wifi,
-# fetch, source, notdue, busy. 0 on a successful check. A check that was
-# tried and did not work is recorded (ak_update_check_failed): no
-# answer (fetch), no version of the app in the answer (source), and no
-# Wi-Fi for "Check now" (force; the background step without Wi-Fi did
-# not try anything).
+# ak_update_check [force|open]: reads the update source and records the
+# newest version. Without an argument (the background step) only when due
+# and with Wi-Fi (a file:// source needs none); "force" ("Check now") and
+# "open" (kit 3.3: App updates was opened) also when not due. Prints a
+# result word: available, latest, wifi, fetch, source, notdue, busy. 0 on
+# a successful check. A check that was tried and did not work is recorded
+# (ak_update_check_failed): no answer (fetch), no version of the app in
+# the answer (source), and no Wi-Fi for "Check now" (force; the
+# background step and "open" without Wi-Fi did not try anything). A check
+# never installs. "checked" is the time the answer was read (kit 3.3; it
+# was the start of the check).
 ak_update_check() {
     ak_update_enabled || { echo off; return 1; }
-    if [ "${1:-}" != force ]; then
-        ak_update_due || { echo notdue; return 1; }
-    fi
+    case "${1:-}" in
+        force|open) ;;
+        *) ak_update_due || { echo notdue; return 1; } ;;
+    esac
     if ak_update_busy; then echo busy; return 1; fi
     if ak_update_needs_wifi && ! ak_wifi_up; then
         if [ "${1:-}" = force ]; then ak_update_check_failed wifi; else echo wifi; fi
@@ -296,7 +300,7 @@ ak_update_check() {
         # a check that ended without cleaning up (killed) leaves the lock
         if [ -n "$(find "$_au_lock" -prune -mmin +5 2>/dev/null)" ]; then
             rm -rf "$_au_lock"; mkdir "$_au_lock" 2>/dev/null || { echo busy; return 1; }
-        elif [ "${1:-}" = force ]; then
+        elif [ "${1:-}" = force ] || [ "${1:-}" = open ]; then
             # "Check now" while a background check runs: its answer counts.
             _au_w=0
             while [ -d "$_au_lock" ] && [ "$_au_w" -lt 180 ]; do sleep 1; _au_w=$((_au_w + 1)); done
@@ -326,6 +330,7 @@ ak_update_check() {
         ak_update_check_failed source; return 1
     fi
     cp -f "$_au_m" "$AK_UPDATE_DIR/manifest.json" 2>/dev/null
+    _au_now=$(date +%s)
     _au_cur=$(package_version)
     _au_state=$(ak_upd_get state)
     ak_upd_set checked "$_au_now" latest "$_au_latest" check_error ""
@@ -832,7 +837,7 @@ ak_update_fields() {
     [ -n "$_au_pa" ] && _au_pf=$(cat "$AK_UPDATE_PENDING" 2>/dev/null)
     _au_url=$(get update_url)
     _au_l=$(lang)
-    printf '"update":{"enabled":true,"state":%s,"version":%s,"from":%s,"error":%s,"checked":%s,"latest":%s,"auto":%s,"interval":%s,"custom_url":%s,"changes":%s,"waiting":%s,"checking":%s,"action":%s,"reason":%s,"pending":%s,"pending_version":%s,"pending_reason":%s,"check_error":%s,"check_failed":%s}' \
+    printf '"update":{"enabled":true,"state":%s,"version":%s,"from":%s,"error":%s,"checked":%s,"latest":%s,"auto":%s,"interval":%s,"custom_url":%s,"changes":%s,"waiting":%s,"checking":%s,"action":%s,"reason":%s,"pending":%s,"pending_version":%s,"pending_reason":%s,"check_error":%s,"check_failed":%s,"wifi":%s}' \
         "$(json_str "$_au_s")" "$(json_str "$(ak_upd_get version)")" "$(json_str "$(ak_upd_get from)")" \
         "$(json_str "$(ak_upd_get error)")" "$(json_num "$(ak_upd_get checked)")" "$(json_str "$(ak_upd_get latest)")" \
         "$(json_str "$(get update_auto)")" "$(json_str "$(get update_check)")" "$(json_str "$_au_url")" \
@@ -842,7 +847,16 @@ ak_update_fields() {
         "$(json_str "$(printf '%s\n' "$_au_of" | ak_reason_of "$_au_l")")" \
         "$(json_str "$_au_pa")" "$(json_str "$(ak_pend_get version)")" \
         "$(json_str "$(printf '%s\n' "$_au_pf" | ak_reason_of "$_au_l")")" \
-        "$(json_str "$(ak_upd_get check_error)")" "$(json_num "$(ak_upd_get check_failed)")"
+        "$(json_str "$(ak_upd_get check_error)")" "$(json_num "$(ak_upd_get check_failed)")" \
+        "$(ak_update_reachable && echo true || echo false)"
+}
+
+# ak_update_reachable: 0 if a check could reach the update source now:
+# Wi-Fi is connected, or the source is a file:// one that needs none. The
+# status field "wifi" (kit 3.3): App updates checks at once when it opens
+# with it, and without it says when the app was up to date.
+ak_update_reachable() {
+    ! ak_update_needs_wifi || ak_wifi_up
 }
 
 # ak_reason_of LANG reads key=value lines (stdin) and prints reason_LANG,
@@ -873,7 +887,7 @@ ak_update_remove() {
 # ---------------------------------------------------------------- launch
 
 # ak_update_cmd SUB [ARG ...]: the launch action "ak-update".
-#   check [force]       check now (force: also when not due)
+#   check [force|open]  check now (force, open: also when not due)
 #   install [MODE]      start the update (manual or auto)
 #   auto                the background step (check, maybe install)
 #   tick                start the background step if due

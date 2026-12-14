@@ -355,25 +355,31 @@ library_tile_shot() {
 dk_open() { # [AUTOTEST]: open the app (a new page load with AUTOTEST)
     vm_ssh "cd /tmp; AK_AUTOTEST='${1:-}' sh $DK_PKG/launch.sh app >/dev/null 2>&1; true"
 }
-# What App updates says, and the moving dots (kit 3.2), in German: the
-# dialog before any check ("Noch nicht geprüft."), "Prüfe" after "Jetzt
-# prüfen" while the check waits for its source (a FIFO in /tmp that the
-# test fills later, so the check runs as long as needed), the result ("Die
-# App ist aktuell." with its time), a check without Wi-Fi (the default
-# source on GitHub; the guest has none), and the banner while an update
-# runs (an updater stand-in: a sleep as update.pid). Frames a few hundred
-# ms apart must show the three steps of the dots; screenshots dk-st-*.png,
-# frames dk-st-*-N.ppm.gz.
+# What App updates says, and the moving dots (kit 3.2, 3.3), in German.
+# The guest has no Wi-Fi, so the default source (GitHub) is out of reach;
+# a file:// source needs none. Without Wi-Fi and before any check: "Noch
+# nicht geprüft." and "Kein WLAN", no check. With a reachable source the
+# dialog checks when it opens (kit 3.3): "Prüfe" with dots that step while
+# the check waits for its source (a FIFO in /tmp that the test fills
+# later); the dialog opened again meanwhile follows that check instead of
+# starting another; then "Die App ist aktuell." with its time; opened
+# again within 60 s, no new check. Without Wi-Fi again: "Beim letzten
+# Prüfen am ... war die App aktuell." and "Kein WLAN", nothing recorded;
+# "Jetzt prüfen" without Wi-Fi is a check that did not work. Then the
+# banner while an update runs (an updater stand-in: a sleep as
+# update.pid). Frames a few hundred ms apart must show the three steps of
+# the dots; screenshots dk-st-*.png, frames dk-st-*-N.ppm.gz.
 # distinct FILE.ppm...: the number of different images among FILEs, below
 # the status bar (its clock may change between two frames): the last 1248
 # of 1448 rows of 1072 RGB pixels.
 distinct() { local f; for f in "$@"; do tail -c $((1248 * 1072 * 3)) "$f" | md5sum; done | sort -u | wc -l; }
 sc_dk_updstatus() {
     ensure_installed
-    local dir=$LOG_DIR/$VM_ROW i
+    local dir=$LOG_DIR/$VM_ROW i tried
     mkdir -p "$dir"
     dk_set lang de
     dk_set update_auto off
+    dk_set update_url ""
     vm_ssh "cd /tmp; lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; rm -f /mnt/us/kindle-devkit/update/state; true"
     # The first opening after an install may take longer than the test
     # hook's first tap (4 s): open once without taps first.
@@ -382,20 +388,29 @@ sc_dk_updstatus() {
     dk_open b-updates
     sleep 12
     vm_screenshot "$dir/dk-st-never.png"
-    hcheck "status before any check: no checked, no check_error" test -z "$(upd_get kindle-devkit checked)$(upd_get kindle-devkit check_error)"
+    hcheck "no Wi-Fi, never checked: the dialog started no check (no checked, tried, check_error)" \
+        test -z "$(upd_get kindle-devkit checked)$(upd_get kindle-devkit tried)$(upd_get kindle-devkit check_error)"
     # A source that answers only when the test says so.
     vm_ssh "rm -rf /tmp/slowrepo; mkdir -p /tmp/slowrepo && mkfifo /tmp/slowrepo/manifest.v2.json"
     dk_set update_url "file:///tmp/slowrepo/manifest.v2.json"
-    dk_open b-updates,ak-upd-check
-    # The tap drew "Prüfe" before the server started the check (the lock).
+    # Only opened, no tap on "Jetzt prüfen": the dialog checks by itself.
+    dk_open b-updates
     vm_wait_guest 60 "test -d $DK_RUN/update-check.lock" || true
-    check "Jetzt prüfen started a check that waits for its source" "test -d $DK_RUN/update-check.lock"
+    check "opening App updates with a reachable source started a check that waits for its source" "test -d $DK_RUN/update-check.lock"
     sleep 3
+    vm_screenshot "$dir/dk-st-open-checking.png"
     # A screenshot takes about 70 ms; 12 frames 0.3 s apart span two rounds
     # of the dots (0.6 s a step). The guest's timers may run late under
     # load, so a step can be shorter in one place: at least the 3 steps.
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do vm_screenshot "$dir/dk-st-checking-$i.ppm"; sleep 0.25; done
     hcheck "the frames while checking show the steps of the dots: $(distinct "$dir"/dk-st-checking-*.ppm) different of 12" test "$(distinct "$dir"/dk-st-checking-*.ppm)" -ge 3
+    # Opened again (a new page load) while that check runs: it follows it.
+    tried=$(upd_get kindle-devkit tried)
+    dk_open b-updates
+    sleep 10
+    vm_screenshot "$dir/dk-st-follow.png"
+    g "ps | grep '[a]k-update check'"
+    hcheck "opened again while the check runs: no second check started (tried $tried)" test "$(upd_get kindle-devkit tried)" = "$tried"
     vm_ssh "cat /mnt/us/test-repos/$(dk_repo)/manifest.v2.json >/tmp/slowrepo/manifest.v2.json"
     sleep 8
     vm_screenshot "$dir/dk-st-current.png"
@@ -403,8 +418,20 @@ sc_dk_updstatus() {
     vm_screenshot "$dir/dk-st-current-0.ppm"
     for i in 1 2 3; do vm_screenshot "$dir/dk-st-current-$i.ppm"; sleep 0.3; done
     hcheck "after the check nothing moves any more" test "$(distinct "$dir"/dk-st-current-*.ppm)" -eq 1
+    # Opened again at once (well within 60 s): the fresh check counts.
+    tried=$(upd_get kindle-devkit tried)
+    dk_open b-updates
+    sleep 10
+    vm_screenshot "$dir/dk-st-again.png"
+    hcheck "opened again within 60 s of a check that worked: no new check (tried $tried)" test "$(upd_get kindle-devkit tried)" = "$tried"
+    check "... and no check runs" "test ! -d $DK_RUN/update-check.lock"
     # The default source needs Wi-Fi, which the guest does not have.
     dk_set update_url ""
+    dk_open b-updates
+    sleep 12
+    vm_screenshot "$dir/dk-st-nowifi.png"
+    hcheck "no Wi-Fi: opening App updates started and recorded nothing (tried $tried)" \
+        test "$(upd_get kindle-devkit tried)" = "$tried" -a -z "$(upd_get kindle-devkit check_error)"
     dk_open b-updates,ak-upd-check
     sleep 16
     vm_screenshot "$dir/dk-st-failed.png"

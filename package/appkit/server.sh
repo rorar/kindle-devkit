@@ -209,7 +209,9 @@ reply_rename() {
 # app offers them with one line in app_route:
 #   update-*) reply_update "$1" ;;
 #   update-status          {"ok":true,"update":{...}}
-#   update-check           a check now, in the background (202)
+#   update-check           a check now, in the background (202);
+#                          ?why=open: App updates was opened (kit 3.3),
+#                          nothing without Wi-Fi (200)
 #   update-install         start the update (202); 409 with the reason
 #                          (wifi, busy, running, system, kpm, backup) or
 #                          none (nothing to install)
@@ -223,7 +225,16 @@ reply_update() {
     case "$1" in
         update-status) ;;
         update-check)
-            ak_spawn sh "$AK_LAUNCH" ak-update check force
+            # why=open (kit 3.3): App updates was opened. Without Wi-Fi it
+            # starts nothing and records nothing (200, "wifi":false);
+            # "Check now" records the missing Wi-Fi as a check that did
+            # not work.
+            if [ "$(param why)" = open ]; then
+                ak_update_reachable || reply "200 OK" "{\"ok\":true,$(ak_update_fields)}"
+                ak_spawn sh "$AK_LAUNCH" ak-update check open
+            else
+                ak_spawn sh "$AK_LAUNCH" ak-update check force
+            fi
             sleep 1
             reply "202 Accepted" "{\"ok\":true,$(ak_update_fields)}" ;;
         update-install)

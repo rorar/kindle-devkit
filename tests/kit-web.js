@@ -1651,6 +1651,227 @@ function dotsOf(root) {
     check("App-Updates (de): Jetzt prüfen zeigt Prüfe mit Punkten", /^Prüfe<span class="akdots ds1">/.test(statusOf(p)));
 }());
 
+// ------------------------------------------------------------ App updates checks when it opens (kit 3.3)
+
+// reqs(p, re): the requests whose URL matches re.
+function reqs(p, re) { return p.requests.filter(function (r) { return re.test(r.url); }); }
+// hintsOf(p): the small lines below the status line of App updates (up to
+// the next bold line); statusPart(p): that part of the dialog.
+function statusPart(p) {
+    var h = p.ids["ak-overlay"].innerHTML, i = h.indexOf('id="ak-upd-status"'), j = h.indexOf('<div class="dline">', i);
+    return i < 0 ? "" : h.substring(i, j < 0 ? h.length : j);
+}
+function hintsOf(p) {
+    var out = [], re = /<div class="dhint">([^<]*)<\/div>/g, m, h = statusPart(p);
+    while ((m = re.exec(h)) !== null) { out.push(m[1]); }
+    return out;
+}
+
+(function () {
+    var p = uxPage(), ov, nowS, u, hd;
+    function status() { return statusOf(p); }
+    function upd(x) { var k, o = { enabled: true, state: "none", auto: "check", interval: "weekly" }; for (k in x) { if (x.hasOwnProperty(k)) { o[k] = x[k]; } } return o; }
+    function open(x) { p.AK.updateDialog({ package: "0.8.0", update: upd(x) }, {}); ov = p.ids["ak-overlay"]; }
+    nowS = function () { return Math.floor(p.now() / 1000); };
+    // With Wi-Fi, the last check two days old: the dialog checks at once.
+    open({ checked: nowS() - 2 * 86400, wifi: true });
+    check("App updates opened with Wi-Fi: it checks at once (one update-check?why=open)",
+          reqs(p, /\/api\/update-check\?why=open&t=abc/).length === 1 && reqs(p, /\/api\/update-check/).length === 1);
+    check("... and shows Checking with the moving dots, Check now inactive, no old up to date",
+          /^Checking<span class="akdots/.test(status()) && dotsOf(ov).length === 1 && /inactive/.test(p.ids["ak-upd-check"].className) &&
+          !/up to date/.test(ov.innerHTML));
+    lastReq(p).answer(202, { ok: true, update: upd({ checked: nowS() - 2 * 86400, wifi: true, checking: true }) });
+    p.advance(2000);
+    check("... it follows the check with update-status", /\/api\/update-status\?/.test(lastReq(p).url));
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS(), wifi: true, checking: false }) });
+    hd = hintsOf(p);
+    check("... then: The app is up to date, with the fresh time (" + hd.join(" | ") + ")",
+          status() === "The app is up to date." && /^Last check: \d{4}-\d\d-\d\d \d\d:\d\d$/.test(hd[0]) && dotsOf(ov).length === 0);
+    p.advance(4000);
+    check("... no timer left, still one check", p.timerCount() === 0 && reqs(p, /\/api\/update-check/).length === 1);
+    // Opened again 20 s later: the check that worked is fresh, no new one.
+    p.tap("ak-upd-close");
+    p.advance(20000);
+    u = { checked: nowS() - 20, wifi: true };
+    open(u);
+    check("opened again within 60 s of a check that worked: no second check, The app is up to date with its time",
+          reqs(p, /\/api\/update-check/).length === 1 && status() === "The app is up to date." && /^Last check: /.test(hintsOf(p)[0]) &&
+          p.timerCount() === 0);
+    p.tap("ak-upd-close");
+    p.advance(45000);
+    open(u);
+    check("opened again 65 s after the check: it checks again", reqs(p, /\/api\/update-check/).length === 2 && /^Checking/.test(status()));
+    // the server found no Wi-Fi after all (the status of the app was old)
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: u.checked, wifi: false }) });
+    hd = hintsOf(p);
+    check("... the server had no Wi-Fi (200): no check, at once the last check and No Wi-Fi (" + status() + " | " + hd.join(" | ") + ")",
+          /^At the last check on \d{4}-\d\d-\d\d \d\d:\d\d the app was up to date\.$/.test(status()) &&
+          hd.length === 1 && hd[0] === "No Wi-Fi. Switch Wi-Fi on to check." && p.timerCount() === 0);
+    p.tap("ak-upd-close");
+    // A check that failed less than 60 s ago is no reason to wait.
+    open({ checked: nowS() - 3600, check_error: "fetch", check_failed: nowS() - 10, wifi: true });
+    check("a check that did not work 10 s ago: opening checks again", reqs(p, /\/api\/update-check/).length === 3);
+    lastReq(p).answer(202, { ok: true, update: upd({ checked: nowS() - 3600, check_error: "fetch", check_failed: nowS() - 10, wifi: true, checking: true }) });
+    p.advance(2000);
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS(), wifi: true }) });
+    check("... and its result shows", status() === "The app is up to date.");
+    p.tap("ak-upd-close");
+    p.advance(70000);
+    // An update that runs: nothing to check.
+    open({ state: "running", version: "0.9.0", checked: nowS() - 86400, wifi: true });
+    check("an update that runs: opening starts no check", reqs(p, /\/api\/update-check/).length === 3 && /^Updating to 0\.9\.0/.test(status()));
+    p.AK.closeDialog();
+}());
+
+(function () {
+    var p = uxPage(), ov, nowS = function () { return Math.floor(p.now() / 1000); }, hd;
+    function status() { return statusOf(p); }
+    function upd(x) { var k, o = { enabled: true, state: "none", auto: "check", interval: "weekly" }; for (k in x) { if (x.hasOwnProperty(k)) { o[k] = x[k]; } } return o; }
+    function open(x) { p.AK.updateDialog({ package: "0.8.0", update: upd(x) }, {}); ov = p.ids["ak-overlay"]; }
+    // Without Wi-Fi: no check; the line says when the app was up to date.
+    open({ checked: nowS() - 86400, wifi: false });
+    hd = hintsOf(p);
+    check("App updates without Wi-Fi: no update-check request", reqs(p, /\/api\/update-check/).length === 0);
+    check("... the line: At the last check on TIME the app was up to date (" + status() + ")",
+          /^At the last check on \d{4}-\d\d-\d\d \d\d:\d\d the app was up to date\.$/.test(status()) && !/is up to date/.test(ov.innerHTML));
+    check("... and the hint No Wi-Fi, no second line with the same time (" + hd.join(" | ") + ")",
+          hd.length === 1 && hd[0] === "No Wi-Fi. Switch Wi-Fi on to check.");
+    check("... it asks update-status once whether there is Wi-Fi now", reqs(p, /\/api\/update-status/).length === 1);
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS() - 86400, wifi: false }) });
+    p.advance(5000);
+    check("... still no Wi-Fi: no check, the same line, no timer", reqs(p, /\/api\/update-check/).length === 0 && /^At the last check/.test(status()) &&
+          p.timerCount() === 0 && reqs(p, /\/api\/update-status/).length === 1);
+    p.AK.closeDialog();
+    // The status of the app said no Wi-Fi, but now there is.
+    open({ checked: nowS() - 86400, wifi: false });
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS() - 86400, wifi: true }) });
+    check("Wi-Fi came since the last status: the dialog checks after all", reqs(p, /\/api\/update-check\?why=open/).length === 1 && /^Checking/.test(status()));
+    lastReq(p).answer(202, { ok: true, update: upd({ checked: nowS() - 86400, wifi: true, checking: true }) });
+    p.advance(2000);
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS(), wifi: true }) });
+    check("... with its result", status() === "The app is up to date.");
+    p.AK.closeDialog();
+    p.advance(2000);
+    // Never checked: still Not checked yet.
+    open({ checked: 0, wifi: false });
+    hd = hintsOf(p);
+    check("never checked, no Wi-Fi: Not checked yet, and No Wi-Fi", status() === "Not checked yet." && hd.length === 1 && /^No Wi-Fi/.test(hd[0]) &&
+          !/up to date/.test(ov.innerHTML));
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: 0, wifi: false }) });
+    p.AK.closeDialog();
+    // A failed check (no Wi-Fi at Check now): its texts stay, the reason says it once.
+    open({ checked: nowS() - 86400, check_error: "wifi", check_failed: nowS() - 600, wifi: false });
+    hd = hintsOf(p);
+    check("a check that failed for want of Wi-Fi: the failed-check texts, no second No Wi-Fi (" + hd.join(" | ") + ")",
+          /did not work\.$/.test(status()) && hd.indexOf("No Wi-Fi. Switch Wi-Fi on to check.") < 0 && /^There is no Wi-Fi/.test(hd[0]) && /^Last successful check: /.test(hd[hd.length - 1]));
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS() - 86400, check_error: "wifi", check_failed: nowS() - 600, wifi: false }) });
+    p.AK.closeDialog();
+    open({ checked: nowS() - 86400, check_error: "fetch", check_failed: nowS() - 600, wifi: false });
+    hd = hintsOf(p);
+    check("a check that failed (no answer), now no Wi-Fi: the failure, then No Wi-Fi", /did not work\.$/.test(status()) && hd[hd.length - 1] === "No Wi-Fi. Switch Wi-Fi on to check.");
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS() - 86400, check_error: "fetch", check_failed: nowS() - 600, wifi: false }) });
+    p.AK.closeDialog();
+    // An offered update without Wi-Fi: the offer, its check time, No Wi-Fi.
+    open({ state: "available", version: "0.9.0", from: "0.8.0", checked: nowS() - 86400, wifi: false });
+    hd = hintsOf(p);
+    check("an offered update without Wi-Fi: the offer, Last check and No Wi-Fi", status() === "Update available: 0.9.0" &&
+          /^Last check: /.test(hd[0]) && /^No Wi-Fi/.test(hd[1]));
+    p.AK.closeDialog();
+    // A status without "wifi" (kit 3.2 server): as before, no check, no claim about Wi-Fi.
+    open({ checked: nowS() - 86400 });
+    check("a status without wifi (kit 3.2): no check, The app is up to date as before", status() === "The app is up to date." &&
+          reqs(p, /\/api\/update-check/).length === 1 && !/Wi-Fi/.test(statusPart(p)));
+    p.AK.closeDialog();
+}());
+
+(function () {
+    var p = uxPage(), ov, nowS = function () { return Math.floor(p.now() / 1000); }, old, done = 0;
+    function status() { return statusOf(p); }
+    function upd(x) { var k, o = { enabled: true, state: "none", auto: "check", interval: "weekly" }; for (k in x) { if (x.hasOwnProperty(k)) { o[k] = x[k]; } } return o; }
+    function open(x) { p.AK.updateDialog({ package: "0.8.0", update: upd(x) }, { done: function () { done++; } }); ov = p.ids["ak-overlay"]; }
+    // A check in the background runs (the lock): follow it, no second one.
+    open({ checked: nowS() - 86400, wifi: true, checking: true });
+    check("opened while a background check runs: Checking, no update-check, Check now inactive", /^Checking/.test(status()) &&
+          reqs(p, /\/api\/update-check/).length === 0 && /inactive/.test(p.ids["ak-upd-check"].className));
+    p.advance(2000);
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS() - 86400, wifi: true, checking: true }) });
+    p.advance(2000);
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS(), wifi: true }) });
+    check("... it followed the check to its result, still no update-check", status() === "The app is up to date." && reqs(p, /\/api\/update-check/).length === 0);
+    p.AK.closeDialog();
+    p.advance(70000);
+    // The check this page started runs on after Close; the app's status is
+    // older (no checking in it). Opened again: follow, do not start another.
+    old = nowS() - 86400;
+    open({ checked: old, wifi: true });
+    check("own check: one update-check", reqs(p, /\/api\/update-check/).length === 1);
+    lastReq(p).answer(202, { ok: true, update: upd({ checked: old, wifi: true, checking: true }) });
+    p.tap("ak-upd-close");
+    p.advance(1000);
+    open({ checked: old, wifi: true });
+    check("closed and opened again while its check runs: Checking, no second update-check",
+          /^Checking/.test(status()) && reqs(p, /\/api\/update-check/).length === 1);
+    p.advance(2000);
+    check("... one question at a time (" + reqs(p, /\/api\/update-status/).filter(function (r) { return !r.readyState; }).length + " open)",
+          reqs(p, /\/api\/update-status/).filter(function (r) { return !r.readyState; }).length === 1);
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS(), wifi: true }) });
+    check("... and the result shows in the dialog that is open", status() === "The app is up to date." && dotsOf(ov).length === 0);
+    p.advance(4000);
+    check("... no timer left", p.timerCount() === 0);
+    p.AK.closeDialog();
+    p.advance(70000);
+    // The same while the closed dialog's question is still on its way.
+    old = nowS() - 86400;
+    open({ checked: old, wifi: true });
+    lastReq(p).answer(202, { ok: true, update: upd({ checked: old, wifi: true, checking: true }) });
+    p.advance(2000);
+    var inflight = lastReq(p);
+    p.tap("ak-upd-close");
+    open({ checked: old, wifi: true });
+    inflight.answer(200, { ok: true, update: upd({ checked: old, wifi: true, checking: true }) });
+    p.advance(2000);
+    check("a late answer to the closed dialog does not take over: the open one asks (" +
+          reqs(p, /\/api\/update-status/).filter(function (r) { return !r.readyState; }).length + " open)",
+          reqs(p, /\/api\/update-status/).filter(function (r) { return !r.readyState; }).length === 1 && reqs(p, /\/api\/update-check/).length === 2);
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS(), wifi: true }) });
+    check("... and shows the result", status() === "The app is up to date.");
+    p.advance(4000);
+    check("... no timer left", p.timerCount() === 0);
+    p.AK.closeDialog();
+    p.advance(70000);
+    // What is new over App updates while the check ends: it stays.
+    open({ state: "available", version: "0.9.0", from: "0.8.0", changes: "Added\n\n- X", checked: nowS() - 86400, wifi: true });
+    lastReq(p).answer(202, { ok: true, update: upd({ state: "available", version: "0.9.0", from: "0.8.0", changes: "Added\n\n- X", checked: nowS() - 86400, wifi: true, checking: true }) });
+    p.AK.dialog('<div class="dtitle">Other</div>', function () {});
+    p.advance(2000);
+    lastReq(p).answer(200, { ok: true, update: upd({ state: "available", version: "0.9.0", from: "0.8.0", checked: nowS(), wifi: true }) });
+    check("another dialog over App updates stays when the check ends", /Other/.test(p.ids["ak-overlay"].innerHTML) && done >= 1);
+    p.AK.closeDialog();
+}());
+
+(function () {
+    var p = uxPage("de"), ov, nowS = function () { return Math.floor(p.now() / 1000); }, hd;
+    p.AK.setLang("de");
+    function upd(x) { var k, o = { enabled: true, state: "none", auto: "check", interval: "weekly" }; for (k in x) { if (x.hasOwnProperty(k)) { o[k] = x[k]; } } return o; }
+    function open(x) { p.AK.updateDialog({ package: "0.8.0", update: upd(x) }, {}); ov = p.ids["ak-overlay"]; }
+    open({ checked: nowS() - 86400, wifi: true });
+    check("App-Updates (de) mit WLAN: Prüfe mit Punkten, eine Prüfung", /^Prüfe<span class="akdots/.test(statusOf(p)) && reqs(p, /\/api\/update-check\?why=open/).length === 1);
+    lastReq(p).answer(202, { ok: true, update: upd({ checked: nowS() - 86400, wifi: true, checking: true }) });
+    p.advance(2000);
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS(), wifi: true }) });
+    check("App-Updates (de): danach Die App ist aktuell. Zuletzt geprüft: jetzt", statusOf(p) === "Die App ist aktuell." && /^Zuletzt geprüft: /.test(hintsOf(p)[0]));
+    p.AK.closeDialog();
+    open({ checked: nowS() - 86400, wifi: false });
+    hd = hintsOf(p);
+    check("App-Updates (de) ohne WLAN: Beim letzten Prüfen am … war die App aktuell. (" + statusOf(p) + ")",
+          /^Beim letzten Prüfen am \d{4}-\d\d-\d\d \d\d:\d\d war die App aktuell\.$/.test(statusOf(p)) && !/ist aktuell/.test(ov.innerHTML));
+    check("App-Updates (de) ohne WLAN: Hinweis Kein WLAN", hd.length === 1 && hd[0] === "Kein WLAN. Zum Prüfen WLAN einschalten.");
+    lastReq(p).answer(200, { ok: true, update: upd({ checked: nowS() - 86400, wifi: false }) });
+    p.AK.closeDialog();
+    open({ checked: 0, wifi: false });
+    check("App-Updates (de) nie geprüft, ohne WLAN: Noch nicht geprüft.", statusOf(p) === "Noch nicht geprüft." && /Kein WLAN/.test(ov.innerHTML));
+}());
+
 // ------------------------------------------------------------ the page without a server (kit 3.2)
 
 // cssDisplay(css, el): the display that the rules of css give el, with
