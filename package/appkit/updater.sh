@@ -94,8 +94,10 @@ package_run() {
     ( cd /tmp 2>/dev/null || cd /; exec sh "$U_PKG/launch.sh" "$@" ) </dev/null >>"$OUT" 2>&1
 }
 
-# known_versions: the versions of U_APP in KPM's index (its database).
+# known_versions: the versions of U_APP in KPM's index (its database;
+# nothing if the database is not where KPM 0.2.x keeps it).
 known_versions() {
+    [ -f "$U_KPM_DB" ] || return 0
     sys sqlite3 "$U_KPM_DB" "SELECT version_major || '.' || version_minor || '.' || version_patch FROM artifacts WHERE id='$U_APP';" 2>/dev/null
 }
 
@@ -151,16 +153,16 @@ ulog "updater runs: $U_FROM -> $U_TO from $U_URL"
 # 1. The update source must be a repository of KPM. A repository with the
 # same id and another address is the app's own one from an older setting:
 # it is replaced.
-if ! sys "$U_KPM" list-repo 2>/dev/null | grep -qF "($U_URL)"; then
+if ! sys "$U_KPM" list-repo 2>&1 | grep -qF "($U_URL)"; then
     ulog "kpm add-repo $U_URL"
-    if ! limited 180 kpm -y add-repo "$U_URL" || ! sys "$U_KPM" list-repo 2>/dev/null | grep -qF "($U_URL)"; then
+    if ! limited 180 kpm -y add-repo "$U_URL" || ! sys "$U_KPM" list-repo 2>&1 | grep -qF "($U_URL)"; then
         _rid=$(tr '\r\n\t' '   ' <"$U_DIR/manifest.json" 2>/dev/null | sed -n 's/^[^"]*"manifest_version" *: *[0-9]* *, *"id" *: *"\([A-Za-z0-9._-]*\)".*/\1/p')
         if [ -n "$_rid" ]; then
             ulog "kpm remove-repo $_rid (another address), then add-repo again"
             kpm -y remove-repo "$_rid"
             limited 180 kpm -y add-repo "$U_URL"
         fi
-        sys "$U_KPM" list-repo 2>/dev/null | grep -qF "($U_URL)" || fail repo
+        sys "$U_KPM" list-repo 2>&1 | grep -qF "($U_URL)" || fail repo
     fi
 fi
 

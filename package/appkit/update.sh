@@ -265,6 +265,15 @@ ak_update_check() {
         # a check that ended without cleaning up (killed) leaves the lock
         if [ -n "$(find "$_au_lock" -prune -mmin +5 2>/dev/null)" ]; then
             rm -rf "$_au_lock"; mkdir "$_au_lock" 2>/dev/null || { echo busy; return 1; }
+        elif [ "${1:-}" = force ]; then
+            # "Check now" while a background check runs: its answer counts.
+            _au_w=0
+            while [ -d "$_au_lock" ] && [ "$_au_w" -lt 180 ]; do sleep 1; _au_w=$((_au_w + 1)); done
+            case "$(ak_upd_get state)" in
+                available|running) echo available; return 0 ;;
+            esac
+            [ -d "$_au_lock" ] && { echo busy; return 1; }
+            echo latest; return 0
         else
             echo busy; return 1
         fi

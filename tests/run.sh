@@ -1961,8 +1961,9 @@ cat >"$R/var/local/kmc/bin/kpm" <<'EOS'
 echo "kpm $*" >>"$STATE/calls"
 [ "$1" = -y ] && shift
 case "$1" in
-    list-repo) echo "Repositories:"; cat "$STATE/kpm_repos" 2>/dev/null ;;
-    add-repo) echo "  - kindle-devkit-repo - kindle-devkit ($2)" >>"$STATE/kpm_repos" ;;
+    # KPM 0.2.x writes its messages to stderr, with a color code in front.
+    list-repo) { printf '\033[0mRepositories:\n'; cat "$STATE/kpm_repos" 2>/dev/null; } >&2 ;;
+    add-repo) printf '\033[0m  - kindle-devkit-repo - kindle-devkit (%s)\n' "$2" >>"$STATE/kpm_repos" ;;
     update|remove-repo) ;;
     install)
         case "$2" in
