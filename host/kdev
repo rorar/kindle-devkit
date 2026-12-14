@@ -113,9 +113,9 @@ Blocking dialogs (needs the kindle-devkit package on the Kindle)
   kdev dialogs on|off      on: the Kindle closes "Cloud ist nicht verfügbar"
                            by itself whenever it appears, also after a restart
                            (writes /etc/upstart/kindle-devkit.conf). Default
-                           off: the X server of a Paperwhite 4 crashed twice
-                           seconds after such a closing. Only for unattended
-                           test setups.
+                           off; only for unattended test setups. (The X
+                           crashes after such closings came from the tap's
+                           tracking id, fixed in kindle-devkit 0.7.1.)
   kdev dialogs             show the setting, the watcher and the last closing
 
 Frontlight (needs the kindle-devkit package on the Kindle)

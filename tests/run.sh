@@ -1142,13 +1142,37 @@ check "dismiss looks twice and once more right before the tap; after it only the
 # The tap: slot 0, a tracking id, x 13, y 13, sync; then slot 0, id -1, sync.
 EVS=$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk '{ print $5, $6, ($8 == 65535 ? -1 : $7) }' | tr '\n' ',')
 check "the tap is multitouch protocol B at the button" 'case "$EVS" in "3 47 0,3 57 "*",3 53 13,3 54 13,0 0 0,3 47 0,3 57 -1,0 0 0,") true ;; *) false ;; esac'
+# tids_ok FILE: every ABS_MT_TRACKING_ID (type 3, code 57) written to FILE
+# is -1 (finger up) or 0..15, and there is one finger up per finger down.
+# Amazon's multitouch.so indexes arrays of 16 entries with the id without
+# a range check; kindle-devkit 0.7.0 sent "seconds % 30000 + 1", which
+# wrote into the X server heap (the X crashes of 2026-12-13/14).
+tids_ok() {
+    od -An -v -tu2 -w16 "$1" | awk '$5 == 3 && $6 == 57 {
+        if ($7 == 65535 && $8 == 65535) up++; else if ($8 == 0 && $7 <= 15) down++; else bad++
+    } END { if (bad == 0 && down > 0 && down == up) exit 0; exit 1 }'
+}
+tids_downs() { od -An -v -tu2 -w16 "$1" | awk '$5 == 3 && $6 == 57 && $8 == 0' | wc -l | tr -d ' '; }
+check "the tap's tracking id is 0-15 (the driver's arrays have 16 entries)" 'tids_ok "$R/dev/input/event2"'
+# The same at any time of day: the stand-in date gives times at which the
+# formula of 0.7.0 gave 1, 15, 16, 4242, 30000 and the id of a device tap.
+: >"$R/dev/input/event2"
+for t in 0 14 15 4241 29999 1797191497; do
+    printf '#!/bin/sh\necho %s\n' "$t" >"$R/stubs/date"; chmod 755 "$R/stubs/date"
+    lib touch_tap 541 786
+done
+rm -f "$R/stubs/date"
+check "touch_tap: every tracking id is 0-15 or -1, whatever the time" 'tids_ok "$R/dev/input/event2" && [ "$(tids_downs "$R/dev/input/event2")" = 6 ]'
+check "touch_tap sends nothing if TOUCH_TAP_ID is out of range" ': >"$R/dev/input/event2"; ! lib eval "TOUCH_TAP_ID=16; touch_tap 1 1" && ! lib eval "TOUCH_TAP_ID=4242; touch_tap 1 1" && ! lib eval "TOUCH_TAP_ID=-1; touch_tap 1 1" && [ ! -s "$R/dev/input/event2" ]'
+cp "$R/fb.good" "$R/fb"
+: >"$R/dev/input/event2"
 check "each dismissal is logged and counted" 'grep -q "dialog dismissed: test-auto" "$RUNDIR/kindle-devkit.log" && [ "$(cat "$RUNDIR/dialogs.count")" = 1 ] && grep -q " test-auto$" "$RUNDIR/dialogs.last"'
 check "status shows the setting, the watcher and the count" '$L status | grep -qx "auto_dismiss_dialogs=off" && $L status | grep -qx "dialog_watcher=off" && $L status | grep -qx "dialogs_dismissed=1" && $L status | grep -q "^dialog_last=.* test-auto$"'
 cp "$R/fb.good" "$R/fb"
 : >"$R/dev/input/event2"
 touch "$STATE/sticky"
 $L dismiss >"$R/out"; rc=$?
-check "a dialog that stays: two taps, then failed (exit 3)" '[ $rc = 3 ] && [ "$(cat "$R/out")" = "failed test-auto" ] && [ "$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk "\$6 == 57 && \$7 != 65535" | wc -l)" = 2 ] && grep -q "dialog did not close: test-auto" "$RUNDIR/kindle-devkit.log"'
+check "a dialog that stays: two taps, then failed (exit 3)" '[ $rc = 3 ] && [ "$(cat "$R/out")" = "failed test-auto" ] && [ "$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk "\$6 == 57 && \$7 != 65535" | wc -l)" = 2 ] && tids_ok "$R/dev/input/event2" && grep -q "dialog did not close: test-auto" "$RUNDIR/kindle-devkit.log"'
 rm -f "$STATE/sticky"
 : >"$R/dev/input/event2"
 # The one-shot dismiss keeps the safety rules of the watcher (kdev dismiss
@@ -1188,7 +1212,7 @@ echo com.lab126.KPPMainApp >"$STATE/active_app"
 lib dlg_watch_once
 check "watcher: a still screen is tapped after two looks and one check right before" '[ -s "$R/dev/input/event2" ] && [ "$(xcalls)" = 3 ] && grep -q "dialog dismissed: test-auto (auto)" "$RUNDIR/kindle-devkit.log"'
 EVS=$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk '{ print $5, $6, ($8 == 65535 ? -1 : $7) }' | tr '\n' ',')
-check "watcher: the tap is at the button" 'case "$EVS" in "3 47 0,3 57 "*",3 53 13,3 54 13,0 0 0,3 47 0,3 57 -1,0 0 0,") true ;; *) false ;; esac'
+check "watcher: the tap is at the button" 'case "$EVS" in "3 47 0,3 57 "*",3 53 13,3 54 13,0 0 0,3 47 0,3 57 -1,0 0 0,") true ;; *) false ;; esac && tids_ok "$R/dev/input/event2"'
 check "watcher: the decision is logged with the app and the windows" 'grep -q "dialog seen: test-auto; app com.lab126.KPPMainApp; windows: application@com.lab126.KPPMainApp 1072x1347+0+101 overlay@com.lab126.KPPMainApp 20x12+8+6$" "$RUNDIR/kindle-devkit.log" && grep -q "dialog test-auto: tap at 13,13 (x.restarts 0, Xorg" "$RUNDIR/kindle-devkit.log"'
 cp "$R/fb.good" "$R/fb"; : >"$R/dev/input/event2"
 echo 1 >"$STATE/flicker_from"; : >"$STATE/xcount"
@@ -1462,7 +1486,7 @@ body() { req "$@" | tail -n 1; }
 T="t=$AK_TOKEN"
 check "status with token answers 200" '[ "$(code "/api/status?$T")" = 200 ]'
 body "/api/status?$T" >"$R/status.json"
-check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.7.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
+check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.7.1\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
 if command -v python3 >/dev/null 2>&1; then
     check "status parses as JSON" 'python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" "$R/status.json"'
 else

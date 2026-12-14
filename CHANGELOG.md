@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1] - 2026-12-14
+
+### Fixed
+
+- **Fix: synthetic taps could corrupt the X server's memory and crash the user interface (tracking ID out of range).** A tap of kindle-devkit (closing a dialog: `kdev dismiss`, the dialog watcher, the app kit's retry after "Application Error") sent the multitouch tracking ID `seconds % 30000 + 1`. Amazon's X input driver (`multitouch.so`) stores the start point and start time of each finger in arrays of 16 entries indexed by that ID, without a range check, so every tap wrote 16 bytes up to 240 kB behind the driver's data into the X server's heap. X crashed later, when it used what was hit: seconds to hours after the tap, in different places (white screen; the three crash cores of a Paperwhite 4 of 2026-12-13 and 2026-12-14 hold the tap position 541,786 exactly where the ID points). The tap now always uses the ID 9 (`TOUCH_TAP_ID` in `package/dialogs.sh`): inside 0–15, clear of the IDs 0 and 1 of the touch panel; an ID outside 0–15 is refused and nothing is sent. Tests read the bytes written to the touch device and check every tracking ID, at any time of day. Checked in the emulator (Paperwhite 4, firmware 5.18.1, the same `Xorg` and `multitouch.so`): with 0.7.0 each tap's position and time were found in the X heap exactly where its ID points (3 of 3 taps, about 200 kB behind the driver's data); with 0.7.1, 200 dismissals of "Cloud Not Available" in a row all closed the dialog, wrote only into the driver's entry 9, left all addresses that 0.7.0 would have hit clean, and the same X server kept running (`xwininfo -root -tree`, which reads every window property, still worked).
+- **After installing 0.7.1, restart the Kindle once** (or the X server): damage done by taps of 0.7.0 that X has not noticed yet stays in the running X server.
+- The texts no longer say that the display "rarely crashed" after a closing; that was this fault. **Close blocking dialogs** stays `off` by default and meant for unattended test setups.
+
 ## [0.7.0] - 2026-12-14
 
 ### Added

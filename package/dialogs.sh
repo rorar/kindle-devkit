@@ -180,13 +180,29 @@ _le() {
     done
 }
 
+# TOUCH_TAP_ID is the tracking id (ABS_MT_TRACKING_ID) of every synthetic
+# finger. It must stay within 0..TOUCH_ID_MAX: Amazon's X input driver
+# (multitouch.so, function refresh_memory) stores the start point and start
+# time of each new finger in arrays of 16 entries indexed by the tracking
+# id, without a range check. A larger id writes 16 bytes into the driver's
+# own state (16-42) or into the X server heap behind it (43 and up), and X
+# crashes later, seconds to hours after the tap. kindle-devkit 0.7.0 and
+# older sent "seconds % 30000 + 1" here: the X crashes of a Paperwhite 4 on
+# 2026-12-13 and 2026-12-14. The touch panel gives its fingers the ids 0
+# and 1; 9 keeps clear of them and of the last entry of the arrays. One
+# fixed id is enough: the synthetic finger is up before the next tap.
+TOUCH_TAP_ID=9
+TOUCH_ID_MAX=15
+
 # touch_tap X Y taps the screen at X Y (screen pixels): finger down in slot
-# 0 with a new tracking id, 100 ms, finger up. The touch axes of the
-# Paperwhite 4 are screen pixels (Xorg log: 0-1072 and 0-1448).
+# 0 with the tracking id TOUCH_TAP_ID, 100 ms, finger up. The touch axes of
+# the Paperwhite 4 are screen pixels (Xorg log: 0-1072 and 0-1448).
 touch_tap() {
+    _tid=$TOUCH_TAP_ID
+    case "$_tid" in ""|*[!0-9]*) return 1 ;; esac
+    [ "$_tid" -le "$TOUCH_ID_MAX" ] || return 1   # see TOUCH_TAP_ID
     _td=$(touch_dev) || return 1
     [ -e "$_td" ] || return 1   # never create a file in /dev/input
-    _tid=$(( $(now) % 30000 + 1 ))
     # EV_ABS 3: ABS_MT_SLOT 47, ABS_MT_TRACKING_ID 57, ABS_MT_POSITION_X 53,
     # ABS_MT_POSITION_Y 54; EV_SYN 0.
     # shellcheck disable=SC2059 # the format is built from escapes on purpose
