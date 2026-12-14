@@ -1138,7 +1138,7 @@ check "touch_dev is the device X uses, else the one named -ts" 'printf "[ 29.3] 
 n0=$(xcalls)
 $L dismiss >"$R/out"; rc=$?
 check "dismiss taps a known dialog and reports it (exit 0)" '[ $rc = 0 ] && [ "$(cat "$R/out")" = "dismissed test-auto" ]'
-check "after the tap only the pixels are checked, X is not asked" '[ "$(xcalls)" = $((n0 + 1)) ]'
+check "dismiss looks twice and once more right before the tap; after it only the pixels are checked" '[ "$(xcalls)" = $((n0 + 3)) ] && grep -q "dismiss test-auto: tap at 13,13 (x.restarts 0, Xorg" "$RUNDIR/kindle-devkit.log"'
 # The tap: slot 0, a tracking id, x 13, y 13, sync; then slot 0, id -1, sync.
 EVS=$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk '{ print $5, $6, ($8 == 65535 ? -1 : $7) }' | tr '\n' ',')
 check "the tap is multitouch protocol B at the button" 'case "$EVS" in "3 47 0,3 57 "*",3 53 13,3 54 13,0 0 0,3 47 0,3 57 -1,0 0 0,") true ;; *) false ;; esac'
@@ -1150,6 +1150,27 @@ touch "$STATE/sticky"
 $L dismiss >"$R/out"; rc=$?
 check "a dialog that stays: two taps, then failed (exit 3)" '[ $rc = 3 ] && [ "$(cat "$R/out")" = "failed test-auto" ] && [ "$(od -An -v -tu2 -w16 "$R/dev/input/event2" | awk "\$6 == 57 && \$7 != 65535" | wc -l)" = 2 ] && grep -q "dialog did not close: test-auto" "$RUNDIR/kindle-devkit.log"'
 rm -f "$STATE/sticky"
+: >"$R/dev/input/event2"
+# The one-shot dismiss keeps the safety rules of the watcher (kdev dismiss
+# is what agents use; the watcher is off by default).
+cp "$R/fb.good" "$R/fb"
+echo 1 >"$STATE/flicker_from"; : >"$STATE/xcount"
+$L dismiss >"$R/out"; rc=$?
+check "dismiss: no tap while the windows change (exit 4, wait changing)" '[ $rc = 4 ] && [ "$(cat "$R/out")" = "wait changing" ] && [ ! -s "$R/dev/input/event2" ] && grep -q "dismiss: not now, the screen changed" "$RUNDIR/kindle-devkit.log"'
+echo 3 >"$STATE/flicker_from"; : >"$STATE/xcount"
+$L dismiss >"$R/out"; rc=$?
+check "dismiss: no tap when the windows change right before the tap" '[ $rc = 4 ] && [ "$(cat "$R/out")" = "wait changing" ] && [ ! -s "$R/dev/input/event2" ] && grep -q "dismiss test-auto: not now, the windows changed just before the tap" "$RUNDIR/kindle-devkit.log"'
+rm -f "$STATE/flicker_from"
+printf '%s\n' "lab126_gui start/pre-start" >"$STATE/job_lab126_gui"
+$L dismiss >"$R/out"; rc=$?
+check "dismiss: no tap while the user interface starts (wait ui)" '[ $rc = 4 ] && [ "$(cat "$R/out")" = "wait ui" ] && [ ! -s "$R/dev/input/event2" ]'
+rm -f "$STATE/job_lab126_gui"
+( i=0; while [ $i -lt 40 ]; do printf ' 70:   %s  GPIO  goodix-ts\n' "$i" >"$R/proc/interrupts"; i=$((i + 1)); sleep 0.1; done ) &
+( export KDEV_FINGER_WAIT=1; $L dismiss >"$R/out" ); rc=$?
+wait
+rm -f "$R/proc/interrupts"
+check "dismiss: no tap while a finger touches the screen (wait finger)" '[ $rc = 4 ] && [ "$(cat "$R/out")" = "wait finger" ] && [ ! -s "$R/dev/input/event2" ]'
+check "dismiss: no rate limit (it is asked for once)" '( export KDEV_DIALOG_GAP=20 KDEV_DIALOG_PER_HOUR=0; [ "$($L dismiss)" = "dismissed test-auto" ] ) && [ -s "$R/dev/input/event2" ]'
 : >"$R/dev/input/event2"
 printf '%s\n' "$ALERT" >"$STATE/windows"
 cp "$R/fb.good" "$R/fb"
@@ -1986,7 +2007,8 @@ case "$1" in
             (cd "$PKG_DIR" && sh uninstall.sh)
             rm -rf "$PKG_DIR"
             exit 1
-        fi ;;
+        fi
+        printf '\033[32mInstalled \033[1m%s\033[0m\n' "$2" >&2 ;;
 esac
 exit 0
 EOS
@@ -2058,10 +2080,19 @@ check "KPM got the repository, the index and the package" 'grep -q "^kpm list-re
 check "the backup of the old version is a .kpkg without ./ in the names" 'tar -tzf "$UD/backup/kindle-devkit_$CUR.kpkg" | grep -qx manifest.json && ! tar -tzf "$UD/backup/kindle-devkit_$CUR.kpkg" | grep -q "^\./"'
 check "settings, autostart job and keep-awake are as before" 'cmp -s "$R/settings.before" "$R/mnt/us/kindle-devkit/settings.txt" && [ "$(cat "$R/etc/upstart/kindle-devkit.conf")" = "$JOBTEXT" ] && [ "$(cat "$RUNDIR/awake.until")" = inf ] && kill -0 "$(cat "$RUNDIR/watch.pid")" 2>/dev/null'
 check "the update log names both versions" 'grep -q "done: $NEXT is installed" "$UD/update.log"'
+check "KPM's colour codes are not in the update log (busybox sed knows no \\x1b)" 'grep -q "kpm: .*Installed kindle-devkit|" "$UD/update.log" && ! grep -q "$(printf "\033")" "$UD/update.log" && ! grep -q "\[[0-9;]*m" "$UD/update.log"'
 lib ak_update_seen
 check "opening the app takes the mark off the tile, the note stays" 'icon_is "$PKG_DIR/scriptlets/kdev-app.sh" && [ "$(upd state)" = updated ]'
 $L ak-update dismiss
 check "OK on the note ends it" '[ "$(upd state)" = none ]'
+# KPM's install writes the library entry anew (install.sh): during a
+# self-update it gets the running mark at once, no tile without a mark.
+sleep 30 & echo $! >"$RUNDIR/update.pid"
+lib install_scriptlets kdev- ""
+check "while an update runs, install writes the app entry with the running mark at once" 'icon_is "$PKG_DIR/scriptlets/badges/running.icon" && [ "$(grep -vc "^# Icon:" "$DOC")" = "$(grep -vc "^# Icon:" "$PKG_DIR/scriptlets/kdev-app.sh")" ] && [ ! -e "$DOC.new" ]'
+kill "$(cat "$RUNDIR/update.pid")" 2>/dev/null; rm -f "$RUNDIR/update.pid"
+lib install_scriptlets kdev- ""
+check "without an update the app entry is the package's" 'cmp -s "$DOC" "$PKG_DIR/scriptlets/kdev-app.sh"'
 
 # an update whose install.sh fails: KPM removes it, the old version comes back
 mkrepo "$CUR" "$NEXT" "$BAD"

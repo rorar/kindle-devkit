@@ -80,9 +80,15 @@ kpm() {
     return $_krc
 }
 
+# nocolor: KPM's colour codes (ESC [ ... m) taken out. busybox sed (1.28,
+# 1.34) knows no \x1b, so awk with the escape character made by sprintf.
+nocolor() {
+    awk 'BEGIN { e = sprintf("%c", 27) } { gsub(e "\\[[0-9;]*m", ""); print }'
+}
+
 # kpm_said: the last lines of the last KPM call, into the update log.
 kpm_said() {
-    _ks=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT.last" 2>/dev/null | grep -v '^ *$' | tail -n 3 | tr '\n' '|')
+    _ks=$(nocolor 2>/dev/null <"$OUT.last" | grep -v '^ *$' | tail -n 3 | tr '\n' '|')
     [ -n "$_ks" ] && ulog "  kpm: $_ks"
 }
 

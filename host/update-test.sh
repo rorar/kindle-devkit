@@ -192,14 +192,30 @@ ut_shot() {
     fi
 }
 
+# ut_dismiss: close a known blocking dialog with the one-shot "kdev
+# dismiss" (the test never relies on the dialog watcher, which is off by
+# default). Exit 4 (not now: the screen changed, a finger) is asked again
+# up to 3 times.
+ut_dismiss() {
+    local n=0 rc
+    while :; do
+        rc=0
+        (cmd_dismiss) >"$UT_RUN/dismiss.out" 2>&1 || rc=$?
+        [[ $rc == 0 ]] && ut_info "dialog closed: $(grep '^dismissed ' "$UT_RUN/dismiss.out" | tr '\n' ' ')"
+        (( rc == 4 && n < 3 )) || return 0
+        n=$((n + 1))
+        sleep 4
+    done
+}
+
 # ut_library: the library, as the user sees it, with the known dialogs closed.
 ut_library() {
     k "lipc-set-prop com.lab126.appmgrd start 'app://com.lab126.booklet.home/?viewRequest=VIEW_REQUEST_ID_LIBRARY' >/dev/null 2>&1; true"
     sleep "${1:-25}"
     # "Cloud Not Available" may come a few seconds after the library
-    (cmd_dismiss) >/dev/null 2>&1 || true
+    ut_dismiss
     sleep 6
-    (cmd_dismiss) >/dev/null 2>&1 || true
+    ut_dismiss
     sleep 3
 }
 

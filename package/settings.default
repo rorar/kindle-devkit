@@ -48,7 +48,11 @@ quick_actions=off
 # (German and English), is closed, and each time is logged. on also writes
 # the upstart job /etc/upstart/kindle-devkit.conf, so this works after a
 # restart. Change it in the app or with
-# "kpm launch kindle-devkit dialogs on|off". off or on. Default: off
+# "kpm launch kindle-devkit dialogs on|off". off or on. Default: off.
+# Rarely the display server (X) crashed seconds after such a closing
+# (white screen; on a Paperwhite 4 on 2026-12-13 and 2026-12-14). Use on
+# only for unattended test setups; agents and scripts close a dialog once
+# with "kdev dismiss" instead.
 auto_dismiss_dialogs=off
 
 # Watchdog of the user interface: on starts the user interface again when

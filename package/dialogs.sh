@@ -244,18 +244,42 @@ dlg_done() {
     echo $(( $(cat "$DLG_COUNT" 2>/dev/null || echo 0) + 1 )) >"$DLG_COUNT"
 }
 
-# dlg_dismiss [auto|app-error] looks at the screen once and closes the
-# known dialogs on it (with "auto" only those the watcher may close, with
-# "app-error" only "Application Error"). It prints one line per modal
-# window:
+# dlg_dismiss [auto|app-error] looks at the screen and closes the known
+# dialogs on it once (with "auto" only those the watcher may close, with
+# "app-error" only "Application Error"). It is what "kdev dismiss" runs for
+# agents and tests, so it keeps the safety rules of the watcher (see
+# below), without its tap limit: it taps only while the user interface
+# runs and no shutdown has begun, when the windows and dialogs are the same
+# at two looks DLG_STABLE seconds apart, when no finger touches the screen,
+# and when the window list right before the first tap is still the same.
+# Otherwise it prints "wait REASON" and taps nothing; ask again a few
+# seconds later. It prints one line per modal window:
 #   dismissed NAME | failed NAME | skipped NAME | unknown KIND W H X Y
 # Return: 0 one or more closed, 1 no modal window, 2 only unknown or
-# skipped ones, 3 a known one did not close after two taps.
+# skipped ones, 3 a known one did not close after two taps, 4 not now
+# ("wait ui", "wait changing", "wait finger").
 dlg_dismiss() {
     _dm=${1:-}
+    if ! dlg_ui_ready; then
+        echo "wait ui"
+        log "dismiss: not now, the user interface does not run"
+        return 4
+    fi
     dlg_snapshot || return 1
     _dout=$(dlg_find)
     [ -n "$_dout" ] || return 1
+    _dkey="$(dlg_signature) $_dout"
+    sleep "$DLG_STABLE"
+    dlg_snapshot || return 1
+    _dout=$(dlg_find)
+    [ -n "$_dout" ] || return 1
+    _dsig=$(dlg_signature)
+    if [ "$_dsig $_dout" != "$_dkey" ]; then
+        echo "wait changing"
+        log "dismiss: not now, the screen changed (windows: $(dlg_window_names))"
+        return 4
+    fi
+    _dtap=0
     _dr=2
     while read -r _s _drest; do
         case "$_s" in
@@ -270,6 +294,21 @@ EOF
             echo "skipped $_n"
             continue
         fi
+        if [ "$_dtap" = 0 ]; then
+            # Right before the first tap: no finger, the same windows.
+            if finger_on_screen; then
+                echo "wait finger"
+                log "dismiss $_n: not now, a finger touches the screen"
+                return 4
+            fi
+            if ! dlg_snapshot || [ "$(dlg_signature)" != "$_dsig" ]; then
+                echo "wait changing"
+                log "dismiss $_n: not now, the windows changed just before the tap"
+                return 4
+            fi
+            log "dismiss $_n: tap at $_tx,$_ty (x.restarts $(x_restarts), Xorg $(sys pidof Xorg 2>/dev/null))"
+        fi
+        _dtap=1
         if dlg_tap "$_tx" "$_ty" "$_fx" "$_fy" "$_fw" "$_fh" "$_md5"; then
             echo "dismissed $_n"
             dlg_done "$_n" "$_dm"

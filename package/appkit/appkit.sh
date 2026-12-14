@@ -761,14 +761,35 @@ app_reload() {
 #   LIST. Every other PREFIX*.sh of the package is removed from the library
 #   together with its .sdr folder. With the quick actions:
 #     install_scriptlets kts- "$(ak_quick_selected)"
+# Each entry is written in one step (a new file, then mv). While a
+# self-update of the app runs (kit 3), PREFIXapp.sh gets the "running" mark
+# of its tile at once, so the library never shows the tile without its mark
+# between KPM's install and ak_update_after_install.
 # remove_scriptlets PREFIX deletes them all and their .sdr folders.
 DOCS_DIR=${DOCS_DIR:-$KT_ROOT/mnt/us/documents}
+
+# _ak_put_entry FILE copies one library entry into DOCS_DIR (see above).
+_ak_put_entry() {
+    _ak_pd=$DOCS_DIR/${1##*/}
+    _ak_pl=""
+    if [ -n "${AK_SCRIPTLET_PREFIX:-}" ] && [ "${1##*/}" = "${AK_SCRIPTLET_PREFIX}app.sh" ] &&
+        command -v ak_update_busy >/dev/null 2>&1 && ak_update_busy; then
+        _ak_pl=$(grep '^# Icon:' "${AK_BADGE_DIR:-$PKG_DIR/scriptlets/badges}/running.icon" 2>/dev/null)
+    fi
+    if [ -n "$_ak_pl" ]; then
+        AK_ICON_LINE=$_ak_pl awk '/^# Icon:/ { print ENVIRON["AK_ICON_LINE"]; next } { print }' "$1" >"$_ak_pd.new"
+    else
+        cp -f "$1" "$_ak_pd.new"
+    fi && mv -f "$_ak_pd.new" "$_ak_pd" && return 0
+    rm -f "$_ak_pd.new"
+    return 1
+}
 
 install_scriptlets() {
     mkdir -p "$DOCS_DIR" || return 1
     if [ "$#" -lt 2 ]; then
         for _ak_s in "$PKG_DIR"/scriptlets/"$1"*.sh; do
-            [ -f "$_ak_s" ] && cp -f "$_ak_s" "$DOCS_DIR/"
+            [ -f "$_ak_s" ] && _ak_put_entry "$_ak_s"
         done
         return 0
     fi
@@ -779,10 +800,10 @@ install_scriptlets() {
         _ak_q=${_ak_n#"$1"}
         _ak_q=${_ak_q%.sh}
         case "$_ak_q" in
-            app) cp -f "$_ak_s" "$DOCS_DIR/" ;;
+            app) _ak_put_entry "$_ak_s" ;;
             *)
                 case "$_ak_sel" in
-                    *" $_ak_q "*) cp -f "$_ak_s" "$DOCS_DIR/" ;;
+                    *" $_ak_q "*) _ak_put_entry "$_ak_s" ;;
                     *) rm -f "$DOCS_DIR/$_ak_n"
                        rm -rf "$DOCS_DIR/$_ak_n.sdr" ;;
                 esac ;;

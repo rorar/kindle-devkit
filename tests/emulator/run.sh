@@ -261,7 +261,10 @@ sc_dk_selfupdate() {
     sleep 20
     library_shot "$LOG_DIR/$VM_ROW/dk-tile-available.png"
     # "Cloud Not Available" covers the lower part of the tiles: close it.
+    # The one-shot dismiss (what agents use; the watcher stays off): it taps
+    # only on a still screen and says "wait ..." otherwise.
     g "cd /tmp; sh $DK_PKG/launch.sh dismiss; sleep 3; sh $DK_PKG/launch.sh dismiss"
+    check "dismiss closed the dialog on a still screen (no wait left)" "grep -q -e '^dismissed cloud-not-available' -e '^none\$' /tmp/g.out && ! tail -n 1 /tmp/g.out | grep -q '^wait ' && grep -qx 'auto_dismiss_dialogs=off' /mnt/us/kindle-devkit/settings.txt"
     sleep 5
     vm_screenshot "$LOG_DIR/$VM_ROW/dk-tile-available-nodialog.png"
     info "library screenshots $VM_ROW/dk-tile-available*.png"
@@ -278,6 +281,7 @@ sc_dk_selfupdate() {
     hcheck "the tile shows running" tile_is kindle-devkit kdev- running
     upd_wait kindle-devkit 400 || true
     g "cat /mnt/us/kindle-devkit/update/state; tail -n 12 /mnt/us/kindle-devkit/update/update.log"
+    check "update.log has KPM's lines without colour codes" "grep -q '  kpm: ' /mnt/us/kindle-devkit/update/update.log && ! grep -q \"\$(printf '\\033')\" /mnt/us/kindle-devkit/update/update.log"
     check "the update installed $DK_N1 (KPM ${GUEST_KPM:-?})" "tr -d ' \\n' <$DK_PKG/manifest.json | grep -q '\"version\":\[$(echo "$DK_N1" | tr . ,)\]' && grep -qx state=updated /mnt/us/kindle-devkit/update/state"
     hcheck "the tile shows updated" tile_is kindle-devkit kdev- updated
     after=$(dk_snapshot)
