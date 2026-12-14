@@ -260,7 +260,8 @@ sc_dk_selfupdate() {
     hcheck "the library tile shows the badge available" tile_is kindle-devkit kdev- available
     sleep 20
     library_shot "$LOG_DIR/$VM_ROW/dk-tile-available.png"
-    vm_ssh "cd /tmp; sh $DK_PKG/launch.sh dismiss >/dev/null 2>&1; true"
+    # "Cloud Not Available" covers the lower part of the tiles: close it.
+    g "cd /tmp; sh $DK_PKG/launch.sh dismiss; sleep 3; sh $DK_PKG/launch.sh dismiss"
     sleep 5
     vm_screenshot "$LOG_DIR/$VM_ROW/dk-tile-available-nodialog.png"
     info "library screenshots $VM_ROW/dk-tile-available*.png"

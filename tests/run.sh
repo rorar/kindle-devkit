@@ -1965,6 +1965,7 @@ case "$1" in
     list-repo) { printf '\033[0mRepositories:\n'; cat "$STATE/kpm_repos" 2>/dev/null; } >&2 ;;
     add-repo) printf '\033[0m  - kindle-devkit-repo - kindle-devkit (%s)\n' "$2" >>"$STATE/kpm_repos" ;;
     update|remove-repo) ;;
+    uninstall) (cd "$PKG_DIR" && sh uninstall.sh); rm -rf "$PKG_DIR" ;;
     install)
         case "$2" in
             file://*) src=${2#file://}; up="" ;;
@@ -2064,6 +2065,7 @@ check "a failing install.sh: back to the version before" '[ "$(lib package_versi
 check "the full uninstall of the failed version kept settings, autostart and the library entry" 'cmp -s "$R/settings.before" "$R/mnt/us/kindle-devkit/settings.txt" && [ "$(cat "$R/etc/upstart/kindle-devkit.conf")" = "$JOBTEXT" ] && [ -f "$DOC" ] && grep -q "during a self-update" "$RUNDIR/kindle-devkit.log"'
 check "keep-awake still runs after the rollback" '[ "$(cat "$RUNDIR/awake.until")" = inf ] && kill -0 "$(cat "$RUNDIR/watch.pid")" 2>/dev/null'
 check "the rollback came from the backup" 'grep -q "^kpm -y install file://$UD/backup/kindle-devkit_$NEXT.kpkg" "$STATE/calls"'
+check "a failed version that KPM removed itself is not uninstalled again" '! grep -q "^kpm -y uninstall" "$STATE/calls"'
 $L ak-update dismiss
 check "OK on a failed update offers it again while it is the newest" '[ "$(upd state)" = available ] && icon_is "$PKG_DIR/scriptlets/badges/available.icon"'
 
@@ -2073,6 +2075,7 @@ $L ak-update check force >/dev/null
 echo "$R/repo/kindle-devkit_$DEAD.kpkg" >"$STATE/kpm_next"
 $L ak-update install manual >/dev/null
 wait_updater
+check "a failed version that KPM kept is uninstalled before the rollback (KPM 0.2.4 installs no lower version over it)" 'grep -q "^kpm -y uninstall kindle-devkit" "$STATE/calls" && grep -q "rollback: kpm uninstall kindle-devkit ($DEAD)" "$UD/update.log"'
 check "an app server that does not answer: back to the version before" '[ "$(lib package_version)" = "$NEXT" ] && [ "$(upd state)" = failed ] && [ "$(upd error)" = health ] && [ "$(upd back)" = "$NEXT" ] && [ -f "$PKG_DIR/app/api.sh" ] && grep -q "status_json" "$PKG_DIR/app/api.sh"'
 
 # automatic install: only with update_auto=install, a failed version only once

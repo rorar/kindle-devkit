@@ -73,7 +73,17 @@ limited() {
 }
 
 kpm() {
-    sys "$U_KPM" "$@" </dev/null >>"$OUT" 2>&1
+    : >"$OUT.last"
+    sys "$U_KPM" "$@" </dev/null >"$OUT.last" 2>&1
+    _krc=$?
+    cat "$OUT.last" >>"$OUT"
+    return $_krc
+}
+
+# kpm_said: the last lines of the last KPM call, into the update log.
+kpm_said() {
+    _ks=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT.last" 2>/dev/null | grep -v '^ *$' | tail -n 3 | tr '\n' '|')
+    [ -n "$_ks" ] && ulog "  kpm: $_ks"
 }
 
 # badge STATE: the tile from the copied icon lines (the package may be
@@ -126,8 +136,17 @@ fail() {
         ulog "the old version $U_FROM is still installed"
         st back "$U_FROM"
     elif [ -s "$U_BACKUP" ]; then
+        # KPM 0.2.4 does not install a lower version over a higher one
+        # (emulator): a failed version that KPM kept is removed first (its
+        # uninstall.sh keeps all data while this updater runs).
+        if [ -f "$U_PKG/manifest.json" ]; then
+            ulog "rollback: kpm uninstall $U_APP ($(pkg_version))"
+            limited 300 kpm -y uninstall "$U_APP"
+            kpm_said
+        fi
         ulog "rollback: kpm install file://$U_BACKUP"
         limited 600 kpm -y install "file://$U_BACKUP"
+        kpm_said
         if [ "$(pkg_version)" = "$U_FROM" ] && [ -f "$U_PKG/launch.sh" ]; then
             ulog "rollback done: $U_FROM is installed again"
             st back "$U_FROM"
@@ -178,6 +197,7 @@ fi
 ulog "kpm -y install $U_APP"
 limited 900 kpm -y install "$U_APP"
 _rc=$?
+kpm_said
 _now=$(pkg_version)
 ulog "kpm install ended with $_rc; installed: ${_now:-nothing}"
 [ -f "$U_PKG/launch.sh" ] || fail install
