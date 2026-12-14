@@ -36,6 +36,11 @@ setup() {
     # the part "defaults" tests the shipped default.
     sed -i 's/^ui_watchdog=on$/ui_watchdog=off/' "$R/pkg/settings.default"
     sed -i 's/ ui_watchdog=on / ui_watchdog=off /' "$R/pkg/lib.sh"
+    # Updates (app kit 3): no check in the background unless a part asks
+    # for it, and never a source on the network.
+    sed -i 's/^update_auto=check$/update_auto=off/' "$R/pkg/settings.default"
+    sed -i 's/ update_auto=check / update_auto=off /' "$R/pkg/appkit/update.sh"
+    sed -i "s|^AK_UPDATE_URL=.*|AK_UPDATE_URL=file://$R/repo/manifest.v2.json|" "$R/pkg/lib.sh"
     export KT_ROOT="$R" PKG_DIR="$R/pkg" KT_STUBS="$R/stubs" STATE="$R/state"
     export KDEV_WATCH_INTERVAL=1 AK_APPREG_WAIT=0 AK_STOP_WAIT=1 KDEV_FINGER_WAIT=0
     RUNDIR=$R/tmp/kindle-devkit
@@ -64,6 +69,9 @@ case "$2" in
            fi
            echo active ;;
     activeApp) cat "$STATE/active_app" 2>/dev/null ;;
+    cmState) cat "$STATE/wifi" 2>/dev/null || echo CONNECTED ;;
+    battLevel) cat "$STATE/battlevel" 2>/dev/null || echo 65 ;;
+    isCharging) cat "$STATE/charging" 2>/dev/null || echo 0 ;;
     flIntensity) [ -f "$STATE/no_fl" ] && exit 1; cat "$STATE/fl" 2>/dev/null || echo 15 ;;
     flMaxIntensity) echo 24 ;;
 esac
@@ -1433,7 +1441,7 @@ body() { req "$@" | tail -n 1; }
 T="t=$AK_TOKEN"
 check "status with token answers 200" '[ "$(code "/api/status?$T")" = 200 ]'
 body "/api/status?$T" >"$R/status.json"
-check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.6.1\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
+check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.7.0\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
 if command -v python3 >/dev/null 2>&1; then
     check "status parses as JSON" 'python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" "$R/status.json"'
 else
@@ -1906,6 +1914,200 @@ cleanup_watchers
 # shellcheck disable=SC2009 # the PKG_DIR filter needs the full command line
 for _w in $(ps -eo pid,args 2>/dev/null | grep "[l]aunch.sh app-watch" | grep -F "$PKG_DIR" | awk "{print \$1}"); do kill "$_w" 2>/dev/null; done
 
+# ---------------------------------------------------------------- kit: updates
+
+# The update check and self-update of the app kit (kit 3, appkit/update.sh
+# and appkit/updater.sh): a KPM repository on "USB storage" (file://), a
+# stand-in for KPM that does what KPM 0.2.x does (old uninstall.sh upgrade,
+# new files, new install.sh upgrade; a failing install.sh: full
+# uninstall.sh and the folder removed; a lower version from file://: new
+# files and install.sh without "upgrade"), and versions that work, whose
+# install.sh fails, or whose app server does not answer.
+setup update
+UD=$R/mnt/us/kindle-devkit/update
+DOC=$R/mnt/us/documents/kdev-app.sh
+CUR=$(lib package_version)
+NEXT=$(echo "$CUR" | awk -F. '{print $1"."$2"."$3+1}')
+BAD=$(echo "$CUR" | awk -F. '{print $1"."$2"."$3+2}')
+DEAD=$(echo "$CUR" | awk -F. '{print $1"."$2"."$3+3}')
+mkdir -p "$R/repo" "$R/var/local/kmc/bin" "$R/mnt/us/kmc/kpm"
+# mkpkg VERSION FILE [broken|dead]: the package of the test with another version.
+mkpkg() {
+    _mp=$R/build.$1
+    rm -rf "$_mp"; cp -R "$PKG_DIR" "$_mp"
+    sed -i "s/\"version\": *\[[0-9, ]*\]/\"version\": [$(echo "$1" | sed 's/\./, /g')]/" "$_mp/manifest.json"
+    case "${3:-}" in
+        broken) sed -i '2i exit 1' "$_mp/install.sh" ;;
+        dead) printf 'exit 1\n' >"$_mp/app/api.sh" ;;
+    esac
+    (cd "$_mp" && tar -czf "$2" -- *)
+    rm -rf "$_mp"
+}
+# mkrepo VERSION...: manifest.v2.json as tools/build.sh writes it (indent 2).
+mkrepo() {
+    python3 -I - "$R/repo/manifest.v2.json" "$@" <<'EOF'
+import json, sys
+arts = [{"url": "kindle-devkit_%s.kpkg" % v, "version": [int(x) for x in v.split(".")],
+         "dependencies": [], "supported_platforms": ["kindlepw2", "kindlehf"]} for v in sys.argv[2:]]
+repo = {"manifest_version": 2, "id": "kindle-devkit-repo", "name": "kindle-devkit", "description": "test",
+        "packages": {"other-app": {"name": "x", "author": "x", "description": "x",
+                                   "artifacts": [{"url": "o.kpkg", "version": [9, 9, 9]}]},
+                     "kindle-devkit": {"name": "Kindle Devkit", "author": "rorar", "description": "d", "artifacts": arts}}}
+json.dump(repo, open(sys.argv[1], "w"), indent=2)
+EOF
+}
+cat >"$R/var/local/kmc/bin/kpm" <<'EOS'
+#!/bin/sh
+echo "kpm $*" >>"$STATE/calls"
+[ "$1" = -y ] && shift
+case "$1" in
+    list-repo) echo "Repositories:"; cat "$STATE/kpm_repos" 2>/dev/null ;;
+    add-repo) echo "  - kindle-devkit-repo - kindle-devkit ($2)" >>"$STATE/kpm_repos" ;;
+    update|remove-repo) ;;
+    install)
+        case "$2" in
+            file://*) src=${2#file://}; up="" ;;
+            *) src=$(cat "$STATE/kpm_next"); up=upgrade
+               [ -f "$PKG_DIR/uninstall.sh" ] && (cd "$PKG_DIR" && sh uninstall.sh upgrade) ;;
+        esac
+        rm -rf "$PKG_DIR"; mkdir -p "$PKG_DIR"; tar -xzf "$src" -C "$PKG_DIR"
+        if ! (cd "$PKG_DIR" && sh install.sh $up); then
+            (cd "$PKG_DIR" && sh uninstall.sh)
+            rm -rf "$PKG_DIR"
+            exit 1
+        fi ;;
+esac
+exit 0
+EOS
+cat >"$R/stubs/initctl" <<'EOS'
+#!/bin/sh
+[ "$1" = status ] && { cat "$STATE/job_$2" 2>/dev/null || echo "$2 stop/waiting"; }
+exit 0
+EOS
+chmod 755 "$R/var/local/kmc/bin/kpm" "$R/stubs/initctl"
+mkpkg "$NEXT" "$R/repo/kindle-devkit_$NEXT.kpkg"
+mkpkg "$BAD" "$R/repo/kindle-devkit_$BAD.kpkg" broken
+mkpkg "$DEAD" "$R/repo/kindle-devkit_$DEAD.kpkg" dead
+mkrepo "$CUR" "$NEXT"
+printf 'Added\n\n- One new thing.\n- Another one.\n' >"$R/repo/changes-$NEXT.txt"
+sh "$PKG_DIR/install.sh" >/dev/null 2>&1
+lib set_setting update_auto check
+$L remember on >/dev/null 2>&1
+upd() { sed -n "s/^$1=//p" "$UD/state" 2>/dev/null | tail -n 1; }
+icon_is() { [ "$(grep "^# Icon:" "$DOC")" = "$(grep "^# Icon:" "$1")" ]; }
+# wait_updater: until the updater ended (60 s at most).
+wait_updater() { _wu=0; while [ -s "$RUNDIR/update.pid" ] && kill -0 "$(cat "$RUNDIR/update.pid")" 2>/dev/null && [ "$_wu" -lt 120 ]; do sleep 0.5; _wu=$((_wu + 1)); done; }
+
+check "the update settings have defaults and are checked" '[ "$(lib get update_check)" = weekly ] && lib valid_setting update_auto install && ! lib valid_setting update_auto sometimes && lib valid_setting update_check monthly && ! lib valid_setting update_check hourly'
+check "update_url takes https:// and file:// manifests only" 'lib valid_setting update_url "https://example.org/r/manifest.v2.json" && lib valid_setting update_url "file:///mnt/us/r/manifest.v2.json" && lib valid_setting update_url "" && ! lib valid_setting update_url "http://example.org/manifest.v2.json" && ! lib valid_setting update_url "https://e.org/a b/manifest.v2.json" && ! lib valid_setting update_url "https://e.org/x;reboot/manifest.v2.json"'
+check "ak_repo_versions reads the versions of the app only, also from compact JSON" '[ "$(lib ak_repo_versions "$R/repo/manifest.v2.json" kindle-devkit | tr "\n" " ")" = "$CUR $NEXT " ] && printf "{\"id\":\"r\",\"packages\":{\"kindle-devkit\":{\"artifacts\":[{\"url\":\"a\",\"version\":[1,2,3]},{\"version\":[1,10,0],\"dependencies\":[]}]},\"x\":{\"artifacts\":[{\"version\":[7,0,0]}]}}}" >"$R/c.json" && [ "$(lib ak_repo_versions "$R/c.json" kindle-devkit | tr "\n" " ")" = "1.2.3 1.10.0 " ] && [ "$(lib ak_repo_id "$R/repo/manifest.v2.json")" = kindle-devkit-repo ]'
+check "ak_version_gt compares numbers, not text" 'lib ak_version_gt 0.10.0 0.9.1 && ! lib ak_version_gt 0.9.1 0.10.0 && ! lib ak_version_gt 1.0.0 1.0.0'
+check "an update check that is not due does nothing" 'lib ak_upd_set checked "$(date +%s)" && [ "$($L ak-update check)" = notdue ] && [ -z "$(lib ak_upd_get state)" ]'
+rm -rf "$UD"; : >"$STATE/calls"
+out=$($L ak-update check force)
+check "a check finds the newer version, keeps what is new and marks the tile" '[ "$out" = available ] && [ "$(upd state)" = available ] && [ "$(upd version)" = "$NEXT" ] && grep -qx -- "- One new thing." "$UD/changes.txt" && icon_is "$PKG_DIR/scriptlets/badges/available.icon" && grep -q "doFullScan" "$STATE/calls"'
+check "the tile keeps the rest of the library entry" '[ "$(grep -vc "^# Icon:" "$DOC")" = "$(grep -vc "^# Icon:" "$PKG_DIR/scriptlets/kdev-app.sh")" ] && grep -qx "/var/local/kmc/bin/kpm launch kindle-devkit app 2>/dev/null" "$DOC"'
+check "the status of the page has the update" '$L ak-update status >/dev/null && ( cd "$R"; . "$PKG_DIR/lib.sh"; kit_status_fields ) | grep -q "\"update\":{\"enabled\":true,\"state\":\"available\",\"version\":\"$NEXT\""'
+echo "NOT_CONNECTED" >"$STATE/wifi"
+lib set_setting update_url "https://example.invalid/r/manifest.v2.json"
+check "without Wi-Fi a check from the network waits" '[ "$($L ak-update check force)" = wifi ]'
+check "without Wi-Fi an install from the network waits" '[ "$($L ak-update install)" = wifi ] && [ "$(upd state)" = available ]'
+lib set_setting update_url ""
+check "a file:// source needs no Wi-Fi" '[ "$($L ak-update check force)" = available ]'
+rm -f "$STATE/wifi"
+echo 12 >"$STATE/battlevel"
+check "an automatic install waits for the battery, a tap does not mind it" '[ "$(lib ak_update_guard auto)" = battery ] && lib ak_update_guard manual >/dev/null'
+echo 1 >"$STATE/charging"
+check "with the charger an automatic install may run" 'lib ak_update_guard auto >/dev/null'
+rm -f "$STATE/charging" "$STATE/battlevel"
+echo "ota-update start/running, process 99" >"$STATE/job_ota-update"
+check "no update while the firmware updates" '[ "$(lib ak_update_guard manual)" = system ]'
+rm -f "$STATE/job_ota-update"; : >"$R/tmp/shutdown_in_progress"
+check "no update during a shutdown" '[ "$(lib ak_update_guard manual)" = system ]'
+rm -f "$R/tmp/shutdown_in_progress"
+echo io.github.rorar.kindledevkit >"$STATE/active_app"
+check "an automatic install waits while the app is in front" '[ "$(lib ak_update_guard auto)" = front ]'
+rm -f "$STATE/active_app"
+sleep 30 & echo $! >"$RUNDIR/power.pid"
+check "no update while a power action waits (app_update_busy)" '[ "$(lib ak_update_guard manual)" = busy ]'
+kill "$(cat "$RUNDIR/power.pid")" 2>/dev/null; rm -f "$RUNDIR/power.pid"
+check "update_auto=off: the background step does nothing" 'lib set_setting update_auto off && lib ak_upd_set checked 0 tried 0 && ! lib ak_update_due && lib set_setting update_auto check && lib ak_update_due'
+
+# a working update
+$L awake-on inf >/dev/null
+cp "$R/mnt/us/kindle-devkit/settings.txt" "$R/settings.before"
+JOBTEXT=$(cat "$R/etc/upstart/kindle-devkit.conf")
+echo "$R/repo/kindle-devkit_$NEXT.kpkg" >"$STATE/kpm_next"
+: >"$STATE/calls"
+out=$($L ak-update install manual)
+check "a tap starts the update in the background" '[ "$out" = started ] && grep -q "start (manual): $CUR -> $NEXT" "$UD/update.log" && [ "$(upd from)" = "$CUR" ]'
+wait_updater
+check "the update installs the new version and it reports updated" '[ "$(lib package_version)" = "$NEXT" ] && [ "$(upd state)" = updated ] && [ "$(upd version)" = "$NEXT" ] && icon_is "$PKG_DIR/scriptlets/badges/updated.icon"'
+check "KPM got the repository, the index and the package" 'grep -q "^kpm list-repo" "$STATE/calls" && grep -q "^kpm -y add-repo file://$R/repo/manifest.v2.json" "$STATE/calls" && grep -q "^kpm update" "$STATE/calls" && grep -q "^kpm -y install kindle-devkit$" "$STATE/calls"'
+check "the backup of the old version is a .kpkg without ./ in the names" 'tar -tzf "$UD/backup/kindle-devkit_$CUR.kpkg" | grep -qx manifest.json && ! tar -tzf "$UD/backup/kindle-devkit_$CUR.kpkg" | grep -q "^\./"'
+check "settings, autostart job and keep-awake are as before" 'cmp -s "$R/settings.before" "$R/mnt/us/kindle-devkit/settings.txt" && [ "$(cat "$R/etc/upstart/kindle-devkit.conf")" = "$JOBTEXT" ] && [ "$(cat "$RUNDIR/awake.until")" = inf ] && kill -0 "$(cat "$RUNDIR/watch.pid")" 2>/dev/null'
+check "the update log names both versions" 'grep -q "done: $NEXT is installed" "$UD/update.log"'
+lib ak_update_seen
+check "opening the app takes the mark off the tile, the note stays" 'icon_is "$PKG_DIR/scriptlets/kdev-app.sh" && [ "$(upd state)" = updated ]'
+$L ak-update dismiss
+check "OK on the note ends it" '[ "$(upd state)" = none ]'
+
+# an update whose install.sh fails: KPM removes it, the old version comes back
+mkrepo "$CUR" "$NEXT" "$BAD"
+$L ak-update check force >/dev/null
+echo "$R/repo/kindle-devkit_$BAD.kpkg" >"$STATE/kpm_next"
+cp "$R/mnt/us/kindle-devkit/settings.txt" "$R/settings.before"
+$L ak-update install manual >/dev/null
+wait_updater
+check "a failing install.sh: back to the version before" '[ "$(lib package_version)" = "$NEXT" ] && [ "$(upd state)" = failed ] && [ "$(upd error)" = install ] && [ "$(upd back)" = "$NEXT" ] && icon_is "$PKG_DIR/scriptlets/badges/failed.icon"'
+check "the full uninstall of the failed version kept settings, autostart and the library entry" 'cmp -s "$R/settings.before" "$R/mnt/us/kindle-devkit/settings.txt" && [ "$(cat "$R/etc/upstart/kindle-devkit.conf")" = "$JOBTEXT" ] && [ -f "$DOC" ] && grep -q "during a self-update" "$RUNDIR/kindle-devkit.log"'
+check "keep-awake still runs after the rollback" '[ "$(cat "$RUNDIR/awake.until")" = inf ] && kill -0 "$(cat "$RUNDIR/watch.pid")" 2>/dev/null'
+check "the rollback came from the backup" 'grep -q "^kpm -y install file://$UD/backup/kindle-devkit_$NEXT.kpkg" "$STATE/calls"'
+$L ak-update dismiss
+check "OK on a failed update offers it again while it is the newest" '[ "$(upd state)" = available ] && icon_is "$PKG_DIR/scriptlets/badges/available.icon"'
+
+# an update whose app server does not answer: the health check fails
+mkrepo "$CUR" "$NEXT" "$DEAD"
+$L ak-update check force >/dev/null
+echo "$R/repo/kindle-devkit_$DEAD.kpkg" >"$STATE/kpm_next"
+$L ak-update install manual >/dev/null
+wait_updater
+check "an app server that does not answer: back to the version before" '[ "$(lib package_version)" = "$NEXT" ] && [ "$(upd state)" = failed ] && [ "$(upd error)" = health ] && [ "$(upd back)" = "$NEXT" ] && [ -f "$PKG_DIR/app/api.sh" ] && grep -q "status_json" "$PKG_DIR/app/api.sh"'
+
+# automatic install: only with update_auto=install, a failed version only once
+lib set_setting update_auto install
+$L ak-update dismiss
+lib ak_upd_set failed_auto "$DEAD"
+$L ak-update auto
+check "an automatic install does not try a version again that failed" '[ "$(upd state)" = available ] && [ "$(lib package_version)" = "$NEXT" ]'
+mkrepo "$CUR" "$NEXT" "$DEAD" "$((${DEAD%%.*})).$(echo "$DEAD" | cut -d. -f2).$(( $(echo "$DEAD" | cut -d. -f3) + 1 ))"
+AUTO=$(lib ak_repo_versions "$R/repo/manifest.v2.json" kindle-devkit | tail -n 1)
+mkpkg "$AUTO" "$R/repo/kindle-devkit_$AUTO.kpkg"
+echo "$R/repo/kindle-devkit_$AUTO.kpkg" >"$STATE/kpm_next"
+lib ak_upd_set checked 0 tried 0
+$L ak-update auto
+wait_updater
+check "update_auto=install checks and installs a newer version by itself" '[ "$(lib package_version)" = "$AUTO" ] && [ "$(upd state)" = updated ]'
+check "the tick does nothing while nothing is due" 'lib ak_upd_set checked "$(date +%s)" && : >"$STATE/calls" && $L ak-update tick && sleep 1 && ! grep -q "^kpm" "$STATE/calls"'
+
+# the uninstall guard
+sleep 30 & echo $! >"$RUNDIR/update.pid"
+sh "$PKG_DIR/uninstall.sh" >/dev/null 2>&1
+check "a full uninstall during a self-update keeps everything" '[ -f "$DOC" ] && [ -f "$R/etc/upstart/kindle-devkit.conf" ] && [ -d "$UD" ]'
+kill "$(cat "$RUNDIR/update.pid")" 2>/dev/null; rm -f "$RUNDIR/update.pid"
+cleanup_watchers
+
+# the server actions of the page
+export AK_TOKEN=0123456789abcdef AK_PORT=45000 AK_API="$PKG_DIR/app/api.sh"
+ureq() { printf 'GET %s HTTP/1.1\r\nHost: 127.0.0.1:45000\r\n\r\n' "$1" | sh "$PKG_DIR/appkit/server.sh"; }
+check "update-status answers the update fields" 'ureq "/api/update-status?t=$AK_TOKEN" | tail -n 1 | grep -q "^{\"ok\":true,\"update\":{\"enabled\":true,\"state\":\"updated\""'
+check "update-set changes update_auto and refuses other names" 'ureq "/api/update-set?t=$AK_TOKEN&k=update_auto&v=check" | head -n 1 | grep -q " 200 " && [ "$(lib get update_auto)" = check ] && ureq "/api/update-set?t=$AK_TOKEN&k=lang&v=de" | head -n 1 | grep -q " 400 "'
+check "update-install without an offered version answers 409 none" 'ureq "/api/update-install?t=$AK_TOKEN" | tail -n 1 | grep -q "\"error\":\"none\""'
+check "update-dismiss ends the note" 'ureq "/api/update-dismiss?t=$AK_TOKEN" | tail -n 1 | grep -q "\"state\":\"none\""'
+unset AK_TOKEN AK_PORT AK_API
+sh "$PKG_DIR/uninstall.sh" >/dev/null 2>&1
+check "the full uninstall removes the update folder" '[ ! -e "$UD" ]'
+
 # ---------------------------------------------------------------- page and texts
 
 check "language files are complete (tests/check-i18n.sh)" 'sh "$HERE/check-i18n.sh" >"$TMP_BASE/i18n.out" 2>&1 || { cat "$TMP_BASE/i18n.out"; false; }'
@@ -1950,11 +2152,12 @@ fi
 check "every library tile is a portrait tile of 477 x 729 under 16 KB" '( for f in "$REPO"/package/scriptlets/kdev-*.sh; do i=$(sed -n "s/^# Icon: data:image\/png;base64,//p" "$f"); [ "$(printf %s "$i" | base64 -d 2>/dev/null | od -An -tu1 -j16 -N8 | tr -s " " | sed "s/^ //")" = "0 0 1 221 0 0 2 217" ] && [ "${#i}" -lt 16384 ] || exit 1; done )'
 check "the quick action entries run kpm launch with their action" '( for q in "awake-1h:awake-on 1h" "awake-4h:awake-on 4h" "awake-inf:awake-on inf" "awake-off:awake-off" "refresh:power refresh" "ui-restart:power ui"; do grep -qx "/var/local/kmc/bin/kpm launch kindle-devkit ${q#*:} 2>/dev/null" "$REPO/package/scriptlets/kdev-${q%%:*}.sh" || exit 1; done )'
 QA=$(sed -n 's/^AK_QUICK_ACTIONS="\(.*\)"$/\1/p' "$REPO/package/lib.sh")
-check "every quick action has an entry and the app lists them all" '[ -n "$QA" ] && ( for q in $QA; do [ -f "$REPO/package/scriptlets/kdev-$q.sh" ] && grep -q "\"$q\"" "$REPO/package/app/waf/app.js" || exit 1; done ) && [ "$(ls "$REPO/package/scriptlets" | wc -l)" = 7 ]'
+check "every quick action has an entry and the app lists them all" '[ -n "$QA" ] && ( for q in $QA; do [ -f "$REPO/package/scriptlets/kdev-$q.sh" ] && grep -q "\"$q\"" "$REPO/package/app/waf/app.js" || exit 1; done ) && [ "$(ls "$REPO/package/scriptlets" | grep -c "\.sh$")" = 7 ]'
 check "the page has the reset button with the kit icon, bound with bindPress" 'grep -q "<button id=\"b-reset\" class=\"power\" type=\"button\"><img class=\"picon\" src=\"icons/reset.svg\"" "$REPO/package/app/waf/index.html" && grep -q "AK.bindPress(\"b-reset\", openReset)" "$REPO/package/app/waf/app.js" && grep -q "AK.bindPress(\"b-quick\", openQuick)" "$REPO/package/app/waf/app.js"'
 # ES5 only: no arrow functions, let/const, template strings or classes.
 check "the page scripts use ES5 only" '! grep -nE "=>|\blet |\bconst |\`|^\s*class " "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js"'
 check "the page has the power button with its icon, bound with bindPress" 'grep -q "<button id=\"b-power\" class=\"power\" type=\"button\"><img class=\"picon\" src=\"icons/power.svg\"" "$REPO/package/app/waf/index.html" && grep -q "AK.bindPress(\"b-power\", openPower)" "$REPO/package/app/waf/app.js"'
+check "the page has the row App updates and the update note, from the kit" 'grep -q "<button id=\"b-updates\" class=\"small\" type=\"button\">" "$REPO/package/app/waf/index.html" && grep -q "<div id=\"upd\" class=\"hidden\"></div>" "$REPO/package/app/waf/index.html" && grep -q "AK.bindPress(\"b-updates\", openUpdates)" "$REPO/package/app/waf/app.js" && grep -q "AK.updateNote(\"upd\", s, " "$REPO/package/app/waf/app.js"'
 check "config.xml has no kindle:gestures block" '! grep -q "<kindle:gestures" "$REPO/package/app/waf/config.xml"'
 check "buttons are never disabled" '! grep -n "disabled" "$REPO/package/appkit/web/appkit.js" "$REPO/package/app/waf/app.js" | grep -v "^[^:]*:[0-9]*: *//\|never \"disabled\""'
 check "the scriptlet opens the app with kpm" 'grep -qx "/var/local/kmc/bin/kpm launch kindle-devkit app 2>/dev/null" "$REPO/package/scriptlets/kdev-app.sh"'
@@ -1974,6 +2177,8 @@ if command -v python3 >/dev/null 2>&1 && tar --version 2>/dev/null | grep -q GNU
     check "every member has owner 0/0" '! tar -tvzf "$KP" | awk "{print \$2}" | grep -qv "^0/0$"'
     check "two builds give the same archive" 'cmp -s "$KP" "$B/2/${KP##*/}"'
     check "the package version is the one of manifest.json" 'v=$(python3 -I -c "import json,sys; print(\".\".join(map(str, json.load(open(sys.argv[1]))[\"version\"])))" "$REPO/package/manifest.json"); [ "${KP##*/}" = "kindle-devkit_$v.kpkg" ]'
+    check "the release files: manifest, package, what is new and SHA256SUMS that match" 'v=${KP##*/kindle-devkit_}; v=${v%.kpkg}; [ -s "$B/1/repo/changes-$v.txt" ] && (cd "$B/1/repo" && sha256sum -c SHA256SUMS >/dev/null 2>&1) && [ "$(wc -l <"$B/1/repo/SHA256SUMS")" = 3 ] && ! grep -q "\*\*\|\`" "$B/1/repo/changes-$v.txt"'
+    check "the kit reads the version of the release manifest" '( . "$PKG_DIR/lib.sh" 2>/dev/null; ak_repo_versions "$B/1/repo/manifest.v2.json" kindle-devkit ) | grep -qx "$(python3 -I -c "import json,sys; print(\".\".join(map(str, json.load(open(sys.argv[1]))[\"version\"])))" "$REPO/package/manifest.json")"'
 else
     skip "build: package archive" "python3 and GNU tar"
 fi

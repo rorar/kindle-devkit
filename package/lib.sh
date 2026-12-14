@@ -20,6 +20,10 @@ AK_DEFAULTS="lang=auto battery_min=15 light_awake=keep light_dim_after=off light
 AK_QUICK_ACTIONS="awake-1h awake-4h awake-inf awake-off refresh ui-restart"
 # The app may stay open for a long session while the Kindle is kept awake.
 AK_APP_MAX_SECONDS=${AK_APP_MAX_SECONDS:-28800}
+# Updates (app kit 3): the KPM repository of the releases, and the prefix of
+# the library entries (the update badge goes on kdev-app.sh).
+AK_UPDATE_URL=${AK_UPDATE_URL:-https://github.com/rorar/kindle-devkit/releases/latest/download/manifest.v2.json}
+AK_SCRIPTLET_PREFIX=kdev-
 # shellcheck source=package/appkit/appkit.sh
 . "$PKG_DIR/appkit/appkit.sh"
 # Known blocking dialogs of the Kindle and their watcher.
@@ -455,6 +459,43 @@ wait_powerd() {
 }
 
 # ---------------------------------------------------------------- quick actions
+
+# ---------------------------------------------------------------- updates
+#
+# Hooks of the kit's self-update (appkit/update.sh). A power action must
+# not be cut by an update; the keep-awake mode and the dialog watcher must
+# run after the update as before.
+
+app_update_busy() {
+    if power_pending; then echo "power action"; return 0; fi
+    return 1
+}
+
+app_update_snapshot() {
+    echo "awake=$(awake_on && echo on || echo off)"
+    echo "until=$(cat "$UNTIL" 2>/dev/null)"
+    echo "dialogs=$(dialog_watcher_running && echo on || echo off)"
+    echo "autostart=$(ak_autostart_enabled && echo on || echo off)"
+}
+
+# app_update_health SNAPSHOT: keep-awake, its deadline, the dialog watcher
+# and the autostart job are as before the update (install.sh resumed them).
+app_update_health() {
+    _uh_w=0
+    while :; do
+        _uh_now=$(app_update_snapshot)
+        _uh_bad=""
+        for _uh_k in awake until dialogs autostart; do
+            [ "$(sed -n "s/^$_uh_k=//p" "$1" 2>/dev/null)" = "$(printf '%s\n' "$_uh_now" | sed -n "s/^$_uh_k=//p")" ] || _uh_bad="$_uh_bad $_uh_k"
+        done
+        [ -z "$_uh_bad" ] && return 0
+        [ "$_uh_w" -ge 20 ] && break
+        sleep 2
+        _uh_w=$((_uh_w + 2))
+    done
+    log "health: changed by the update:$_uh_bad"
+    return 1
+}
 
 # quick_install puts the app entry and the chosen quick actions into the
 # library and removes the others, also those of older versions.

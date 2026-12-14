@@ -136,3 +136,15 @@ img.ficon { width: 48px; height: 48px; vertical-align: middle; margin-right: 14p
 .fcount { font-size: 28px; text-align: right; margin: 0 0 8px 0; padding: 2px 10px; }
 .fcount.full { background: #000; color: #fff; font-weight: bold; }
 .fcount.over { text-decoration: line-through; }
+
+/* updates (kit 3): the note of an offered, running, failed or finished
+   update, and the rows of the dialog "App updates" */
+.note.upd { border-style: solid; }
+.updhead { font-size: 34px; font-weight: bold; margin-bottom: 6px; }
+.updtext { font-size: 26px; line-height: 36px; margin-bottom: 10px; }
+.note.upd table.dbuttons { border-spacing: 0; }
+.note.upd table.dbuttons td:first-child { padding-right: 6px; }
+.note.upd table.dbuttons td:last-child { padding-left: 6px; }
+.note.upd button.lrow { margin-bottom: 0; text-align: center; font-size: 32px; }
+.updrow { white-space: nowrap; margin: 8px 0 10px 0; }
+.updrow button.seg { width: 33%; font-size: 28px; }

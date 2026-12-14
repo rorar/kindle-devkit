@@ -18,6 +18,13 @@ Makes, from one symbol source (SVG or PNG, black on white or transparent):
               the BADGE symbol (the app's icon) small at the bottom right,
               above the check mark and menu dots that the library draws
               over the lowest part of a tile.
+  --status    (with --tile, --scriptlet or --icon-line) the app tile with
+              an update badge at the bottom right, in the place of the
+              quick action badge: available (arrow down), running (three
+              dots), failed (exclamation mark) or updated (check mark);
+              the name moves to the left of the badge. --icon-line FILE
+              writes only the "# Icon:" line, for the kit's
+              scriptlets/badges/STATE.icon (see "Updates" in appkit.md).
 
 Both are greyscale PNGs (mode L, white background) with the 16 grey levels
 of the e-ink screen. The output is deterministic: the same input and the
@@ -65,6 +72,16 @@ QUICK_TEXT_TOP = 440
 QUICK_TEXT_BOTTOM = 610
 QUICK_TEXT_MAX = 150                  # short names ("1 h", "off") as large as fits
 ICON_LIMIT = 60 * 1024         # bytes of base64 in the scriptlet header
+# Update badges (--status): a black disc with a white sign, drawn as SVG
+# (rsvg-convert, like the symbols) into the box of the quick action badge.
+STATUS_SIGNS = {
+    "available": '<path d="M65 28 V86 M40 62 L65 88 L90 62 M38 104 H92"/>',
+    "running": '<circle cx="35" cy="65" r="10" fill="#fff" stroke="none"/>'
+               '<circle cx="65" cy="65" r="10" fill="#fff" stroke="none"/>'
+               '<circle cx="95" cy="65" r="10" fill="#fff" stroke="none"/>',
+    "failed": '<path d="M65 28 V76"/><circle cx="65" cy="100" r="9" fill="#fff" stroke="none"/>',
+    "updated": '<path d="M33 68 L56 91 L98 45"/>',
+}
 
 FONT_NAMES = ["DejaVuSerif-Bold.ttf", "LiberationSerif-Bold.ttf"]
 FONT_DIRS = ["/usr/share/fonts/TTF", "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/dejavu",
@@ -207,6 +224,40 @@ def quick_tile(src, name, font_file, badge):
     return eink(img)
 
 
+def status_svg(state):
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="130" height="130" viewBox="0 0 130 130">'
+            '<circle cx="65" cy="65" r="63" fill="#000"/>'
+            '<g fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">'
+            + STATUS_SIGNS[state] + '</g></svg>')
+
+
+def status_tile(src, name, font_file, state):
+    """The app tile with an update badge: the symbol as on the plain tile,
+    the badge where quick action tiles have theirs (above the menu dots),
+    the name left of it (above the check mark)."""
+    import tempfile
+    img = Image.new("L", (TILE_W, TILE_H), 255)
+    img.paste(symbol(src, TILE_SYMBOL), ((TILE_W - TILE_SYMBOL) // 2, TILE_SYMBOL_TOP))
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "badge.svg")
+        with open(p, "w") as f:
+            f.write(status_svg(state))
+        img.paste(symbol(p, QUICK_BADGE), (QUICK_BADGE_LEFT, QUICK_BADGE_TOP))
+    width = QUICK_TEXT_RIGHT - QUICK_TEXT_LEFT
+    lines, font = layout(name, font_file, width, QUICK_TEXT_BOTTOM - TILE_TEXT_TOP, TEXT_MAX)
+    draw = ImageDraw.Draw(img)
+    ascent, descent = font.getmetrics()
+    line_h = ascent + descent
+    gap = round(line_h * 0.1)
+    total = len(lines) * line_h + (len(lines) - 1) * gap
+    y = TILE_TEXT_TOP + (QUICK_TEXT_BOTTOM - TILE_TEXT_TOP - total) // 2
+    for ln in lines:
+        w = draw.textlength(ln, font=font)
+        draw.text((QUICK_TEXT_LEFT + (width - w) / 2, y), ln, font=font, fill=0)
+        y += line_h + gap
+    return eink(img)
+
+
 def square(src):
     img = Image.new("L", (SQUARE, SQUARE), 255)
     off = (SQUARE - SQUARE_SYMBOL) // 2
@@ -260,23 +311,33 @@ def main():
     ap.add_argument("--scriptlet", help="scriptlet whose # Icon: line gets the tile")
     ap.add_argument("--font", help="TrueType font file (default: DejaVu Serif Bold)")
     ap.add_argument("--badge", help="quick action tile: this symbol (the app's) small at the bottom right")
+    ap.add_argument("--status", choices=sorted(STATUS_SIGNS), help="app tile with this update badge")
+    ap.add_argument("--icon-line", help="output: a file with only the # Icon: line of the tile")
     a = ap.parse_args()
     if not os.path.isfile(a.symbol):
         fail("symbol not found: " + a.symbol)
-    if (a.tile or a.scriptlet) and not a.name:
+    if (a.tile or a.scriptlet or a.icon_line) and not a.name:
         fail("--name is needed for the tile")
-    if not (a.tile or a.square or a.scriptlet):
-        fail("nothing to do: give --tile, --square or --scriptlet")
+    if not (a.tile or a.square or a.scriptlet or a.icon_line):
+        fail("nothing to do: give --tile, --square, --scriptlet or --icon-line")
     if a.badge and not os.path.isfile(a.badge):
         fail("badge symbol not found: " + a.badge)
-    if a.tile or a.scriptlet:
-        if a.badge:
+    if a.badge and a.status:
+        fail("--badge and --status do not go together")
+    if a.tile or a.scriptlet or a.icon_line:
+        if a.status:
+            data = png_bytes(status_tile(a.symbol, a.name, find_font(a.font), a.status))
+        elif a.badge:
             data = png_bytes(quick_tile(a.symbol, a.name, find_font(a.font), a.badge))
         else:
             data = png_bytes(tile(a.symbol, a.name, find_font(a.font)))
         if a.tile:
             write_if_changed(a.tile, data)
             print("tile    %s  %d bytes" % (a.tile, len(data)))
+        if a.icon_line:
+            line = "# Icon: data:image/png;base64," + base64.b64encode(data).decode("ascii") + "\n"
+            write_if_changed(a.icon_line, line.encode("ascii"))
+            print("icon    %s  %d bytes in the Icon line" % (a.icon_line, len(line) - 1))
         if a.scriptlet:
             n = set_icon_line(a.scriptlet, data)
             print("icon    %s  %d bytes in the Icon line" % (a.scriptlet, n))

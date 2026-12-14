@@ -453,8 +453,12 @@ do_dialog_watch() {
     log "dialog watcher on (auto_dismiss_dialogs=$(get auto_dismiss_dialogs), ui_watchdog=$(get ui_watchdog))"
     _dw_seen=""
     _dw_said=""
+    _dw_n=0
     while [ "$(cat "$DLG_PIDF" 2>/dev/null)" = "$$" ] && guard_wanted; do
         ui_guard_check
+        # About every 10 minutes: an update check may be due (app kit 3).
+        _dw_n=$((_dw_n + 1))
+        if [ "$_dw_n" -ge 120 ]; then _dw_n=0; ak_update_tick; fi
         if [ "$(get auto_dismiss_dialogs)" = on ]; then
             dlg_watch_once
             if [ $? = 3 ]; then sleep 60; fi

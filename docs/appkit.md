@@ -2,7 +2,7 @@
 
 The app kit is the shared part of a Kindle app: a KPM package with a page that mesquite shows (a WAF app), and a small HTTP server on `127.0.0.1` that runs only while the page is in front. kindle-devkit uses it for the app "Kindle Devkit". It is written so that other packages, for example kindle-tailscale, can copy the folder `package/appkit/` unchanged and keep only their own actions, texts and page.
 
-The kit grew out of the app of kindle-tailscale: server rules, session watcher, registry entry, language files and the touch handling are the same, with names that do not depend on one app. Every app built on the kit gets the [touch rules](#touch-rules-required), the [loading screen](#loading-screen), an [autostart](#autostart), [quick actions](#quick-actions), a [folder picker](#folder-picker), [hex parameters](#hex-parameters) and a generated [icon](#icon) without own code.
+The kit grew out of the app of kindle-tailscale: server rules, session watcher, registry entry, language files and the touch handling are the same, with names that do not depend on one app. Every app built on the kit gets the [touch rules](#touch-rules-required), the [loading screen](#loading-screen), an [autostart](#autostart), [quick actions](#quick-actions), a [folder picker](#folder-picker), [hex parameters](#hex-parameters) and a generated [icon](#icon) without own code, and since kit 3 an [update check and self-update](#updates) with a few lines.
 
 ## Kit versions
 
@@ -11,6 +11,7 @@ The kit grew out of the app of kindle-tailscale: server rules, session watcher, 
 | 1 | kindle-devkit 0.5.0 | first version |
 | 2 | kindle-devkit 0.6.0 | loading screen in the HTML (`<body class="ak-busy">` and the block, see [Loading screen](#loading-screen)); cancel callbacks `onCancel` of `AK.langDialog`, `AK.quickDialog`, `AK.folderPicker`; folder picker `o.edit` with **New folder** and **Rename** (`mkdir) reply_mkdir ;;`, `rename) reply_rename ;;`), `ak_mkdir`, `ak_rename`, `ak_valid_name`, `ak_name_chars`, `ak_resolve`, `ak_is_fixed`, `AK_FIXED_DIRS`, `AK_NAME_MAX`, field `fixed` in the `dirs` answer; folder names up to 40 characters with a live counter (`AK.NAME_MAX`); icon `folder-new.svg`; 14 kit texts; `make-icon.py --badge`. Nothing of kit 1 was removed or renamed. |
 | 2.1 | kindle-devkit 0.6.1 | Additions (nothing removed or renamed): `app_open` keeps a running page instead of unloading it, waits for the end of an earlier instance before a new start, and retries a failed start once after closing "Application Error" (see [Session](#session); new `app_running`, `waf_sum`, `app_wait_stopped`, `app_failed`, `ak_dismiss_app_error`, hook `app_dismiss_error`, `AK_STOP_WAIT`, `AK_FRONT_WAIT`, `AK_SYSLOG`); every dialog scrolls with the finger (the overlay is an `ak-scroll` box; a redraw with the same title keeps the position, see [Long dialogs](#long-dialogs)); `AK_AUTOTEST` `scroll-N` scrolls the open dialog; icons `folder.svg` and `up.svg` (**One level up** of the folder picker has the arrow); class `next` for the button of the next step. Fixes: **New folder** and **Rename** of the folder picker refused every name ("This name is not allowed"): `AK.api` sent its cache buster as `n`, the name parameter of `mkdir` and `rename`, and `param` took the last one. The cache buster is `_` now, and `param` refuses a name given twice instead of guessing; an app that used `_` as a parameter name must rename it. `set_setting` writes the value as it is (it used a sed replacement, so `&` in a value became the old line). `msg` fills `{1}`, `{2}` also in busybox ash 1.28 (firmware 5.12 and 5.13, for example Paperwhite 2 and 3, Voyage, Kindle 7), which printed the raw text before; new `ak_spawn CMD ARGS` starts a program detached from the caller's output; `app_open` starts the session watcher with it, so `launch.sh app` no longer keeps the caller's output open while the watcher runs. See [Background programs](#background-programs). Page sessions (finger test of 2026-12-13 on a Paperwhite 4: "No connection to the app", also after reopening): `app_running` reads `/proc/PID/cmdline` of `pidof mesquite` instead of `ps` (the Kindle's `ps` run as root does not list mesquite, which runs as `framework`, so a paused page was never kept nor stopped and held an old port and token); `app_watch` knows its session by the server PID; `AK.api` reads `session.js` again when a request gets no answer or the token is refused, and reloads the page once (at most once in 30 s, else it takes the new port and token at once), see [Session](#session); new `AK.reload()`, `AK.readSession(cb)`, text `kit.reload`, `app_reload` (launch action `app-reload`, `kdev app reload ID`), answer `205` of `server.sh`. An app maps `app-reload) app_reload ;;` in its `launch.sh` and shows a **Reload** button with its connection error. Finger test of 2026-12-13 evening: a reopened app comes back with the [loading screen](#pause-and-resume) until its first answer (`kindle.appmgr.onpause` covers the page, `ongo` shows the loading screen again; requests of a paused page wait), never with its old page or "No connection to the app"; a request that still waits for its answer keeps the loading screen up to three times `lostAfter` (still connecting, not lost); the icon of an inactive button is grey (`button.inactive img`, **One level up** at the top folder, **Rename**); `app_open` runs one at a time (a second tap on the tile waits and does nothing, `AK_OPEN_WAIT`) and waits `AK_RESTART_GAP` seconds (2) after a stop, every step logged with its time; links: `AK.openUrl(url)`, `AK.linkButtons(links)`, `AK.linkText(text, links)` (links in the words of a text, class `ilink`), `AK.repoFile`, `AK.repoLinks`, `AK.linkAction(a, links, back)` open a web page in the Kindle's browser after a question (texts `kit.linkTitle`, `kit.linkHint`, `kit.linkOpen`; class `linkrow`, `lurl`). |
+| 3 | kindle-devkit 0.7.0 | Additions (nothing removed or renamed): [updates](#updates): `appkit/update.sh` (sourced by `appkit.sh`) and `appkit/updater.sh`; `AK_UPDATE_URL`, `AK_SCRIPTLET_PREFIX`; settings `update_auto`, `update_check`, `update_url` (added to `AK_DEFAULTS` and checked by the kit); `kit_status_fields` has the field `update`; `app_open` calls `ak_update_seen` and `ak_update_tick`; launch action `ak-update` (`ak_update_cmd`), server actions `update-*` (`reply_update`); `ak_update_after_install` (install.sh), `ak_update_keep_on_uninstall`, `ak_update_busy`, `ak_update_remove` (uninstall.sh); hooks `app_update_busy`, `app_update_snapshot`, `app_update_health`; `AK.updateNote`, `AK.updateDialog`, 46 kit texts `kit.upd*`; `make-icon.py --status STATE --icon-line FILE` and `scriptlets/badges/STATE.icon`. An app that does not set `AK_UPDATE_URL` behaves as with kit 2.1 (the status has `"update":{"enabled":false}`). |
 
 ## Files
 
@@ -18,13 +19,15 @@ The kit grew out of the app of kindle-tailscale: server rules, session watcher, 
 | --- | --- | --- |
 | `appkit/appkit.sh` | sourced by the package scripts | system tool hook, i18n, settings, JSON, WAF registration, app session, scriptlets |
 | `appkit/server.sh` | by `tcpsvd`, once per request | HTTP checks, parameters, jobs; hands the action to the app |
+| `appkit/update.sh` | sourced by `appkit.sh` | update check, library tile badge, start of the self-update, health check (kit 3) |
+| `appkit/updater.sh` | as a copy in `AK_RUN_DIR`, detached | the self-update through KPM with the way back (kit 3) |
 | `appkit/web/appkit.js` | in the page | global `AK`: touch and buttons, loading screen, dialogs, server calls, texts, chrome |
 | `appkit/web/appkit.css` | in the page | base e-ink styles |
 | `appkit/web/icons/state-*.svg` | in the page | status icons `ok`, `off`, `wait`, `login` |
 | `appkit/web/icons/edit.svg`, `reset.svg`, `folder-new.svg`, `folder.svg`, `up.svg` | in the page | action icons: pencil (edit, rename), circular arrow (reset), folder with plus (new folder), folder (choose a folder), arrow up (one level up). Drawn black with white inside, so they show on white and on black (`next`) buttons |
 | `appkit/web/flags/*.svg` | in the page | flags for the language button (`de`, `gb`, `none`) |
 | `appkit/i18n/en.txt`, `de.txt` | merged into the page texts | texts of the kit (keys `kit.*`), see [Texts](#texts) |
-| `tools/make-icon.py` | on the build machine | library tile and app icon from one symbol, quick action tiles with a badge, see [Icon](#icon) |
+| `tools/make-icon.py` | on the build machine | library tile and app icon from one symbol, quick action tiles with a badge, app tiles with an update badge, see [Icon](#icon) |
 
 ## How an app uses the kit
 
@@ -284,6 +287,7 @@ The page loads, in this order: `session.js`, `i18n.js`, `appkit.js`, the app's s
 | `AK.linkText(text, links)` | HTML of a text with links in its words: each `[words](name)` becomes an inline link button (class `ilink`, bold and underlined) for the address `links[name]` (`{name: url}`), the rest is escaped; a name without address stays plain text. Ids `ak-link-NAME`, `ak-link-NAME-2` … for a name that comes again in the same dialog. For the notice lines of an info dialog, for example `app.infoLicense=… [MIT license](license) …`; `tests/check-i18n.sh` checks that every language has the same link names |
 | `AK.repoFile(repo, path)`, `AK.repoLinks(repo)` | the address of a file of a GitHub repository on `main`; the files of an info dialog for `linkText`: `license` (LICENSE), `notice` (NOTICE.md), `third` (THIRD_PARTY.md), `changes` (CHANGELOG.md) |
 | `AK.linkAction(a, links, back)` | in the handler of a dialog with `linkButtons` (`links` a list) or `linkText` (`links` an object): for a link of `links` it asks first (**Open in the browser?**, the address, "needs Wi-Fi"; ids `ak-link-ok`, `ak-link-cancel`), then `openUrl`; both buttons call `back()`, which draws the dialog again. `true` if `a` was a link of `links`, else `false`, so a dialog with both kinds calls it once per kind: `AK.linkAction(a, list, back) \|\| AK.linkAction(a, files, back)` |
+| `AK.updateNote(cell, status, o)`, `AK.updateDialog(status, o)` | the note of an offered, running, failed or finished update, and the dialog **App updates** (kit 3); `o.done(data)` runs after each answer. See [Updates](#updates) |
 | `AK.schedule(name, fn, ms)` | one timer per name; a new call replaces the old one |
 | `AK.press(id)` | sends `mousedown` and `mouseup` to an element, like a tap |
 
@@ -453,11 +457,81 @@ python3 tools/make-icon.py --symbol tools/icons/example.svg --name "Example" \
 
 - **Quick action tile** (`--badge APP_SYMBOL` with `--tile` or `--scriptlet`): the action symbol large on top (380 px box), the name below left of the badge (up to 150 px, two lines if needed), and the app's symbol small (130 px) at the bottom right. The library of a Paperwhite 4 (5.18.1) draws over a tile, in tile pixels measured from a screenshot: a check mark at x 19-105, y 624-710, menu dots at x 425-456, y 629-711, a reading flag at x 338-450, y 0-92. The badge sits at x 329-459, y 480-610, above the menu dots; nothing is drawn below y 610. `tests/run.sh` checks these places.
 
+- **Update badge** (`--status STATE` with `--tile`, `--scriptlet` or `--icon-line FILE`; kit 3): the app tile with a black disc at the bottom right, in the place of the quick action badge (x 329-459, y 480-610, above the menu dots): `available` (arrow down), `running` (three dots), `failed` (exclamation mark), `updated` (check mark). The name moves to the left of the badge, above the check mark of the library. `--icon-line FILE` writes only the `# Icon:` line; the kit reads it from `scriptlets/badges/STATE.icon` (see [Updates](#updates)).
+
 kindle-devkit makes all its tiles with `sh tools/icons.sh` (symbols in `tools/icons/`: `kindle-devkit.svg` and `qa-*.svg`); the test compares a new run with the committed scriptlets.
 
 Both are greyscale PNGs (mode `L`) on white, snapped to the 16 grey levels of the e-ink screen, without time stamp, text or size chunks. The same input with the same tool versions gives byte-identical files (`tests/run.sh` checks this). A tile with a simple line symbol is about 6 KB, about 9 KB in the scriptlet; the tool warns above 60 KB, because the Kindle reads the scriptlet header.
 
 Requirements on the build machine: Python 3 with Pillow; for SVG sources `rsvg-convert` (librsvg), which draws the symbol at the final size so the lines stay sharp. PNG sources are scaled with Pillow. The font is DejaVu Serif Bold of the system (else Liberation Serif Bold, or `--font FILE`); it is not part of the repository, see `THIRD_PARTY.md`.
+
+## Updates
+
+Since kit 3 an app can check for a newer version of itself and update itself through KPM, with the way back to the version before. The app needs:
+
+1. In `lib.sh`, before sourcing `appkit.sh`: `AK_UPDATE_URL` (the `manifest.v2.json` of its KPM repository; for a GitHub release `https://github.com/OWNER/REPO/releases/latest/download/manifest.v2.json`) and `AK_SCRIPTLET_PREFIX` (for example `kts-`; the badge goes on `PREFIXapp.sh`).
+2. In `launch.sh`: `ak-update) shift; ak_update_cmd "$@" ;;` and `app-reload) app_reload ;;`.
+3. In `app/api.sh`: `update-*) reply_update "$1" ;;`.
+4. In `install.sh`, after `install_scriptlets`: `ak_update_after_install`.
+5. In `uninstall.sh`: `[ "$1" != upgrade ] && ak_update_keep_on_uninstall` makes the full uninstall act like `upgrade`; `ak_update_busy || stop_app_server`; `ak_update_remove` in the full uninstall.
+6. The badges: `make-icon.py --status STATE --icon-line package/scriptlets/badges/STATE.icon` for `available`, `running`, `failed`, `updated`.
+7. In the page: `AK.updateNote(cell, status, {done})` in `render`, and a row that opens `AK.updateDialog(status, {done})`.
+8. Optional hooks in `lib.sh`: `app_update_busy` (prints a reason, 0 while an action must not be cut), `app_update_snapshot` (key=value lines before the update), `app_update_health SNAPSHOT` (0 if the state is as before).
+9. Optional: call `ak_update_tick` where the app runs anyway (a watcher loop, the boot action, a connect). `app_open` calls it.
+
+### Settings
+
+| Setting | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| `update_auto` | `off`, `check`, `install` | `check` | what happens in the background: nothing (the app can still check on request), check and show, or check and install |
+| `update_check` | `daily`, `weekly`, `monthly` (`off` = like `update_auto=off`) | `weekly` | how often the background check runs |
+| `update_url` | empty, `https://…/manifest.v2.json`, `file:///…/manifest.v2.json` | empty | another update source; empty is `AK_UPDATE_URL` |
+
+### Check
+
+`ak_update_check [force]` reads the manifest (`ak_fetch`: `curl`, else `wget`; `file://` copies), takes the highest version of `AK_APP` from its `artifacts` (`ak_repo_versions`, plain awk, any layout of the JSON) and compares it with `manifest.json` of the package. A newer one is "available": state, the file `changes-VERSION.txt` next to the manifest (what is new, optional, at most 4 KB) and the badge `available`. Without `force` it runs only when due (`update_check` since the last successful check; a check without answer again after an hour) and only with Wi-Fi (`lipc-get-prop com.lab126.wifid cmState` = `CONNECTED`); a `file://` source needs no Wi-Fi.
+
+The background step: `ak_update_tick` is cheap (it reads a few small files) and starts `launch.sh ak-update auto` detached (`ak_spawn`) when a check is due, or when `update_auto=install` and a version is offered (at most every 10 minutes). `ak_update_auto` checks and, with `update_auto=install`, installs. A version whose automatic install failed is not installed on its own again (`failed_auto`); a tap in the app still can.
+
+### Install
+
+`ak_update_start MODE` (a tap: `manual`; the background: `auto`) refuses, with a reason the page shows, when an update runs (`running`), KPM is missing (`kpm`), a shutdown or firmware update runs (`system`: `/tmp/shutdown_in_progress`, upstart job `ota-update` or `otaupd`), there is no Wi-Fi for a network source (`wifi`), a job of the app server runs or `app_update_busy` says so (`busy`); `auto` also needs a battery of at least 20 % or the charger (`battery`, `battLevel`, `isCharging` of powerd) and an app that is not in front (`front`). Then it:
+
+1. makes a `.kpkg` of the installed package from the package folder (`AK_DATA_DIR/update/backup/APP_VERSION.kpkg`, member names without `./`, which KPM 0.2.2 needs; one is kept),
+2. writes the app's snapshot (`app_update_snapshot`) to `AK_RUN_DIR/update.before`,
+3. copies `updater.sh` and the badges to `AK_RUN_DIR/updater/` (KPM deletes and replaces the package folder while the update runs), sets the state `running` and the badge, and starts the copy with `ak_spawn`.
+
+The updater (`updater.sh`):
+
+1. adds the update source to KPM if `kpm list-repo` does not list it (`kpm -y add-repo URL`; a repository with the same id and another address is replaced),
+2. `kpm update`, and checks in KPM's index (`kpm.db`) that the new version is there; if not, nothing is changed (`repo`),
+3. `kpm -y install APP`. KPM runs the old `uninstall.sh upgrade`, deletes the folder, unpacks the new version and runs its `install.sh upgrade`. When that fails, KPM runs the new `uninstall.sh` without `upgrade` and deletes the folder; `ak_update_keep_on_uninstall` makes it keep settings, programs, library entries and the autostart job while the updater runs,
+4. checks the new package (`launch.sh ak-update health VERSION SNAPSHOT`, run by the new code): the package has the new version, its app server answers `/api/status` with `ok` and the version (one request through `server.sh`, without `tcpsvd`), `app_update_health` passes,
+5. on a failure (`install`, `version`, `health`): `kpm -y install file://BACKUP` (KPM installs the lower version: new files, `install.sh` without `upgrade`), state `failed` with the reason and `back` (the version that is installed again),
+6. the badge (`updated` or `failed`), and `launch.sh app-reload`, so an open page loads again (`205`). The app server of an open page keeps running during the update (`ak_update_busy || stop_app_server`); its next request runs the new files.
+
+Everything is logged in `AK_DATA_DIR/update/update.log` (on USB storage, it survives a restart) and in the app log.
+
+### Badge
+
+`ak_badge STATE` replaces the `# Icon:` line of `documents/PREFIXapp.sh` (a new file, moved over the old one) and asks the library to scan again; the library reads the new icon (checked in the emulator with firmware 5.18.1). `none` takes the line of the package's own scriptlet. The tile shows `available` while a version is offered, `running` during the update, `failed` after a failure, and `updated` until the app is opened (`ak_update_seen`) or for a day at most. `install.sh` sets it again after `install_scriptlets` copied the plain one (`ak_update_after_install`).
+
+### Page
+
+`kit_status_fields` adds `"update":{"enabled","state","version","from","error","checked","latest","auto","interval","custom_url","changes","waiting","checking"}`. `AK.updateNote(cell, status, o)` shows: **Update available: X** with the first lines of what is new, **What is new** (all lines in a dialog) and **Install now**; **Updating to X …** while it runs; **The update to X did not work.** with the reason and whether the old version is back, **OK** and **Try again**; **Updated to X.** with **What is new** and **OK**. When the package version changes under the page, it loads again. `AK.updateDialog(status, o)` (title **App updates**): installed version, last check, **Automatic update** (Off, Check only, Install), **How often** (Daily, Weekly, Monthly; inactive with Off), **Check now**, and **Install now** when a version is offered. Element ids for `AK_AUTOTEST`: `ak-upd-changes`, `ak-upd-install`, `ak-upd-ok`, `ak-upd-retry`, `ak-upd-back`, `ak-upd-why-ok`, `ak-upd-auto-off|check|install`, `ak-upd-interval-daily|weekly|monthly`, `ak-upd-check`, `ak-upd-close`, `ak-upd-d-changes`, `ak-upd-d-install`.
+
+Server actions (`reply_update`): `update-status`, `update-check` (in the background, 202), `update-install` (202, or 409 with the reason), `update-set?k=update_auto|update_check&v=`, `update-dismiss`.
+
+### Releases
+
+`tools/build.sh` writes everything a release needs into `dist/repo/`: `manifest.v2.json`, the `.kpkg`, `changes-VERSION.txt` (the section of the version in `CHANGELOG.md` as plain text) and `SHA256SUMS`. To publish a version:
+
+1. Set the version in `package/manifest.json`, write its section in `CHANGELOG.md` (`## [X.Y.Z] - DATE`), commit.
+2. `sh tools/build.sh`, then `cd dist/repo && sha256sum -c SHA256SUMS`.
+3. Tag `vX.Y.Z`, create a GitHub release for the tag, upload all files of `dist/repo/` as its assets, and mark it as the latest release. The address `https://github.com/rorar/kindle-devkit/releases/latest/download/manifest.v2.json` then serves the new manifest, and KPM finds the `.kpkg` next to it (the URL in the manifest is relative).
+4. Check: `curl -fsSL https://github.com/rorar/kindle-devkit/releases/latest/download/manifest.v2.json` shows the new version; on a Kindle, **Check now** in **App updates** offers it.
+
+A test source on USB storage works the same: copy `dist/repo/` to the Kindle and set `update_url=file:///mnt/us/FOLDER/manifest.v2.json`.
 
 ## Folder picker
 
@@ -515,7 +589,7 @@ _dir=$(param_hex d) || fail "400 Bad Request" "value"
 
 One file per language in `i18n/`, `KEY=text`, `#` for comments. `_name` and `_flag` name the language and its flag (`appkit/web/flags/FLAG.svg`). Keys without prefix are messages of the scripts (`msg KEY`); keys with `app.` are texts of the page (`AK.t("KEY")`). English is the fallback. `tests/check-i18n.sh` checks that every language has every English key with the same placeholders, and that every key used in the scripts and in `app.js` exists. Use only literal keys in `t("…")`, so the check sees them.
 
-The kit brings its own texts in `appkit/i18n/LANG.txt`, keys `kit.*` (`kit.cancel`, `kit.save`, `kit.loading`, `kit.quickTitle`, `kit.quickHint`, `kit.folderTitle`, `kit.folderUp`, `kit.folderChoose`, `kit.folderEmpty`, `kit.folderMore`, `kit.folderError`; since kit 2 `kit.folderNew`, `kit.folderRename`, `kit.folderNewTitle`, `kit.folderRenameTitle`, `kit.folderCreate`, `kit.folderRenameOk`, `kit.folderNameHint`, `kit.folderCount`, `kit.folderNameEmpty`, `kit.folderNameBad`, `kit.folderNameLong`, `kit.folderExists`, `kit.folderFixed`, `kit.folderFailed`; since kit 2.1 `kit.reload`, `kit.linkTitle`, `kit.linkHint`, `kit.linkOpen`). `write_i18n_js` merges them into each language of the app; the page reads them with `AK.kt("KEY")`. A key with the same name in the app's own file wins, so an app can change a kit text. A language that the kit lacks gets the English kit texts. `tests/check-i18n.sh` checks the kit files the same way and also that each app language has a kit file and that every `kt("…")` in `appkit.js` exists.
+The kit brings its own texts in `appkit/i18n/LANG.txt`, keys `kit.*` (`kit.cancel`, `kit.save`, `kit.loading`, `kit.quickTitle`, `kit.quickHint`, `kit.folderTitle`, `kit.folderUp`, `kit.folderChoose`, `kit.folderEmpty`, `kit.folderMore`, `kit.folderError`; since kit 2 `kit.folderNew`, `kit.folderRename`, `kit.folderNewTitle`, `kit.folderRenameTitle`, `kit.folderCreate`, `kit.folderRenameOk`, `kit.folderNameHint`, `kit.folderCount`, `kit.folderNameEmpty`, `kit.folderNameBad`, `kit.folderNameLong`, `kit.folderExists`, `kit.folderFixed`, `kit.folderFailed`; since kit 2.1 `kit.reload`, `kit.linkTitle`, `kit.linkHint`, `kit.linkOpen`; since kit 3 the texts of [Updates](#updates), `kit.upd*`). `write_i18n_js` merges them into each language of the app; the page reads them with `AK.kt("KEY")`. A key with the same name in the app's own file wins, so an app can change a kit text. A language that the kit lacks gets the English kit texts. `tests/check-i18n.sh` checks the kit files the same way and also that each app language has a kit file and that every `kt("…")` in `appkit.js` exists.
 
 The Kindle font has no glyph for some characters, see [Touch rules](#touch-rules-required).
 

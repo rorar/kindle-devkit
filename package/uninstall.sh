@@ -8,20 +8,28 @@
 # app, the autostart job /etc/upstart/kindle-devkit.conf and state.txt go.
 # The settings in /mnt/us/kindle-devkit stay.
 #
+# During a self-update of the app (app kit 3) KPM may run the full
+# uninstall.sh of a new version whose install.sh failed; then this script
+# acts like "uninstall.sh upgrade", and the updater installs the old
+# version again. The app server of an open page keeps running during a
+# self-update (the page reloads afterwards).
+#
 # KPM stops the removal if this script fails, so it always ends with 0.
 
 PKG_DIR=${PKG_DIR:-$(cd "$(dirname "$0")" && pwd)}
 # shellcheck source=package/lib.sh
 . "$PKG_DIR/lib.sh"
 
-log "uninstall ${1:-full}"
-stop_app_server
+_mode=${1:-full}
+[ "$_mode" != upgrade ] && ak_update_keep_on_uninstall && _mode=upgrade
+log "uninstall $_mode"
+ak_update_busy || stop_app_server
 stop_dialog_watcher
 # The handler is a file of the package: put core_pattern back first
 # (install.sh sets it again after an upgrade if crash_capture=on).
 capture_restore
 
-if [ "${1:-}" = upgrade ]; then
+if [ "$_mode" = upgrade ]; then
     sh "$PKG_DIR/launch.sh" awake-pause >/dev/null 2>&1
     exit 0
 fi
@@ -36,5 +44,6 @@ for _lg in $LEGACY_SCRIPTLETS; do
 done
 rescan_library
 unregister_waf
+ak_update_remove
 msg removed
 exit 0

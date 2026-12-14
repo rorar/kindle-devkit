@@ -107,8 +107,11 @@ function page(opts) {
         scrollTo: function (x, y) { scrolls.push(y); window.pageYOffset = y; },
         addEventListener: function (type, fn) { (winListeners[type] = winListeners[type] || []).push(fn); }
     };
-    function FakeDate() { this.t = clock; }
+    function FakeDate(v) { this.t = v === undefined ? clock : v; }
     FakeDate.prototype.getTime = function () { return this.t; };
+    ["getFullYear", "getMonth", "getDate", "getHours", "getMinutes"].forEach(function (m) {
+        FakeDate.prototype[m] = function () { return new Date(this.t)[m](); };
+    });
     // XMLHttpRequest records each request; the test answers with
     // requests[i].answer(status, object).
     function FakeXHR() { this.readyState = 0; }
@@ -605,6 +608,72 @@ function busy(p) { return /(^| )ak-busy( |$)/.test(p.body.className) && !/hidden
     p.AK.quickDialog(["a"], {}, [], function (list) { saved = list; });
     p.tap("ak-quick-ok");
     check("Save with nothing on passes an empty list", saved.length === 0);
+}());
+
+// ------------------------------------------------------------ updates (kit 3)
+
+(function () {
+    var p = page({ session: { port: 45000, token: "abc" }, i18n: JSON.parse("{\"en\":{\"kit.updAvailable\":\"Update available: {1}\",\"kit.updInstall\":\"Install now\",\"kit.updWifi\":\"No Wi-Fi\",\"kit.updDone\":\"Updated to {1}.\",\"kit.updFailed\":\"The update to {1} did not work.\",\"kit.updBack\":\"{1} is installed again\",\"kit.updWhyHealth\":\"no answer\"}}") });
+    var cell = new p.Elem("DIV", "upd"), done = 0, u, s, last;
+    function lastReq() { return p.requests[p.requests.length - 1]; }
+    s = { package: "0.7.0", update: { enabled: true, state: "none" } };
+    p.AK.updateNote("upd", s, { done: function () { done++; } });
+    check("update note: nothing to show is hidden", /hidden/.test(cell.className) && cell.innerHTML === "");
+    u = { enabled: true, state: "available", version: "0.7.1", changes: "Added\n\n- One <b>thing</b>\n- Two\n- Three\n- Four\n- Five", from: "0.7.0" };
+    p.AK.updateNote("upd", { package: "0.7.0", update: u }, { done: function () { done++; } });
+    check("update note: an offered version shows with its first lines, escaped", !/hidden/.test(cell.className) &&
+          /Update available: 0\.7\.1/.test(cell.innerHTML) && /One &lt;b&gt;thing/.test(cell.innerHTML) && !/Four/.test(cell.innerHTML));
+    check("update note: buttons What is new and Install now", p.ids["ak-upd-changes"] && p.ids["ak-upd-install"] &&
+          /next/.test(p.ids["ak-upd-install"].className));
+    p.tap("ak-upd-changes");
+    check("What is new shows all lines in a dialog", p.AK.dialogOpen() && /Five/.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-upd-back");
+    check("Close ends the dialog", !p.AK.dialogOpen());
+    p.tap("ak-upd-install");
+    last = lastReq();
+    check("Install now asks update-install", /\/api\/update-install\?t=abc&_=/.test(last.url));
+    last.answer(409, { ok: false, error: "wifi" });
+    check("a refusal says why (no Wi-Fi)", p.AK.dialogOpen() && /No Wi-Fi/.test(p.ids["ak-overlay"].innerHTML) && done === 1);
+    p.tap("ak-upd-why-ok");
+    check("OK closes the reason", !p.AK.dialogOpen());
+    p.AK.updateNote("upd", { package: "0.7.0", update: { enabled: true, state: "failed", version: "0.7.1", from: "0.7.0", error: "health" } }, {});
+    check("a failed update says why and that the old version is back", /did not work/.test(cell.innerHTML) &&
+          /no answer/.test(cell.innerHTML) && /0\.7\.0 is installed again/.test(cell.innerHTML) && p.ids["ak-upd-retry"] && p.ids["ak-upd-ok"]);
+    p.tap("ak-upd-ok");
+    check("OK on the note asks update-dismiss", /\/api\/update-dismiss\?/.test(lastReq().url));
+    check("no reload while the version stays", p.reloads.length === 0);
+    p.AK.updateNote("upd", { package: "0.7.1", update: { enabled: true, state: "updated", version: "0.7.1" } }, {});
+    check("a new version under the page loads the page again", p.reloads.length === 1);
+}());
+
+(function () {
+    var p = page({ session: { port: 45000, token: "abc" } }), done = 0, last;
+    function lastReq() { return p.requests[p.requests.length - 1]; }
+    var s = { package: "0.7.0", update: { enabled: true, state: "none", auto: "check", interval: "weekly", checked: 0 } };
+    p.AK.updateDialog(s, { done: function () { done++; } });
+    check("update dialog: automatic update and how often, the setting selected",
+          /sel/.test(p.ids["ak-upd-auto-check"].className) && /sel/.test(p.ids["ak-upd-interval-weekly"].className) &&
+          !/inactive/.test(p.ids["ak-upd-interval-daily"].className));
+    p.tap("ak-upd-auto-install");
+    last = lastReq();
+    check("a tap sets update_auto", /\/api\/update-set\?k=update_auto&v=install&t=abc/.test(last.url));
+    last.answer(200, { ok: true, update: { enabled: true, state: "none", auto: "off", interval: "weekly" } });
+    check("with update_auto=off the interval is inactive", /inactive/.test(p.ids["ak-upd-interval-daily"].className) && done === 1);
+    var n = p.requests.length;
+    p.tap("ak-upd-interval-daily");
+    check("an inactive interval ignores taps", p.requests.length === n);
+    p.tap("ak-upd-check");
+    last = lastReq();
+    check("Check now asks update-check", /\/api\/update-check\?/.test(last.url));
+    last.answer(202, { ok: true, update: { enabled: true, state: "none", auto: "off", interval: "weekly", checking: true } });
+    p.advance(2100);
+    last = lastReq();
+    check("the dialog asks update-status until the check ended", /\/api\/update-status\?/.test(last.url));
+    last.answer(200, { ok: true, update: { enabled: true, state: "available", version: "0.7.1", auto: "off", interval: "weekly", checked: 1797000000, checking: false } });
+    check("then it offers the version with Install now", p.ids["ak-upd-d-install"] && p.AK.dialogOpen());
+    p.tap("ak-upd-d-install");
+    lastReq().answer(202, { ok: true, update: { enabled: true, state: "running", version: "0.7.1" } });
+    check("a started install closes the dialog", !p.AK.dialogOpen());
 }());
 
 // ------------------------------------------------------------ cancel callbacks

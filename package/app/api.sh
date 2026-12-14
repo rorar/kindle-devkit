@@ -28,6 +28,10 @@
 #                          settings from settings.default (the language
 #                          stays), state.txt and autostart job removed,
 #                          quick actions off
+#   update-*               update check and self-update of the app kit:
+#                          update-status, update-check, update-install,
+#                          update-set?k=update_auto|update_check&v=,
+#                          update-dismiss (reply_update, appkit/server.sh)
 #   power?v=ACTION         ui, refresh, reboot or poweroff (launch.sh power).
 #                          Answers 202 at once; the action runs detached
 #                          after 1-3 s, so this answer goes out first.
@@ -110,6 +114,8 @@ app_route() {
     case "$1" in
         status)
             reply "200 OK" "$(status_json)" ;;
+        update-*)
+            reply_update "$1" ;;
         awake)
             _d=$(api_duration "$(param d)") || fail "400 Bad Request" "value"
             awake "$_d" ;;

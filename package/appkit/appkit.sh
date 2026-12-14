@@ -21,6 +21,9 @@
 #   AK_APP_MAX_SECONDS  the app server stops after this time (default 1800)
 #   AK_QUICK_ACTIONS    names of the quick actions, e.g. "start stop status"
 #   AK_AUTOSTART_NOTE   comment lines of the autostart job (see ak_autostart_on)
+#   AK_UPDATE_URL       manifest.v2.json of the app's KPM repository: update
+#                       check and self-update (update.sh, kit 3)
+#   AK_SCRIPTLET_PREFIX prefix of the library entries, e.g. kts- (kit 3)
 # Optional hook, defined by the app:
 #   app_valid_setting NAME VALUE   returns 0 if VALUE is allowed for NAME
 
@@ -137,9 +140,11 @@ random_hex() {
     od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'
 }
 
-# package_version prints the version from manifest.json, e.g. 0.2.0.
+# package_version prints the version from manifest.json, e.g. 0.2.0. The
+# array may span lines (a manifest written by another JSON tool).
 package_version() {
-    sed -n 's/.*"version": *\[\([0-9]*\), *\([0-9]*\), *\([0-9]*\)\].*/\1.\2.\3/p' "$PKG_DIR/manifest.json" 2>/dev/null
+    tr -d ' \t\r\n' <"$PKG_DIR/manifest.json" 2>/dev/null |
+        sed -n 's/.*"version":\[\([0-9]*\),\([0-9]*\),\([0-9]*\)\].*/\1.\2.\3/p'
 }
 
 # rescan_library makes the Kindle index new or removed files in documents/.
@@ -290,6 +295,8 @@ valid_setting() {
         *)
             # Only names with a default exist.
             case " $AK_DEFAULTS " in *" $1="*) ;; *) return 1 ;; esac
+            ak_update_valid "$1" "$2"
+            case $? in 0) return 0 ;; 1) return 1 ;; esac
             if [ -n "$AK_QUICK_ACTIONS" ] && [ "$1" = "$AK_QUICK_SETTING" ]; then
                 ak_quick_valid "$2"
                 return
@@ -390,11 +397,11 @@ json_num() {
 }
 
 # kit_status_fields prints the JSON fields every kit app reports, without
-# braces: package, lang, lang_setting, system_lang.
+# braces: package, lang, lang_setting, system_lang and (kit 3) update.
 kit_status_fields() {
-    printf '"package":%s,"lang":%s,"lang_setting":%s,"system_lang":%s' \
+    printf '"package":%s,"lang":%s,"lang_setting":%s,"system_lang":%s,%s' \
         "$(json_str "$(package_version)")" "$(json_str "$(lang)")" \
-        "$(json_str "$(get lang)")" "$(json_str "$(system_lang)")"
+        "$(json_str "$(get lang)")" "$(json_str "$(system_lang)")" "$(ak_update_fields)"
 }
 
 # hex_decode HEX prints the text of a hex string such as 2f6d6e74 ("/mnt").
@@ -603,6 +610,9 @@ app_open() {
     _ak_rc=$?
     app_open_unlock
     log "app: opening done in $(($(date +%s) - _ak_t0))s"
+    # Updates (kit 3): the tile no longer says "updated"; a check may be due.
+    ak_update_seen
+    ak_update_tick
     return $_ak_rc
 }
 
@@ -1104,3 +1114,9 @@ ak_rename() {
     log "folder renamed: $_ak_shown -> ${_ak_shown%/*}/$2"
     printf '{"ok":true,"path":%s}\n' "$(json_str "${_ak_shown%/*}/$2")"
 }
+
+# ---------------------------------------------------------------- updates
+
+# Update check and self-update (kit 3): appkit/update.sh.
+# shellcheck source=package/appkit/update.sh
+. "$AK_KIT_DIR/update.sh"

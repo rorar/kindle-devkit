@@ -163,11 +163,13 @@
             AK.show("b-reload", true);
             AK.setActive("b-reset", false);
             AK.setActive("b-quick", false);
+            AK.setActive("b-updates", false);
             return;
         }
         AK.show("b-reload", false);
         AK.setActive("b-reset", true);
         AK.setActive("b-quick", true);
+        AK.setActive("b-updates", true);
         AK.setLang(s.lang);
 
         if (s.awake) {
@@ -232,6 +234,13 @@
         renderLight(s);
         renderMore(s);
 
+        // Updates (app kit 3): the note of an offered or finished update,
+        // and the row that opens the dialog "App updates".
+        AK.updateNote("upd", s, { done: updDone });
+        AK.setText("l-updates", AK.kt("updTitle"));
+        AK.setText("s-updates", updLine(s.update));
+        AK.setText("b-updates", t("updatesOpen"));
+
         AK.setText("l-lang", t("lang"));
         AK.langButton("c-lang", s.lang, s.lang_setting, t("langAuto"), openLang);
         AK.setText("foot", "kindle-devkit " + s.package);
@@ -247,7 +256,30 @@
             lastJson = JSON.stringify(data);
             render();
         }
-        schedule(status && status.awake ? 15000 : 30000);
+        schedule(updating() ? 3000 : status && status.awake ? 15000 : 30000);
+    }
+
+    // updating(): an update runs or a check waits for its answer; the page
+    // asks more often then.
+    function updating() {
+        var u = status && status.update;
+        return !!(u && (u.state === "running" || u.checking));
+    }
+
+    // updLine(u) is the short line of the row "App updates".
+    function updLine(u) {
+        if (!u || !u.enabled) { return ""; }
+        if (u.state === "available") { return AK.kt("updAvailable", u.version); }
+        if (u.state === "running") { return AK.kt("updRunning", u.version); }
+        if (u.auto === "off") { return t("updatesOff"); }
+        return u.auto === "install" ? t("updatesInstall") : t("updatesCheck");
+    }
+
+    // updDone runs after an answer of an update action: ask for the status.
+    function updDone() { schedule(300); }
+
+    function openUpdates() {
+        if (status) { AK.updateDialog(status, { done: updDone }); }
     }
 
     // lost() runs when the server did not answer. The kit shows its loading
@@ -562,6 +594,7 @@
     AK.bindPress("b-power", openPower);
     AK.bindPress("b-reset", openReset);
     AK.bindPress("b-quick", openQuick);
+    AK.bindPress("b-updates", openUpdates);
 
     AK.init({ appId: APP_ID, name: t("title"), icon: "icons/app.png", lostAfter: 10000,
               onShow: function () { render(); schedule(0); },

@@ -785,6 +785,188 @@ var AK = (function () {
         return true;
     }
 
+    // ------------------------------------------------------------ updates (kit 3)
+
+    // The status of every kit app has "update" (update.sh, ak_update_fields).
+    // updateNote(cell, status, o) draws the note of an offered, running,
+    // failed or finished update into cell (hidden when there is none);
+    // updateDialog(status, o) is the dialog "App updates" (settings, check,
+    // install). o.done(data) runs after each answer of the server (the app
+    // draws its status again). When the package version changes under the
+    // page (an update), the page loads again.
+    var updSeen = { pkg: "" };
+    function updWhy(code) {
+        switch (code) {
+        case "wifi": return kt("updWifi");
+        case "battery": return kt("updBattery");
+        case "busy": return kt("updBusy");
+        case "front": return kt("updBusy");
+        case "system": return kt("updSystem");
+        case "running": return kt("updRunningAlready");
+        case "kpm": return kt("updKpm");
+        case "backup": return kt("updBackup");
+        case "none": return kt("updNone");
+        case "repo": return kt("updWhyRepo");
+        case "install": return kt("updWhyInstall");
+        case "version": return kt("updWhyVersion");
+        case "health": return kt("updWhyHealth");
+        case "interrupted": return kt("updWhyInterrupted");
+        case "fetch": return kt("updFetch");
+        }
+        return kt("updFailedShort");
+    }
+    function updDate(sec) {
+        var d;
+        if (!sec) { return kt("updNever"); }
+        d = new Date(sec * 1000);
+        return d.getFullYear() + "-" + (d.getMonth() < 9 ? "0" : "") + (d.getMonth() + 1) + "-" +
+            (d.getDate() < 10 ? "0" : "") + d.getDate() + " " + (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" +
+            (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
+    }
+    // updChanges(text, lines) is the first lines of "what is new" as HTML.
+    function updChanges(text, lines) {
+        var l = String(text || "").split("\n"), out = [], i;
+        for (i = 0; i < l.length && out.length < lines; i++) {
+            if (/\S/.test(l[i])) { out.push(esc(l[i])); }
+        }
+        return out.join("<br>");
+    }
+    function updChangesDialog(u, back) {
+        dialog('<div class="dtitle">' + esc(kt("updChangesTitle", u.version)) + "</div>" +
+               '<div class="dtext updtext">' + updChanges(u.changes, 400) + "</div>" +
+               button("#back", esc(kt("updClose")), "cancel", "ak-upd-back"),
+               function (a) { if (a === "#back") { back(); } });
+    }
+    function updApi(path, o, after) {
+        api(path, function (data, code) {
+            if (after) { after(data, code); }
+            if (o && o.done) { o.done(data, code); }
+        });
+    }
+    function updateNote(cell, s, o) {
+        var u = s && s.update, html = "", btns = "";
+        cell = $(cell);
+        if (s && s.package) {
+            if (!updSeen.pkg) { updSeen.pkg = s.package; }
+            else if (s.package !== updSeen.pkg && u && u.state !== "running") { updSeen.pkg = s.package; reload(false); return; }
+        }
+        if (!u || !u.enabled || u.state === "none" || !u.state) { show(cell, false); setHtml(cell, ""); return; }
+        if (u.state === "available") {
+            html = '<div class="updhead">' + esc(kt("updAvailable", u.version)) + "</div>";
+            if (u.changes) { html += '<div class="updtext">' + updChanges(u.changes, 4) + "</div>"; }
+            if (u.waiting) { html += '<div class="updtext">' + esc(updWhy(u.waiting)) + "</div>"; }
+            btns = buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-changes"),
+                              button("#install", esc(kt("updInstall")), "next", "ak-upd-install"));
+        } else if (u.state === "running") {
+            html = '<div class="updhead">' + esc(kt("updRunning", u.version)) + "</div>" +
+                '<div class="updtext">' + esc(kt("updRunningHint")) + "</div>";
+        } else if (u.state === "failed") {
+            html = '<div class="updhead">' + esc(kt("updFailed", u.version)) + "</div>" +
+                '<div class="updtext">' + esc(updWhy(u.error)) + " " +
+                esc(s.package === u.from ? kt("updBack", u.from) : kt("updNoBack")) + "</div>";
+            btns = buttonPair(button("#ok", esc(kt("updOk")), "", "ak-upd-ok"),
+                              button("#install", esc(kt("updRetry")), "next", "ak-upd-retry"));
+        } else if (u.state === "updated") {
+            html = '<div class="updhead">' + esc(kt("updDone", u.version)) + "</div>";
+            if (u.changes) { html += '<div class="updtext">' + updChanges(u.changes, 4) + "</div>"; }
+            btns = buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-changes"),
+                              button("#ok", esc(kt("updOk")), "ok", "ak-upd-ok"));
+        }
+        show(cell, true);
+        if (setHtml(cell, '<div class="note upd">' + html + btns + "</div>")) {
+            var b = cell.getElementsByTagName("button"), i;
+            for (i = 0; i < b.length; i++) {
+                bindPress(b[i], (function (btn) {
+                    return function () {
+                        var a = btn.getAttribute("data-a");
+                        if (a === "#changes") { updChangesDialog(u, closeDialog); }
+                        else if (a === "#install") { updInstall(o); }
+                        else if (a === "#ok") { updApi("update-dismiss", o); }
+                    };
+                }(b[i])));
+            }
+        }
+    }
+    // updInstall(o) starts the update; a refusal shows why.
+    function updInstall(o, back) {
+        updApi("update-install", o, function (data, code) {
+            if (code === 202) { if (back) { closeDialog(); } return; }
+            dialog('<div class="dtitle">' + esc(kt("updNotNow")) + "</div>" +
+                   '<div class="dtext">' + esc(updWhy(data && data.error)) + "</div>" +
+                   button("#back", esc(kt("updOk")), "ok", "ak-upd-why-ok"),
+                   function (a) { if (a !== "#back") { return; } if (back) { back(); } else { closeDialog(); } });
+        });
+    }
+    function updRow(name, value, options, active) {
+        var html = '<div class="updrow' + (active ? "" : " inactive") + '">', i;
+        for (i = 0; i < options.length; i++) {
+            html += '<button type="button" id="ak-upd-' + name + "-" + options[i][0] + '" data-a="' + name + ":" + options[i][0] +
+                '" class="seg' + (i === 0 ? " first" : "") + (i === options.length - 1 ? " last" : "") +
+                (options[i][0] === value ? " sel" : "") + (active ? "" : " inactive") + '">' + esc(options[i][1]) + "</button>";
+        }
+        return html + "</div>";
+    }
+    function updateDialog(s, o) {
+        var u = (s && s.update) || {}, checking = false, tries = 0;
+        o = o || {};
+        function draw() {
+            var html = '<div class="dtitle">' + esc(kt("updTitle")) + "</div>", st;
+            html += '<div class="dline">' + esc(kt("updInstalled", s.package)) + "</div>";
+            if (checking || u.checking) { st = kt("updChecking"); }
+            else if (u.state === "available") { st = kt("updAvailable", u.version); }
+            else if (u.state === "running") { st = kt("updRunning", u.version); }
+            else if (u.checked) { st = kt("updLatest"); }
+            else { st = ""; }
+            if (st) { html += '<div class="dline"><b>' + esc(st) + "</b></div>"; }
+            html += '<div class="dhint">' + esc(kt("updLast", updDate(u.checked))) + "</div>";
+            if (u.custom_url) { html += '<div class="dhint fpath">' + esc(kt("updSource", u.custom_url)) + "</div>"; }
+            html += '<div class="dline"><b>' + esc(kt("updAuto")) + "</b></div>" +
+                updRow("auto", u.auto, [["off", kt("updAutoOff")], ["check", kt("updAutoCheck")], ["install", kt("updAutoInstall")]], true) +
+                '<div class="dhint">' + esc(kt("updAutoHint")) + "</div>";
+            html += '<div class="dline"><b>' + esc(kt("updEvery")) + "</b></div>" +
+                updRow("interval", u.interval, [["daily", kt("updDaily")], ["weekly", kt("updWeekly")], ["monthly", kt("updMonthly")]],
+                       u.auto !== "off" && u.interval !== "off");
+            if (u.state === "available") {
+                html += buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-d-changes"),
+                                   button("#install", esc(kt("updInstall")), "next", "ak-upd-d-install"));
+            }
+            html += buttonPair(button("#close", esc(kt("updClose")), "cancel", "ak-upd-close"),
+                               button("#check", esc(kt("updCheckNow")), checking ? "inactive" : "", "ak-upd-check"));
+            dialog(html, act);
+        }
+        function took(data) {
+            if (data && data.update) { u = data.update; if (data.package) { s.package = data.package; } }
+        }
+        function wait() {
+            // the check runs in the background; ask until it ended (60 s at most)
+            api("update-status", function (data) {
+                took(data);
+                tries++;
+                if (u.checking && tries < 30) { schedule("ak-upd", wait, 2000); return; }
+                checking = false;
+                if (dialogOpen()) { draw(); }
+                if (o.done) { o.done(data); }
+            });
+        }
+        function act(a, btn) {
+            if (btn && hasClass(btn, "inactive")) { return; }
+            if (a === "#close") { closeDialog(); return; }
+            if (a === "#changes") { updChangesDialog(u, draw); return; }
+            if (a === "#install") { updInstall(o, draw); return; }
+            if (a === "#check") {
+                checking = true; tries = 0; draw();
+                api("update-check", function (data) { took(data); schedule("ak-upd", wait, 2000); });
+                return;
+            }
+            if (a && a.indexOf("auto:") === 0) {
+                updApi("update-set?k=update_auto&v=" + a.substring(5), o, function (data) { took(data); draw(); });
+            } else if (a && a.indexOf("interval:") === 0) {
+                updApi("update-set?k=update_check&v=" + a.substring(9), o, function (data) { took(data); draw(); });
+            }
+        }
+        draw();
+    }
+
     // ------------------------------------------------------------ timers
 
     // schedule(fn, ms) runs fn once after ms; a new call replaces the old.
@@ -1004,7 +1186,7 @@ var AK = (function () {
         buttonPair: buttonPair, langDialog: langDialog, langButton: langButton,
         quickDialog: quickDialog, folderPicker: folderPicker, folderNameError: folderNameError, NAME_MAX: NAME_MAX,
         openUrl: openUrl, linkButtons: linkButtons, linkText: linkText, linkAction: linkAction,
-        repoFile: repoFile, repoLinks: repoLinks,
+        repoFile: repoFile, repoLinks: repoLinks, updateNote: updateNote, updateDialog: updateDialog,
         schedule: schedule, press: press,
         loading: loading, online: online, offline: offline, isLoading: isLoading,
         TAP_SLOP: TAP_SLOP

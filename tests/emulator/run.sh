@@ -35,7 +35,7 @@ DK_PKG=/mnt/us/kmc/kpm/packages/kindle-devkit
 DK_WAF=io.github.rorar.kindledevkit
 DK_RUN=/tmp/kindle-devkit
 
-ALL="env kpkg dk_install dk_awake dk_light dk_app dk_launcher dk_rootfs dk_uninstall"
+ALL="env kpkg dk_install dk_awake dk_light dk_app dk_launcher dk_rootfs dk_selfupdate dk_uninstall"
 # The instances are the rows of firmware.tsv (shared with setup.sh). Its
 # column "set" names a scenario set; kindle-devkit is plain shell, so the
 # kernel version does not matter here.
@@ -60,6 +60,18 @@ prepare_packages() {
     DK_KPKG=$(build_tree "$REPO" "$WORK/dk") || { echo "build failed, see $WORK/dk.build.log" >&2; return 1; }
     DK_VER=$(manifest_version "$WORK/dk/package/manifest.json")
     make_repo "$WORK/repos/dk-built" t-dk-built "$DK_KPKG"
+    # Self-update (app kit 3): the next version, one whose install.sh fails
+    # and one whose app server does not answer, each in a repository that
+    # also has the versions before it.
+    DK_N1=$(echo "$DK_VER" | awk -F. '{print $1"."$2"."$3+1}')
+    DK_BAD=$(echo "$DK_VER" | awk -F. '{print $1"."$2"."$3+2}')
+    DK_DEAD=$(echo "$DK_VER" | awk -F. '{print $1"."$2"."$3+3}')
+    repack "$DK_KPKG" "$WORK/kindle-devkit_$DK_N1.kpkg" "$DK_N1" || return 1
+    repack "$DK_KPKG" "$WORK/kindle-devkit_$DK_BAD.kpkg" "$DK_BAD" broken || return 1
+    repack "$DK_KPKG" "$WORK/kindle-devkit_$DK_DEAD.kpkg" "$DK_DEAD" dead || return 1
+    make_repo "$WORK/repos/dk-n1" t-dk-n1 "$DK_KPKG" "$WORK/kindle-devkit_$DK_N1.kpkg"
+    make_repo "$WORK/repos/dk-bad" t-dk-bad "$DK_KPKG" "$WORK/kindle-devkit_$DK_N1.kpkg" "$WORK/kindle-devkit_$DK_BAD.kpkg"
+    make_repo "$WORK/repos/dk-dead" t-dk-dead "$DK_KPKG" "$WORK/kindle-devkit_$DK_N1.kpkg" "$WORK/kindle-devkit_$DK_DEAD.kpkg"
     local rev dirty=""
     rev=$(git -C "$REPO" rev-parse --short HEAD)
     [ -n "$(git -C "$REPO" status --porcelain)" ] && dirty=" + uncommitted changes"
@@ -226,6 +238,84 @@ sc_dk_rootfs() {
     fi
     vm_ssh "cd /tmp; sh $DK_PKG/launch.sh ui-watchdog on >/dev/null 2>&1; true"
 }
+
+# The update check and self-update of the app kit (kit 3), with the guest's
+# KPM: an update source on USB storage (file://), the library tile, the
+# install from the page (update-install), the page loading again, and the
+# way back for a version whose install.sh fails and for one whose app
+# server does not answer. Keep-awake, settings and the autostart job must
+# be as before after each of them.
+dk_snapshot() {
+    vm_ssh "md5sum /mnt/us/kindle-devkit/settings.txt /etc/upstart/kindle-devkit.conf 2>/dev/null | cut -d' ' -f1 | tr '\n' ' '; cat $DK_RUN/awake.until 2>/dev/null"
+}
+
+sc_dk_selfupdate() {
+    ensure_installed
+    local before after port tok
+    vm_ssh "cd /tmp; sh $DK_PKG/launch.sh remember on >/dev/null 2>&1; sh $DK_PKG/launch.sh awake-on inf >/dev/null 2>&1; true"
+    dk_set update_url "file:///mnt/us/test-repos/dk-n1/manifest.v2.json"
+    before=$(dk_snapshot)
+    g "cd /tmp; sh $DK_PKG/launch.sh ak-update check force; cat /mnt/us/kindle-devkit/update/state"
+    check "a check finds $DK_N1 (file:// source, no Wi-Fi needed)" "grep -qx available /tmp/g.out && grep -qx version=$DK_N1 /mnt/us/kindle-devkit/update/state"
+    hcheck "the library tile shows the badge available" tile_is kindle-devkit kdev- available
+    sleep 20
+    library_shot "$LOG_DIR/$VM_ROW/dk-tile-available.png"
+    vm_ssh "cd /tmp; sh $DK_PKG/launch.sh dismiss >/dev/null 2>&1; true"
+    sleep 5
+    vm_screenshot "$LOG_DIR/$VM_ROW/dk-tile-available-nodialog.png"
+    info "library screenshots $VM_ROW/dk-tile-available*.png"
+    # The page: open the app, then Install now through the app server.
+    vm_ssh "cd /tmp; sh $DK_PKG/launch.sh app >/dev/null 2>&1; true"
+    sleep 10
+    vm_screenshot "$LOG_DIR/$VM_ROW/dk-update-available.png"
+    port=$(session_field port)
+    tok=$(session_field token)
+    hcheck "the page has the update in its status" test "$(app_code "$port" "/api/status?t=$tok")" = 200
+    check "status: update available $DK_N1" "grep -q '\"update\":{\"enabled\":true,\"state\":\"available\",\"version\":\"$DK_N1\"' /tmp/app.body"
+    hcheck "Install now (update-install) answers 202" test "$(app_code "$port" "/api/update-install?t=$tok")" = 202
+    sleep 3
+    hcheck "the tile shows running" tile_is kindle-devkit kdev- running
+    upd_wait kindle-devkit 400 || true
+    g "cat /mnt/us/kindle-devkit/update/state; tail -n 12 /mnt/us/kindle-devkit/update/update.log"
+    check "the update installed $DK_N1 (KPM ${GUEST_KPM:-?})" "tr -d ' \\n' <$DK_PKG/manifest.json | grep -q '\"version\":\[$(echo "$DK_N1" | tr . ,)\]' && grep -qx state=updated /mnt/us/kindle-devkit/update/state"
+    hcheck "the tile shows updated" tile_is kindle-devkit kdev- updated
+    after=$(dk_snapshot)
+    hcheck "settings, autostart job and keep-awake as before ($before)" test "$before" = "$after"
+    check "keep-awake still runs" "kill -0 \$(cat $DK_RUN/watch.pid) && [ \"\$(lipc-get-prop com.lab126.powerd preventScreenSaver)\" = 1 ]"
+    vm_wait_guest 60 "grep -q 'page asked to reload' $DK_RUN/kindle-devkit.log" || true
+    check "the open page loaded again (205)" "grep -q 'page asked to reload' $DK_RUN/kindle-devkit.log"
+    sleep 10
+    vm_screenshot "$LOG_DIR/$VM_ROW/dk-update-done.png"
+    g "cd /tmp; sh $DK_PKG/launch.sh ak-update dismiss; cat /mnt/us/kindle-devkit/update/state"
+    check "OK ends the note" "grep -qx state=none /mnt/us/kindle-devkit/update/state"
+    hcheck "the tile is plain again" tile_is kindle-devkit kdev- none
+    vm_ssh "lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; true"
+    # A version whose install.sh fails: KPM removes it, the updater puts back $DK_N1.
+    local mode
+    for mode in bad dead; do
+        dk_set update_url "file:///mnt/us/test-repos/dk-$mode/manifest.v2.json"
+        before=$(dk_snapshot)
+        g "cd /tmp; sh $DK_PKG/launch.sh ak-update check force; sh $DK_PKG/launch.sh ak-update install manual"
+        sleep 3
+        upd_wait kindle-devkit 400 || true
+        g "cat /mnt/us/kindle-devkit/update/state; tail -n 12 /mnt/us/kindle-devkit/update/update.log"
+        check "$mode: the update failed and $DK_N1 is back" "grep -qx state=failed /mnt/us/kindle-devkit/update/state && grep -qx back=$DK_N1 /mnt/us/kindle-devkit/update/state && tr -d ' \\n' <$DK_PKG/manifest.json | grep -q '\"version\":\[$(echo "$DK_N1" | tr . ,)\]'"
+        check "$mode: the reason is $([ $mode = bad ] && echo install || echo health)" "grep -qx error=$([ $mode = bad ] && echo install || echo health) /mnt/us/kindle-devkit/update/state"
+        hcheck "$mode: the tile shows failed" tile_is kindle-devkit kdev- failed
+        after=$(dk_snapshot)
+        hcheck "$mode: settings, autostart job and keep-awake as before" test "$before" = "$after"
+        check "$mode: the app answers and the library entry is there" "test -f /mnt/us/documents/kdev-app.sh && sh $DK_PKG/launch.sh ak-update status >/dev/null"
+        g "cd /tmp; sh $DK_PKG/launch.sh ak-update dismiss >/dev/null"
+    done
+    vm_ssh "cd /tmp; sh $DK_PKG/launch.sh app >/dev/null 2>&1; true"
+    sleep 12
+    vm_screenshot "$LOG_DIR/$VM_ROW/dk-update-after-failures.png"
+    vm_ssh "lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; cd /tmp; sh $DK_PKG/launch.sh awake-off >/dev/null 2>&1; true"
+    info "screenshots $VM_ROW/dk-update-*.png"
+}
+
+# dk_set NAME VALUE: a setting of the package in the guest.
+dk_set() { vm_ssh "cd /tmp && PKG_DIR=$DK_PKG sh -c '. $DK_PKG/lib.sh && set_setting $1 \"$2\"'"; }
 
 sc_dk_uninstall() {
     g "cd /tmp; $KPM -y uninstall kindle-devkit 2>&1 | tail -3"

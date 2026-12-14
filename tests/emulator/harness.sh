@@ -60,9 +60,14 @@ build_tree() {
     ls "$dir"/dist/*.kpkg
 }
 
-# repack IN.kpkg OUT.kpkg [VERSION]: same files, member names without the
-# leading "./" (KPM 0.2.2 only finds "manifest.json" or "/manifest.json").
-# With VERSION (a.b.c) the copy's manifest.json gets that version.
+# repack IN.kpkg OUT.kpkg [VERSION [MODE]]: same files, member names without
+# the leading "./" (KPM 0.2.2 only finds "manifest.json" or "/manifest.json").
+# With VERSION (a.b.c) the copy's manifest.json gets that version. MODE
+# makes a version for the self-update tests of the app kit:
+#   broken      install.sh ends with 1 at once (KPM removes it again)
+#   dead        app/api.sh exits at once (the app server never answers)
+#   startlogic  a line more in start_daemon of launch.sh (kindle-tailscale:
+#               the start logic changed, tailscaled must start again)
 repack() {
     local d
     d=$(mktemp -d "$WORK/repack.XXXX")
@@ -72,27 +77,44 @@ repack() {
 p=sys.argv[1]; m=json.load(open(p)); m["version"]=[int(x) for x in sys.argv[2].split(".")]
 json.dump(m,open(p,"w"),indent=2)' "$d/manifest.json" "$3" || return 1
     fi
+    case "${4:-}" in
+        "") ;;
+        broken) sed -i '2i echo "test: this install.sh fails on purpose"; exit 1' "$d/install.sh" ;;
+        dead) printf 'exit 1\n' >"$d/app/api.sh" ;;
+        startlogic) sed -i 's/^start_daemon() {$/start_daemon() {\n    : start logic of a test version/' "$d/launch.sh" ;;
+        *) echo "repack: unknown mode $4" >&2; return 1 ;;
+    esac
     (cd "$d" && find . -mindepth 1 | sed 's,^\./,,' | LC_ALL=C sort |
         tar --no-recursion --owner=0 --group=0 --numeric-owner -T - -czf "$2") || return 1
     rm -rf "$d"
 }
 
-# make_repo DIR REPO_ID KPKG: KPM manifest_version 2 repository with one package.
+# make_repo DIR REPO_ID KPKG...: KPM manifest_version 2 repository with one
+# package and one artifact per KPKG (all of the same package), and a
+# changes-VERSION.txt for each (what is new, for the app's update check).
 make_repo() {
-    mkdir -p "$1"
-    cp "$3" "$1/"
-    python3 -I - "$1" "$2" "$(basename "$3")" <<'EOF'
+    local dir=$1 rid=$2
+    shift 2
+    mkdir -p "$dir"
+    cp "$@" "$dir/"
+    python3 -I - "$dir" "$rid" "$@" <<'EOF'
 import json, sys, tarfile, os
-d, rid, name = sys.argv[1:4]
-with tarfile.open(os.path.join(d, name)) as t:
-    member = next(m for m in t.getmembers() if m.name.lstrip("./") == "manifest.json")
-    pkg = json.load(t.extractfile(member))
-repo = {"manifest_version": 2, "id": rid, "name": rid, "description": "test repo",
-        "packages": {pkg["id"]: {"name": pkg["name"], "author": pkg["author"],
-            "description": pkg["description"],
-            "artifacts": [{"url": name, "version": pkg["version"],
-                "dependencies": pkg.get("dependencies", []),
-                "supported_platforms": pkg["supported_platforms"]}]}}}
+d, rid, kpkgs = sys.argv[1], sys.argv[2], sys.argv[3:]
+pkgs = {}
+for k in kpkgs:
+    name = os.path.basename(k)
+    with tarfile.open(os.path.join(d, name)) as t:
+        member = next(m for m in t.getmembers() if m.name.lstrip("./") == "manifest.json")
+        pkg = json.load(t.extractfile(member))
+    entry = pkgs.setdefault(pkg["id"], {"name": pkg["name"], "author": pkg["author"],
+                                        "description": pkg["description"], "artifacts": []})
+    entry["artifacts"].append({"url": name, "version": pkg["version"],
+                               "dependencies": pkg.get("dependencies", []),
+                               "supported_platforms": pkg["supported_platforms"]})
+    v = ".".join(map(str, pkg["version"]))
+    with open(os.path.join(d, "changes-%s.txt" % v), "w") as f:
+        f.write("Test version %s\n\n- built for the emulator tests\n" % v)
+repo = {"manifest_version": 2, "id": rid, "name": rid, "description": "test repo", "packages": pkgs}
 json.dump(repo, open(os.path.join(d, "manifest.v2.json"), "w"), indent=2)
 EOF
 }
@@ -122,6 +144,35 @@ kpm_version() {
 # version_ge A B: A >= B for dotted numbers.
 version_ge() {
     [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]
+}
+
+# ---------------------------------------------------------------- app updates
+
+# Helpers for the self-update scenarios of the app kit (kit 3).
+# upd_get APP KEY: a value of the update state of APP in the guest.
+upd_get() {
+    vm_ssh "sed -n 's/^$2=//p' /mnt/us/$1/update/state 2>/dev/null | tail -n 1"
+}
+
+# upd_wait APP SECONDS: until the updater of APP ended (no update.pid with a
+# running process). 1 if it still runs.
+upd_wait() {
+    vm_wait_guest "$2" "p=\$(cat /tmp/$1/update.pid 2>/dev/null); [ -z \"\$p\" ] || ! kill -0 \"\$p\" 2>/dev/null"
+}
+
+# tile_is APP PREFIX STATE: the library entry PREFIXapp.sh has the icon of
+# STATE (none: the package's own tile).
+tile_is() {
+    local src=/mnt/us/kmc/kpm/packages/$1/scriptlets/badges/$3.icon
+    [ "$3" = none ] && src=/mnt/us/kmc/kpm/packages/$1/scriptlets/$2app.sh
+    vm_ssh "[ \"\$(grep '^# Icon:' /mnt/us/documents/$2app.sh)\" = \"\$(grep '^# Icon:' $src)\" ]"
+}
+
+# library_shot FILE: the library as a user sees it (a screenshot).
+library_shot() {
+    vm_ssh "lipc-set-prop com.lab126.appmgrd start 'app://com.lab126.booklet.home/?viewRequest=VIEW_REQUEST_ID_LIBRARY' >/dev/null 2>&1; true"
+    sleep 15
+    vm_screenshot "$1"
 }
 
 # ---------------------------------------------------------------- launcher

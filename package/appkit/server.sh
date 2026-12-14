@@ -203,5 +203,39 @@ reply_rename() {
     _reply_folder_rc $? "$_rj"
 }
 
+# ---------------------------------------------------------------- updates
+
+# reply_update ACTION answers the update actions of the page (kit 3). An
+# app offers them with one line in app_route:
+#   update-*) reply_update "$1" ;;
+#   update-status          {"ok":true,"update":{...}}
+#   update-check           a check now, in the background (202)
+#   update-install         start the update (202); 409 with the reason
+#                          (wifi, busy, running, system, kpm, backup) or
+#                          none (nothing to install)
+#   update-set?k=&v=       update_auto or update_check
+#   update-dismiss         OK on the note of a finished or failed update
+reply_update() {
+    ak_update_enabled || fail "404 Not Found" "action"
+    case "$1" in
+        update-status) ;;
+        update-check)
+            ak_spawn sh "$AK_LAUNCH" ak-update check force
+            sleep 1
+            reply "202 Accepted" "{\"ok\":true,$(ak_update_fields)}" ;;
+        update-install)
+            _ru=$(sh "$AK_LAUNCH" ak-update install manual 2>/dev/null | tail -n 1)
+            case "$_ru" in
+                started) reply "202 Accepted" "{\"ok\":true,$(ak_update_fields)}" ;;
+                ""|*[!a-z]*) fail "500 Internal Server Error" "failed" ;;
+                *) fail "409 Conflict" "$_ru" ;;
+            esac ;;
+        update-set) set_from_query update_auto update_check ;;
+        update-dismiss) ak_update_dismiss ;;
+        *) fail "404 Not Found" "action" ;;
+    esac
+    reply "200 OK" "{\"ok\":true,$(ak_update_fields)}"
+}
+
 app_route "$ACTION"
 fail "404 Not Found" "action"

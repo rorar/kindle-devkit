@@ -22,6 +22,9 @@ fi
 install_settings
 quick_install
 register_waf || log "could not register the app"
+# The library tile shows the update state (app kit 3); a self-update that
+# runs keeps its "running" tile.
+ak_update_after_install
 rescan_library
 # The autostart job follows the setting remember (an upgrade keeps it, and
 # a job of an older text is written new).

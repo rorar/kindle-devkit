@@ -1,8 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.0] - 2026-12-14
 
 ### Added
+
+- **App updates** (app kit 3). The app compares its version with the newest release of kindle-devkit (the KPM repository of the GitHub release; another source with `update_url`, `file://` for USB storage and tests) and shows **Update available: X** at the top, with the first lines of what is new, **What is new** and **Install now**. Only with Wi-Fi. A new row **App updates** opens the dialog: installed version, last check, **Automatic update** (`update_auto`: Off, Check only, Install; default Check only), **How often** (`update_check`: daily, weekly, monthly; default weekly), **Check now**.
+- **Mark on the library tile** at the bottom right: an arrow while a version is offered, three dots during the update, an exclamation mark after a failed one, a check mark after an update until the app is opened (a day at most). The tiles are made by `make-icon.py --status` (`scriptlets/badges/*.icon`); the kit swaps the `# Icon:` line of `kdev-app.sh` and the library reads it again (checked in the emulator).
+- **Self-update through KPM**, in the background: a `.kpkg` of the installed version is saved first, then `kpm update` and `kpm -y install kindle-devkit`; then a check of the new version (its version, its app server answers, keep-awake, its deadline, the dialog watcher and the autostart job as before). If it fails, the saved version is installed again by itself. The page of an open app loads again when it is done. Automatic installs (`update_auto=install`) only when no action of the app runs, the battery has at least 20 % or the charger is connected, the app is not in front and no firmware update or restart runs; a version whose automatic install failed is not tried again by itself. Log: `/mnt/us/kindle-devkit/update/update.log`.
+- **Release files**: `tools/build.sh` writes `dist/repo/` ready to upload as the assets of a GitHub release: `manifest.v2.json`, the `.kpkg`, `changes-VERSION.txt` (the section of this file as plain text) and `SHA256SUMS`. The steps are in `docs/appkit.md` ("Releases").
+
+### Added (tools)
 
 - **Development tools in one place.** `tools/dev-requirements.tsv` lists every tool of the checks (lowest version, version in CI, required or optional, what is skipped without it, Arch and Debian packages). `tools/dev-check.sh` shows which are there and which tests are skipped without the others; it exits with 1 if a required tool is missing. `tools/check-all.sh` runs all checks (`--fast`: lint, texts, shared files; `--full`: also `tests/run.sh` with the busybox 1.28.3 and 1.34.1 of the Kindles; `--emu`: also the emulator) and ends with a summary with the number of skipped tests; `--strict` makes every skip a failure. `tools/dev/Containerfile` (Ubuntu 24.04, fixed versions, both busybox versions built from source) runs `check-all.sh --strict` with nothing skipped; `.github/workflows/check.yml` does it on every push and pull request (not run on GitHub yet). These files are the same in kindle-tailscale; `tools/sync-devtools.sh` copies and checks them.
 - `tests/run.sh` prints `skip - GROUP: needs TOOL` for each block of tests that cannot run (before, most were left out without a word, for example as root or without the kindle-tailscale checkout), and its last line counts them.

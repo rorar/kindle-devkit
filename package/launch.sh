@@ -366,6 +366,8 @@ do_boot_restore() {
         log "boot-restore: kill switch NO_AUTOSTART, nothing done"
         return 0
     fi
+    # An update check may be due (it waits for Wi-Fi by itself).
+    ak_update_tick
     dialogs_apply
     # The kernel forgot core_pattern at the restart: set it again if wanted.
     capture_apply
@@ -635,6 +637,8 @@ do_watch() {
             prevent 1
             # The UI guard (dialogs.sh): a crash log when the UI stopped.
             ui_guard_check
+            # An update check may be due (app kit 3; cheap when not).
+            ak_update_tick
             _da=$(get light_dim_after)
             if [ "$_da" = off ]; then _dim_after=""; else _dim_after=$((_da * _minute)); fi
             _dim_level=$(get light_dim)
@@ -694,6 +698,9 @@ case "${1:-}" in
         app_open || { msg could_not_install_the_app; exit 1; } ;;
     app-watch) app_watch "${2:-}" "${3:-}" ;;
     app-reload) app_reload ;;
+    # Update check and self-update (app kit 3): check, install, auto, tick,
+    # health, badge, dismiss, status; see "Updates" in docs/appkit.md.
+    ak-update) shift; ak_update_cmd "$@" ;;
     awake-on) shift; do_awake_on "$@" ;;
     awake-off) do_awake_off ;;
     awake-pause) do_awake_pause ;;

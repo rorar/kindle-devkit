@@ -76,3 +76,20 @@ ui_watchdog=on
 # Change it in the app or with "kpm launch kindle-devkit crash-capture
 # on|off". off or on. Default: off
 crash_capture=off
+
+# Updates of this app (KPM). The app compares its version with the newest
+# release, only with Wi-Fi, and shows "Update available" in the app and a
+# mark on its library tile.
+#   update_auto   off: no check in the background (the app can still check
+#                 on request); check: check and show; install: check and
+#                 install on its own when no action of the app runs, the
+#                 battery has at least 20 % or the charger is connected,
+#                 and no firmware update runs. A failed update goes back to
+#                 the version before. Default: check
+#   update_check  how often: daily, weekly or monthly. Default: weekly
+#   update_url    another update source (manifest.v2.json of a KPM
+#                 repository, https:// or file:///). Empty: the releases of
+#                 kindle-devkit on GitHub. Default: empty
+update_auto=check
+update_check=weekly
+update_url=
