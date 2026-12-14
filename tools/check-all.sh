@@ -11,7 +11,8 @@
 #             other: some tests count the processes of the whole system).
 #             Without either busybox the suite runs once with what it finds.
 #   --emu     --full and tests/emulator/run.sh (needs tests/emulator/setup.sh
-#             first, 15 to 30 min, a few GB of RAM)
+#             first, 15 to 30 min, a few GB of RAM), with its optional
+#             scenarios where run.sh has them (--with-optional)
 #   --strict  a skipped check or test counts as a failure (CI)
 #   --keep-logs  keep the logs also when everything passed
 #
@@ -36,7 +37,7 @@ for a in "$@"; do
         --emu) PROFILE=emu ;;
         --strict) STRICT=1 ;;
         --keep-logs) KEEP=1 ;;
-        -h | --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "usage: sh tools/check-all.sh [--fast | --full | --emu] [--strict] [--keep-logs]" >&2; exit 2 ;;
     esac
 done
@@ -98,7 +99,8 @@ lint_shell() {
     case $ID in
         kindle-tailscale)
             shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/scriptlets/*.sh tools/build.sh tools/sync-appkit.sh &&
-                shellcheck -S warning -x tests/*.sh tools/*.sh tools/kmod/*.sh ;;
+                shellcheck -S warning -x tests/*.sh tools/*.sh tools/kmod/*.sh &&
+                shellcheck -x -P SCRIPTDIR tools/headscale/*.sh ;;
         kindle-devkit)
             shellcheck host/kdev tools/build.sh tools/icons.sh &&
                 shellcheck -s sh -x package/*.sh package/app/api.sh package/appkit/*.sh package/scriptlets/*.sh tests/*.sh ;;
@@ -202,7 +204,13 @@ fi
 if [ "$PROFILE" = emu ]; then
     CACHE=${KINDLE_EMU_CACHE:-$HOME/.cache/kindle-emu}
     if [ -x "$CACHE/eink-emulator/qemu/build/qemu-system-arm" ]; then
-        step "tests/emulator/run.sh" tests/emulator/run.sh
+        # Optional scenarios (kindle-tailscale: ts_headscale) run only here,
+        # not in the nightly matrix; run.sh skips them when a tool is missing.
+        if grep -q -- '--with-optional)' tests/emulator/run.sh; then
+            step "tests/emulator/run.sh" tests/emulator/run.sh --with-optional
+        else
+            step "tests/emulator/run.sh" tests/emulator/run.sh
+        fi
     else
         record SKIP "tests/emulator/run.sh" "" "needs tests/emulator/setup.sh first (no QEMU build in $CACHE)"
     fi

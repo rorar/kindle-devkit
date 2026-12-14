@@ -1,6 +1,6 @@
 # Shared development files of kindle-tailscale and kindle-devkit, by tools/sync-devtools.sh.
 bc6e1972951ec8ba04a34b591539e5bffbaf9a858eb1d13f291bc61d7f8759bb  .github/workflows/check.yml
-7a965c05e6d988e32d249e281cd010d81e7054f38c8221065e71589fb39be824  tools/check-all.sh
+905eae04b2019184fbf4efcf46cdb01bafa81f49add661255c5496bb455d9257  tools/check-all.sh
 ffd8f4ca69ce0d259bf5ca8f8d27b4572978d067f4ce440454bca6524ee035ab  tools/dev-check.sh
 abea93c64cef27fcdd8da2348c7152916c842015cbadab8153951eb2d73e8e23  tools/dev-requirements.tsv
 8faf45ba97296f419c2219a0db8a976e2c76278e76199a6e19f9520ccd825c78  tools/dev/Containerfile
