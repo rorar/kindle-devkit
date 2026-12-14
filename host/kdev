@@ -338,9 +338,14 @@ app=$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)
 [ -n "$app" ]; chk "app" $? "${app:-none}"
 lipc-probe com.lab126.chromebar >/dev/null 2>&1; chk "chromebar" $? ""
 pidof cvm >/dev/null; chk "cvm" $? ""
-# tailscaled: the daemons only (Tailscale SSH runs "tailscaled be-child"
-# helpers of the same program); more than one daemon is a warning.
-t=""; for p in $(pidof tailscaled); do case " $(tr "\000" " " </proc/$p/cmdline 2>/dev/null)" in *" be-child "*) ;; *) t="$t $p" ;; esac; done
+# tailscaled: the daemons only (Tailscale SSH starts children of the same
+# program, "tailscaled be-child"); more than one daemon is a warning.
+a=" $(pidof tailscaled) "; t=""
+for p in $a; do
+    pp=$(sed -n "s/^PPid:[[:space:]]*//p" /proc/$p/status 2>/dev/null)
+    [ -n "$pp" ] && case "$a" in *" $pp "*) continue ;; esac
+    case " $(tr "\000" " " </proc/$p/cmdline 2>/dev/null)" in " "|*" be-child "*) ;; *) t="$t $p" ;; esac
+done
 case "$t" in "") echo "info tailscaled not running" ;; " "*" "*) echo "warn tailscaled more than one daemon:$t" ;; *) chk "tailscaled" 0 "running (pid${t})" ;; esac
 ps=$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null); echo "info prevent_screen_saver=$ps"
 c=$(grep -c "exitcode=139" /var/log/messages 2>/dev/null); echo "info app_crashes_since_log_rotation=${c:-0}"

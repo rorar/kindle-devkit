@@ -137,12 +137,17 @@ tile() {
     echo other
 }
 # tsd_pid: the PID of the tailscaled daemon. With Tailscale SSH on, the
-# daemon runs helpers of the same program ("tailscaled be-child
-# ssh-monitor"), which pidof lists too; they are not a second daemon. Two
+# daemon starts children of the same program ("tailscaled be-child
+# ssh-monitor", one per SSH login, and for a moment a plain fork before
+# that), which pidof lists too. A child of a tailscaled is never a second
+# daemon, and neither is one that ended meanwhile (no command line). Two
 # daemons still show as two PIDs.
 tsd_pid() {
-    for _p in $(pidof tailscaled); do
-        case " $(tr '\000' ' ' </proc/$_p/cmdline 2>/dev/null)" in *" be-child "*) ;; *) echo "$_p" ;; esac
+    _all=" $(pidof tailscaled) "
+    for _p in $_all; do
+        _pp=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$_p/status 2>/dev/null)
+        [ -n "$_pp" ] && case "$_all" in *" $_pp "*) continue ;; esac
+        case " $(tr '\000' ' ' </proc/$_p/cmdline 2>/dev/null)" in " "|*" be-child "*) ;; *) echo "$_p" ;; esac
     done | sort -n | tr '\n' ' ' | sed 's/ $//'
 }
 ts_json() { "$TS" --socket="$TS_SOCK" status --json --peers=false 2>/dev/null; }
