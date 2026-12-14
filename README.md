@@ -14,6 +14,10 @@ Development helper for a jailbroken Kindle. The app "Kindle Devkit" keeps the Ki
 
 <sub>Screenshots from the emulator (Paperwhite 4, firmware 5.18.1, no network; 10.0.2.15 is the emulator's own address).</sub>
 
+<p>
+<img src="docs/images/app-scroll.gif" width="300" alt="Animation: the app page from top to bottom: status, keep awake, battery guard, light while awake, dim when not touched, remember after restart, close blocking dialogs, restart after a white screen, record display crashes, quick actions, app updates, language">
+</p>
+
 ## Parts
 
 | Part | Where | Purpose |

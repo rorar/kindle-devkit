@@ -14,6 +14,10 @@ Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ 
 
 <sub>Bildschirmfotos aus dem Emulator (Paperwhite 4, Firmware 5.18.1, ohne Netz; 10.0.2.15 ist die Adresse des Emulators). Die Bibliothek zeigt der Kindle in seiner Sprache, hier Englisch.</sub>
 
+<p>
+<img src="docs/images/app-scroll.de.gif" width="300" alt="Animation: die Seite der App von oben bis unten: Status, Wach halten, Akku-Schutz, Licht im Wach-Modus, Dimmen ohne Berührung, Nach Neustart merken, Störende Dialoge schließen, Neustart nach weißem Bildschirm, Abstürze der Anzeige aufzeichnen, Quick Actions, App-Updates, Sprache">
+</p>
+
 ## Teile
 
 | Teil | Wo | Aufgabe |
