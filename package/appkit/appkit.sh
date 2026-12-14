@@ -18,7 +18,11 @@
 #   AK_WAF_NAME         folder below /var/local/mesquite (default: $AK_APP)
 #   AK_DATA_DIR         settings folder on USB storage (default: /mnt/us/$AK_APP)
 #   AK_RUN_DIR          runtime folder in tmpfs (default: /tmp/$AK_APP)
-#   AK_APP_MAX_SECONDS  the app server stops after this time (default 1800)
+#   AK_APP_MAX_SECONDS  how long the app server stays while appmgrd gives no
+#                       answer about the app in front (default 1800); while
+#                       the app is in front it never stops (kit 3.2)
+#   AK_SERVER_RESTARTS  how often app_watch starts a server that ended while
+#                       the app is in front again (default 5)
 #   AK_QUICK_ACTIONS    names of the quick actions, e.g. "start stop status"
 #   AK_AUTOSTART_NOTE   comment lines of the autostart job (see ak_autostart_on)
 #   AK_UPDATE_URL       manifest.v2.json of the app's KPM repository: update
@@ -441,6 +445,27 @@ appreg() {
     return 1
 }
 
+# ak_relaunch_url prints the address that opens the app's library entry
+# (documents/PREFIXapp.sh, AK_SCRIPTLET_PREFIX) through the handler of
+# shell scripts in the application registry (the jailbreak's launcher, for
+# example tech.hackerdude.shell_integration.launcher), or nothing.
+ak_relaunch_url() {
+    [ -n "${AK_SCRIPTLET_PREFIX:-}" ] || return 0
+    [ -f "$KT_ROOT/mnt/us/documents/${AK_SCRIPTLET_PREFIX}app.sh" ] || return 0
+    _ak_h=$(sys sqlite3 "$APPREG" "PRAGMA busy_timeout=3000; SELECT handlerId FROM associations WHERE interface='application' AND contentId='MT:text/x-shellscript' LIMIT 1;" 2>/dev/null | tail -n 1)
+    case "$_ak_h" in ""|*[!A-Za-z0-9._-]*) return 0 ;; esac
+    printf 'app://%s/mnt/us/documents/%sapp.sh\n' "$_ak_h" "$AK_SCRIPTLET_PREFIX"
+}
+
+# ak_relaunch_js prints the line of i18n.js that names it for the page
+# (kit 3.2): AK.reload() of a page without a server opens the app through
+# its library entry, which starts the server again (see app_open).
+ak_relaunch_js() {
+    _ak_u=$(ak_relaunch_url)
+    [ -n "$_ak_u" ] && printf 'var AK_RELAUNCH = "%s";\n' "$_ak_u"
+    return 0
+}
+
 # register_waf installs the page and registers the app with the Kindle
 # application manager. Both live in /var/local, not in the root file
 # system. Kit files come first, so the app can replace any of them.
@@ -448,7 +473,7 @@ register_waf() {
     mkdir -p "$WAF_DIR" || return 1
     cp -R "$AK_KIT_DIR"/web/. "$WAF_DIR/" 2>/dev/null || return 1
     cp -R "$AK_WAF_SRC"/. "$WAF_DIR/" 2>/dev/null || return 1
-    write_i18n_js >"$WAF_DIR/i18n.js" || return 1
+    { write_i18n_js && ak_relaunch_js; } >"$WAF_DIR/i18n.js" || return 1
     chmod -R a+rX "$WAF_DIR"
     appreg "INSERT OR IGNORE INTO interfaces(interface) VALUES('application');
 INSERT OR IGNORE INTO handlerIds(handlerId) VALUES('$AK_WAF_ID');
@@ -468,10 +493,28 @@ active_app() {
     sys lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null
 }
 
+# stop_app_server ends the server of the session. The PID file goes first:
+# the session watcher (app_watch) sees at once that its session ended and
+# does not start the server again.
 stop_app_server() {
     _ak_p=$(cat "$APP_SERVER_PID" 2>/dev/null)
-    case "$_ak_p" in ""|*[!0-9]*) ;; *) kill "$_ak_p" 2>/dev/null ;; esac
     rm -f "$APP_SERVER_PID" "$APP_SESSION"
+    case "$_ak_p" in ""|*[!0-9]*) ;; *) kill "$_ak_p" 2>/dev/null ;; esac
+}
+
+# app_server_start PORT TOKEN starts the HTTP server of a session on
+# 127.0.0.1:PORT in the background and writes its PID to APP_SERVER_PID.
+app_server_start() {
+    (
+        AK_TOKEN=$2
+        AK_PORT=$1
+        export AK_TOKEN AK_PORT PKG_DIR KT_ROOT AK_API
+        if [ -n "${KT_STUBS:-}" ]; then
+            exec "$KT_STUBS/tcpsvd" -c 4 -E 127.0.0.1 "$1" sh "$AK_KIT_DIR/server.sh"
+        fi
+        exec setsid tcpsvd -c 4 -E 127.0.0.1 "$1" sh "$AK_KIT_DIR/server.sh"
+    ) </dev/null >/dev/null 2>&1 &
+    echo $! >"$APP_SERVER_PID"
 }
 
 # app_running returns 0 while a mesquite process of this app runs (in front
@@ -650,16 +693,7 @@ app_open_run() {
     echo "$_ak_sum $_ak_port $_ak_token" >"$APP_LAST"
     chmod 600 "$APP_LAST" 2>/dev/null
 
-    (
-        AK_TOKEN=$_ak_token
-        AK_PORT=$_ak_port
-        export AK_TOKEN AK_PORT PKG_DIR KT_ROOT AK_API
-        if [ -n "${KT_STUBS:-}" ]; then
-            exec "$KT_STUBS/tcpsvd" -c 4 -E 127.0.0.1 "$_ak_port" sh "$AK_KIT_DIR/server.sh"
-        fi
-        exec setsid tcpsvd -c 4 -E 127.0.0.1 "$_ak_port" sh "$AK_KIT_DIR/server.sh"
-    ) </dev/null >/dev/null 2>&1 &
-    echo $! >"$APP_SERVER_PID"
+    app_server_start "$_ak_port" "$_ak_token"
 
     if [ "$_ak_keep" = true ]; then
         log "app: open on port $_ak_port (page kept)"
@@ -701,10 +735,19 @@ app_open_run() {
 }
 
 # app_watch SERVER_PID PORT stops the server of one session when the app
-# leaves the screen, and after AK_APP_MAX_SECONDS at the latest. It touches
-# only its own session, so a newer session stays alive. A session is known
-# by its server PID ($APP_SERVER_PID), not by its port: a kept page gets
-# the same port again.
+# leaves the screen. It touches only its own session, so a newer session
+# stays alive. A session is known by its server PID ($APP_SERVER_PID), not
+# by its port: a kept page gets the same port again.
+#
+# While the app is in front the server never stops (kit 3.2; kit 3.1 and
+# older stopped it after AK_APP_MAX_SECONDS even in front, and the open
+# page then had no server until the app was opened again from the
+# library: "No connection to the app" after Reload). If the server ends
+# while the app is in front (a crash, a kill), the watcher starts it again
+# on the same port with the same token, so the page and Reload work on;
+# at most AK_SERVER_RESTARTS times. The one time limit left is narrow:
+# when appmgrd gives no answer at all (an empty activeApp, for example
+# while it restarts), the session stays at most AK_APP_MAX_SECONDS.
 app_watch() {
     _ak_srv=${1:-}
     _ak_port=${2:-}
@@ -714,17 +757,50 @@ app_watch() {
         _ak_n=$((_ak_n + 1))
     done
     _ak_t=0
-    while [ "$_ak_t" -lt "$AK_APP_MAX_SECONDS" ] && [ "$(active_app)" = "$AK_WAF_ID" ]; do
-        sleep 2
-        _ak_t=$((_ak_t + 2))
+    _ak_quiet=0
+    _ak_re=0
+    while :; do
+        _ak_a=$(active_app)
+        if [ "$_ak_a" = "$AK_WAF_ID" ]; then
+            _ak_quiet=0
+        elif [ -n "$_ak_a" ] || [ "$_ak_quiet" -ge "$AK_APP_MAX_SECONDS" ]; then
+            break
+        fi
         # A newer session replaced this one: leave it alone.
         [ "$(cat "$APP_SERVER_PID" 2>/dev/null)" = "$_ak_srv" ] || break
+        if ! kill -0 "$_ak_srv" 2>/dev/null; then
+            app_watch_restart || break
+        fi
+        sleep 2
+        _ak_t=$((_ak_t + 2))
+        [ -n "$_ak_a" ] || _ak_quiet=$((_ak_quiet + 2))
     done
     case "$_ak_srv" in ""|*[!0-9]*) ;; *) kill "$_ak_srv" 2>/dev/null ;; esac
     if [ -n "$_ak_srv" ] && [ "$(cat "$APP_SERVER_PID" 2>/dev/null)" = "$_ak_srv" ]; then
         rm -f "$APP_SESSION" "$APP_SERVER_PID" "$AK_RUN_DIR/reload"
     fi
     log "app: session on port $_ak_port closed after ${_ak_t}s"
+}
+
+# app_watch_restart (part of app_watch) starts the server of the session
+# again: the same port and token (app.last). 1: not possible (another
+# session, too many restarts).
+app_watch_restart() {
+    _ak_last=$(cat "$APP_LAST" 2>/dev/null)
+    _ak_tok=$(echo "$_ak_last" | cut -d' ' -f3)
+    if [ "$(echo "$_ak_last" | cut -d' ' -f2)" != "$_ak_port" ] || [ -z "$_ak_tok" ]; then
+        log "app: the server on port $_ak_port ended; app.last belongs to another session, no restart"
+        return 1
+    fi
+    if [ "$_ak_re" -ge "${AK_SERVER_RESTARTS:-5}" ]; then
+        log "app: the server on port $_ak_port ended again; it was started ${_ak_re} times, no more restarts"
+        return 1
+    fi
+    _ak_re=$((_ak_re + 1))
+    app_server_start "$_ak_port" "$_ak_tok"
+    _ak_srv=$(cat "$APP_SERVER_PID" 2>/dev/null)
+    log "app: the server on port $_ak_port ended while the app is in front; started again (pid $_ak_srv, restart $_ak_re)"
+    return 0
 }
 
 # app_reload asks the open page to load again without closing the app

@@ -18,8 +18,6 @@ PKG_DIR=${PKG_DIR:-$KT_ROOT/mnt/us/kmc/kpm/packages/$AK_APP}
 AK_DEFAULTS="lang=auto battery_min=15 light_awake=keep light_dim_after=off light_dim=0 remember=off quick_actions=off auto_dismiss_dialogs=off ui_watchdog=on crash_capture=off"
 # Quick actions: library entries scriptlets/kdev-NAME.sh next to the app entry.
 AK_QUICK_ACTIONS="awake-1h awake-4h awake-inf awake-off refresh ui-restart"
-# The app may stay open for a long session while the Kindle is kept awake.
-AK_APP_MAX_SECONDS=${AK_APP_MAX_SECONDS:-28800}
 # Updates (app kit 3): the KPM repository of the releases, and the prefix of
 # the library entries (the update badge goes on kdev-app.sh).
 AK_UPDATE_URL=${AK_UPDATE_URL:-https://github.com/rorar/kindle-devkit/releases/latest/download/manifest.v2.json}

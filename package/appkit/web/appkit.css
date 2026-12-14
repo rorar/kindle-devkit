@@ -180,3 +180,15 @@ img.unicon { width: 56px; height: 56px; display: block; }
          border-radius: 16px; padding: 22px 26px; font-size: 34px; font-weight: bold; text-align: center; }
 img.ticon { width: 52px; height: 52px; vertical-align: middle; margin-right: 16px; }
 .tlabel { vertical-align: middle; }
+/* busy dots (dotsHtml, kit 3.2): three dots after "Checking" or "Updating
+   to X" that show one after the other (akdots ds1..ds3). They are always
+   in the line and only hidden, so the line keeps its width. */
+.akd { visibility: hidden; }
+.ds1 .akd1, .ds2 .akd1, .ds2 .akd2, .ds3 .akd { visibility: visible; }
+/* no server (kit 3.2): body.ak-lost (AK.offline, onLost) shows only the
+   elements with the class ak-lost-show among the children of <body>
+   (the error card, Reload); ak-lost-hide hides a part of them (a button
+   that needs the server). */
+body.ak-lost > * { display: none; }
+body.ak-lost > .ak-lost-show { display: block; }
+body.ak-lost > .ak-lost-show.hidden, body.ak-lost .ak-lost-hide { display: none; }

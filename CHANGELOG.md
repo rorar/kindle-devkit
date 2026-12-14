@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.8.1] - 2026-12-14
+
+<!-- update-action: none -->
+
+An open app keeps its connection; App updates says what the app really knows, and shows when something runs (app kit 3.2).
+
+### Fixed
+
+- **"No connection to the app" after a while with the app open.** The app's server stopped 30 minutes after the opening (`AK_APP_MAX_SECONDS`) even while the app stayed on the screen; kindle-devkit itself set 8 hours. After that the open page had no server, and **Reload** only showed "No connection to the app", in English and above empty rows and button frames, until the app was opened again from the library (seen with kindle-tailscale 0.11.0 on a Paperwhite 4). Now the server never stops while the app is in front; it stops when the app leaves the screen, as before (the time limit is left only for an appmgrd that gives no answer at all). A server that ends while the app is in front (a crash, a kill) is started again within seconds on the same port, and the log says so. A page without a server shows only the error card and **Reload**, in the app's language, and **Reload** opens the app again through its library entry, which brings the server back. Checked in the emulator (Paperwhite 4, firmware 5.18.1): the server still answered after the old limit, a killed server answered again after 3 s on the same port, and **Neu laden** on a page without a server brought the app back.
+
+### Changed
+
+- **Moving dots while something runs.** "Updating to X" in the banner at the top of the app and in **App updates**, and "Checking" after **Check now**, end in three dots that appear one after the other (".", "..", "...", and again), like the loading screen. The line keeps its width, the dots step every 0.6 s, and they stop as soon as the state changes, the dialog closes or the app goes to the background.
+- **App updates no longer says "The app is up to date" without a check.** The status line is now **Not checked yet.** before the first check, **The app is up to date.** only after a check that worked (with **Last check: TIME** below it), and **The check on TIME did not work.** after a failed one, with the reason (no Wi-Fi, the update source does not answer, the update source does not list this app) and **Last successful check: TIME** (or **never**). A check that runs in the background shows as **Checking** when the dialog opens, and the dialog follows it to its result.
+- App kit 3.2 (see the table in `docs/appkit.md`): the kit records a check that did not work (`check_error`, `check_failed` in the update state and the status), result word `source`, 4 texts. Nothing was removed or renamed.
+
 ## [0.8.0] - 2026-12-14
 
 <!-- update-action: none -->

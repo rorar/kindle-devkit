@@ -210,12 +210,22 @@ var AK = (function () {
 
     // ------------------------------------------------------------ i18n
 
+    // The language: the one of the last status (setLang), else the one of
+    // the session, else (kit 3.2) the one the page used before its last
+    // reload (window.name), so a page that lost its server after a reload
+    // still speaks the app's language, else English.
     function lang() {
         if (current && I18N[current]) { return current; }
         if (session && I18N[session.lang]) { return session.lang; }
+        if (I18N[winGet("lang")]) { return winGet("lang"); }
         return "en";
     }
-    function setLang(code) { if (code && I18N[code]) { current = code; } }
+    function setLang(code) {
+        if (code && I18N[code]) {
+            current = code;
+            if (winGet("lang") !== code) { winSet("lang", code); }
+        }
+    }
 
     // lookup(fullKey, key, args) prints the text of fullKey in the language
     // in use, else in English, else key; args fill {1}, {2} ...
@@ -334,6 +344,28 @@ var AK = (function () {
         } catch (e) { end(false); }
     }
 
+    // winGet(key), winSet(key, value): short values that survive a reload
+    // of the page, in window.name ("ak;reload=TIME;lang=de"; no storage
+    // needed). "ak-reload:TIME" is the form of kit 2.1 to 3.1.
+    function winVals() {
+        var o = {}, s = String(window.name || ""), m = /^ak-reload:([0-9]+)$/.exec(s), p, i, kv;
+        if (m) { o.reload = m[1]; return o; }
+        if (s.indexOf("ak;") !== 0) { return o; }
+        p = s.substring(3).split(";");
+        for (i = 0; i < p.length; i++) {
+            kv = /^([a-z]+)=([A-Za-z0-9_-]*)$/.exec(p[i]);
+            if (kv) { o[kv[1]] = kv[2]; }
+        }
+        return o;
+    }
+    function winGet(key) { var v = winVals()[key]; return v === undefined ? "" : v; }
+    function winSet(key, value) {
+        var o = winVals(), out = [], k;
+        o[key] = String(value);
+        for (k in o) { if (o.hasOwnProperty(k) && o[k] !== "") { out.push(k + "=" + o[k]); } }
+        try { window.name = "ak;" + out.join(";"); } catch (e) { /* no window.name */ }
+    }
+
     // reload(auto) loads the page again, so it reads session.js, its texts
     // and scripts anew; true if it did. An automatic reload (auto true)
     // happens at most once in RELOAD_GAP_MS: window.name keeps its time
@@ -342,16 +374,48 @@ var AK = (function () {
     // app_reload) always reloads.
     var RELOAD_GAP_MS = 30000;
     function reload(auto) {
-        var m = /^ak-reload:([0-9]+)$/.exec(String(window.name || "")), t = now(), last;
+        var m = winGet("reload"), t = now(), last;
         if (auto && m) {
-            last = parseInt(m[1], 10);
+            last = parseInt(m, 10);
             if (t >= last && t - last < RELOAD_GAP_MS) { return false; }
         }
-        if (auto) { window.name = "ak-reload:" + t; }
+        if (auto) { winSet("reload", t); }
         try {
             window.location.reload(true);
             return true;
         } catch (e) { return false; }
+    }
+
+    // relaunch() (kit 3.2) opens the app once more through its library
+    // entry (AK_RELAUNCH in i18n.js, see ak_relaunch_url): the same path as
+    // a tap on the tile, which starts the app's server again and brings the
+    // page back (kept: same port and token). True if it could ask for it.
+    // userReload() is AK.reload(), the Reload button: with no server
+    // (the page is lost, or session.js is gone: the session ended) it
+    // relaunches, else it loads the page again.
+    function relaunchUrl() {
+        var url = String(window.AK_RELAUNCH || "");
+        return /^app:\/\/[A-Za-z0-9._-]+\/mnt\/us\/documents\/[A-Za-z0-9._-]+\.sh$/.test(url) ? url : "";
+    }
+    function relaunch() {
+        var url = relaunchUrl();
+        if (!url) { return false; }
+        try {
+            kindle.appmgr.start(url);
+            return true;
+        } catch (e) { return false; }
+    }
+    function userReload() {
+        if (link.state === "lost" && relaunch()) { return true; }
+        if (!relaunchUrl()) { return reload(false); }
+        // The page does not know yet whether its server is still there
+        // (the in-app Reload of a page that looks fine): without session.js
+        // the session has ended, and only opening the app again helps.
+        readSession(function (fresh) {
+            if (!fresh && relaunch()) { return; }
+            reload(false);
+        });
+        return true;
     }
 
     // hex(text) encodes text as UTF-8 bytes in hex digits, for values that
@@ -442,6 +506,7 @@ var AK = (function () {
                 return function () { if (onAction) { onAction(btn.getAttribute("data-a"), btn); } };
             }(b[i])));
         }
+        syncDots();
     }
 
     function closeDialog() {
@@ -450,6 +515,7 @@ var AK = (function () {
         show(ov, false);
         if (ov.scrollTop) { ov.scrollTop = 0; }
         setTimeout(function () { if (!onAction) { ov.innerHTML = ""; } }, 300);
+        syncDots();
     }
 
     function dialogOpen() { return !hasClass(overlay(), "hidden"); }
@@ -819,6 +885,60 @@ var AK = (function () {
         if (el) { show(el, false); }
     }
 
+    // ------------------------------------------------------------ busy dots (kit 3.2)
+    //
+    // dotsHtml(text) is text (escaped) with its "…" at the end replaced by
+    // three dots that appear one after the other, ".", "..", "...", and
+    // again: something runs ("Checking", "Updating to X"). The three dots
+    // are always there and only their visibility changes, so the line
+    // keeps its width. E-ink: one class change every DOTS_MS, no
+    // animation, and one timer ("ak-udots") for all dots in sight: in the
+    // open dialog, else in the update banner (updateNote). syncDots()
+    // starts it when there are dots in sight and stops it at once when
+    // there are none (another state, the dialog closed) or the app is
+    // paused or loading. The kit calls it after every change of the
+    // dialog, the banner and the loading state.
+    var DOTS_MS = 600;
+    var dots = { step: 1, cell: null };
+    function dotsHtml(text) {
+        var m = /^([\s\S]*?)\s*(?:\u2026|\.\.\.)$/.exec(String(text));
+        return esc(m ? m[1] : text) + '<span class="akdots ds1"><span class="akd akd1">.</span>' +
+            '<span class="akd akd2">.</span><span class="akd akd3">.</span></span>';
+    }
+    function dotsInSight() {
+        var root, all, list = [], i;
+        if (life.paused || link.state === "loading") { return list; }
+        root = dialogOpen() ? overlay() : dots.cell;
+        if (!root || hasClass(root, "hidden")) { return list; }
+        all = root.getElementsByTagName("span");
+        for (i = 0; i < all.length; i++) {
+            if (hasClass(all[i], "akdots")) { list.push(all[i]); }
+        }
+        return list;
+    }
+    function dotsShow(list) {
+        var i;
+        for (i = 0; i < list.length; i++) {
+            if (list[i].className !== "akdots ds" + dots.step) { list[i].className = "akdots ds" + dots.step; }
+        }
+    }
+    function dotsStep() {
+        var list = dotsInSight();
+        if (!list.length) { return; }
+        dots.step = dots.step % 3 + 1;
+        dotsShow(list);
+        schedule("ak-udots", dotsStep, DOTS_MS);
+    }
+    function syncDots() {
+        var list = dotsInSight();
+        if (!list.length) {
+            if (timers["ak-udots"]) { clearTimeout(timers["ak-udots"]); timers["ak-udots"] = null; }
+            return;
+        }
+        dotsShow(list);
+        if (!timers["ak-udots"]) { schedule("ak-udots", dotsStep, DOTS_MS); }
+    }
+
     // ------------------------------------------------------------ updates (kit 3)
 
     // The status of every kit app has "update" (update.sh, ak_update_fields).
@@ -849,6 +969,7 @@ var AK = (function () {
         case "health": return kt("updWhyHealth");
         case "interrupted": return kt("updWhyInterrupted");
         case "fetch": return kt("updFetch");
+        case "source": return kt("updWhySource");
         }
         return kt("updFailedShort");
     }
@@ -899,16 +1020,18 @@ var AK = (function () {
         return u.pending === "restart-device" ? ibutton("#act", esc(kt("updBtnDevice")), "restart", "next", id) :
             ibutton("#act", esc(kt("updBtnApp")), "retry", "next", id);
     }
-    // banner(icon, line, sub, buttons, notice, attn) is the HTML of the banner.
+    // banner(icon, line, sub, buttons, notice, attn) is the HTML of the
+    // banner; line is text, or {html: ...} (the running state with its dots).
     function banner(icon, line, sub, btns, notice, attn) {
         return '<div class="ubanner' + (attn ? " attn" : "") + '"><table class="ubrow"><tr>' +
             '<td class="ubicon"><img class="ubicon" src="icons/' + icon + '.svg" alt=""></td>' +
-            '<td class="ubtext"><div class="ubline">' + esc(line) + "</div>" + (sub ? '<div class="ubsub">' + sub + "</div>" : "") + "</td>" +
+            '<td class="ubtext"><div class="ubline">' + (line && line.html ? line.html : esc(line)) + "</div>" + (sub ? '<div class="ubsub">' + sub + "</div>" : "") + "</td>" +
             (btns ? '<td class="ubbtns">' + btns + "</td>" : "") + "</tr></table>" + (notice || "") + "</div>";
     }
     function updateNote(cell, s, o) {
         var u = s && s.update, html = "";
         cell = $(cell);
+        dots.cell = cell;
         if (s && s.package) {
             if (!updSeen.pkg) { updSeen.pkg = s.package; }
             else if (s.package !== updSeen.pkg && u && u.state !== "running") { updSeen.pkg = s.package; reload(false); return; }
@@ -916,14 +1039,14 @@ var AK = (function () {
         if (u && u.enabled && isAction(u.pending)) {
             html = banner("attention", updPendText(u), u.pending_reason ? esc(u.pending_reason) : "", updActButton(u, "ak-upd-act"), "", true);
         } else if (!u || !u.enabled || u.state === "none" || !u.state) {
-            show(cell, false); setHtml(cell, ""); return;
+            show(cell, false); setHtml(cell, ""); syncDots(); return;
         } else if (u.state === "available") {
             html = banner("upd-available", kt("updAvailable", u.version), u.waiting ? esc(updWhy(u.waiting)) : "",
                           ibutton("#install", esc(kt("updBtnInstall")), "download", "next", "ak-upd-install") +
                           (u.changes ? ibutton("#changes", esc(kt("updChanges")), "notes", "", "ak-upd-changes") : ""),
                           updNotice(u.action, u.reason), false);
         } else if (u.state === "running") {
-            html = banner("state-wait", kt("updRunning", u.version), esc(kt("updRunningHint")), "", updNotice(u.action, u.reason), false);
+            html = banner("state-wait", { html: dotsHtml(kt("updRunning", u.version)) }, esc(kt("updRunningHint")), "", updNotice(u.action, u.reason), false);
         } else if (u.state === "failed") {
             html = banner("upd-failed", kt("updFailed", u.version),
                           esc(updWhy(u.error)) + " " + esc(s.package === u.from ? kt("updBack", u.from) : kt("updNoBack")),
@@ -934,7 +1057,7 @@ var AK = (function () {
                           ibutton("#ok", esc(kt("updOk")), "check", "", "ak-upd-ok") +
                           (u.changes ? ibutton("#changes", esc(kt("updChanges")), "notes", "", "ak-upd-changes") : ""), "", false);
         } else {
-            show(cell, false); setHtml(cell, ""); return;
+            show(cell, false); setHtml(cell, ""); syncDots(); return;
         }
         show(cell, true);
         if (setHtml(cell, html)) {
@@ -951,6 +1074,7 @@ var AK = (function () {
                 }(b[i])));
             }
         }
+        syncDots();
     }
     // updInstall(o, back, u) starts the update; a refusal shows why. With an
     // action after the update (u.action), a dialog says it first and asks.
@@ -1022,25 +1146,43 @@ var AK = (function () {
         }
         return html + "</div>";
     }
+    // updKnown(u) is what the app knows about updates (kit 3.2), as
+    // {line: the bold status line (HTML), hints: smaller lines (text)}:
+    // checking (with dots), an offered, running (with dots) or failed
+    // update, else what the last check said: it did not work (when, why),
+    // the app is up to date, or there was no check yet. "Up to date" only
+    // after a check that worked, with its time.
+    function updKnown(u, checking) {
+        var failed = !!u.check_error, k = { line: "", hints: [] }, failText = kt("updCheckFailed", updDate(u.check_failed));
+        if (checking || u.checking) { k.line = dotsHtml(kt("updChecking")); }
+        else if (u.state === "available") { k.line = esc(kt("updAvailable", u.version)); }
+        else if (u.state === "running") { k.line = dotsHtml(kt("updRunning", u.version)); }
+        else if (u.state === "failed") { k.line = esc(kt("updFailed", u.version)); }
+        else if (failed) { k.line = esc(failText); }
+        else if (u.checked) { k.line = esc(kt("updLatest")); }
+        else { k.line = esc(kt("updNotChecked")); }
+        if (failed && !checking && !u.checking) {
+            if (k.line !== esc(failText)) { k.hints.push(failText); }
+            k.hints.push(updWhy(u.check_error));
+            k.hints.push(kt("updLastOk", updDate(u.checked)));
+        } else if (u.checked) {
+            k.hints.push(kt("updLast", updDate(u.checked)));
+        }
+        return k;
+    }
     function updateDialog(s, o) {
-        var u = (s && s.update) || {}, checking = false, tries = 0;
+        var u = (s && s.update) || {}, checking = false, tries = 0, before = null;
         o = o || {};
         function draw() {
-            var html = '<div class="dtitle">' + esc(kt("updTitle")) + "</div>", st;
+            var html = '<div class="dtitle">' + esc(kt("updTitle")) + "</div>", k = updKnown(u, checking), i;
             html += '<div class="dline">' + esc(kt("updInstalled", s.package)) + "</div>";
             if (isAction(u.pending)) {
                 html += '<div class="dline"><b>' + esc(updPendText(u)) + "</b></div>" +
                     (u.pending_reason ? '<div class="dhint">' + esc(u.pending_reason) + "</div>" : "") +
                     updActButton(u, "ak-upd-d-act");
             }
-            if (checking || u.checking) { st = kt("updChecking"); }
-            else if (u.state === "available") { st = kt("updAvailable", u.version); }
-            else if (u.state === "running") { st = kt("updRunning", u.version); }
-            else if (u.state === "failed") { st = kt("updFailed", u.version); }
-            else if (u.checked) { st = kt("updLatest"); }
-            else { st = ""; }
-            if (st) { html += '<div class="dline"><b>' + esc(st) + "</b></div>"; }
-            html += '<div class="dhint">' + esc(kt("updLast", updDate(u.checked))) + "</div>";
+            html += '<div class="dline" id="ak-upd-status"><b>' + k.line + "</b></div>";
+            for (i = 0; i < k.hints.length; i++) { html += '<div class="dhint">' + esc(k.hints[i]) + "</div>"; }
             if (u.custom_url) { html += '<div class="dhint fpath">' + esc(kt("updSource", u.custom_url)) + "</div>"; }
             if (u.state === "available" || u.state === "running") { html += updNotice(u.action, u.reason); }
             if (u.state === "available") {
@@ -1063,13 +1205,22 @@ var AK = (function () {
         function took(data) {
             if (data && data.update) { u = data.update; if (data.package) { s.package = data.package; } }
         }
+        // mark() is what changes when a check ends: the time of the last
+        // check that worked or did not work.
+        function mark() { return (u.checked || 0) + "/" + (u.check_failed || 0); }
         function wait() {
-            // the check runs in the background; ask until it ended (60 s at most)
+            // The check runs in the background; ask until it ended (60 s at
+            // most). After "Check now" it has ended when its result is there
+            // (a time changed), or after 3 answers without it (a check that
+            // did not start, such as one already running elsewhere).
             api("update-status", function (data) {
                 took(data);
                 tries++;
-                if (u.checking && tries < 30) { schedule("ak-upd", wait, 2000); return; }
+                if (tries < 30 && (u.checking || (before !== null && mark() === before && tries < 3))) {
+                    schedule("ak-upd", wait, 2000); return;
+                }
                 checking = false;
+                before = null;
                 if (dialogOpen()) { draw(); }
                 if (o.done) { o.done(data); }
             });
@@ -1081,7 +1232,7 @@ var AK = (function () {
             if (a === "#install") { updInstall(o, draw, u); return; }
             if (a === "#act") { updAct(o, draw, u); return; }
             if (a === "#check") {
-                checking = true; tries = 0; draw();
+                checking = true; tries = 0; before = mark(); draw();
                 api("update-check", function (data) { took(data); schedule("ak-upd", wait, 2000); });
                 return;
             }
@@ -1092,6 +1243,8 @@ var AK = (function () {
             }
         }
         draw();
+        // a check that runs already (in the background): follow it
+        if (u.checking) { tries = 0; schedule("ak-upd", wait, 2000); }
     }
 
     // ------------------------------------------------------------ timers
@@ -1155,10 +1308,19 @@ var AK = (function () {
         return !(link.inflight > 0 && age < link.lostAfter * LOST_WAIT_PARTS);
     }
 
+    // The class ak-lost on <body> (kit 3.2) marks the page without a server:
+    // appkit.css then shows only the elements with the class ak-lost-show
+    // (the error card, Reload), so no empty rows and buttons stay that
+    // look half broken. online() takes it away again.
+    function markLost(on) {
+        if (on) { addClass(document.body, "ak-lost"); } else { removeClass(document.body, "ak-lost"); }
+    }
+
     function lostCheck() {
         if (link.state !== "loading" || life.paused) { return; }
         if (!lostNow()) { schedule("ak-lost", lostCheck, 1000); return; }
         link.state = "lost";
+        markLost(true);
         loadingEnd();
         if (link.onLost) { link.onLost(); }
     }
@@ -1181,6 +1343,7 @@ var AK = (function () {
         schedule("ak-dots", loadingStep, LOAD_STEP_MS);
         // A request that hangs gives no answer at all: give up after lostAfter.
         schedule("ak-lost", lostCheck, link.lostAfter);
+        syncDots();
     }
 
     // paint(o) shows the loading block (and draws it if the page has none).
@@ -1213,6 +1376,8 @@ var AK = (function () {
         if (life.paused) { return; }
         if (link.state === "loading") { loadingEnd(); }
         link.state = "online";
+        markLost(false);
+        syncDots();
     }
 
     // offline() is called by the app when a request got no answer. It
@@ -1225,6 +1390,7 @@ var AK = (function () {
             loadingEnd();
         }
         link.state = "lost";
+        markLost(true);
         return true;
     }
 
@@ -1246,12 +1412,14 @@ var AK = (function () {
 
     function pause() {
         life.paused = true;
+        syncDots();
         if (!life.load) { return; }
         paint(life.load);
         link.state = "loading";
         // No steps and no timeout while nobody sees the page.
         if (timers["ak-dots"]) { clearTimeout(timers["ak-dots"]); timers["ak-dots"] = null; }
         if (timers["ak-lost"]) { clearTimeout(timers["ak-lost"]); timers["ak-lost"] = null; }
+        syncDots();
     }
 
     function resume() {
@@ -1261,6 +1429,11 @@ var AK = (function () {
         life.held = [];
         if (again && life.load) { loading(life.load); }
         for (i = 0; i < held.length; i++) { send(held[i][0], held[i][1], false); }
+        // A page that had no session (session.js was gone when it loaded)
+        // and comes back to the front: the app was opened again (the tile,
+        // relaunch), so there is a session now: load the page with it.
+        if (!session) { readSession(function (fresh) { if (fresh) { reload(true); } }); }
+        syncDots();
     }
 
     function isLoading() { return link.state === "loading"; }
@@ -1307,7 +1480,7 @@ var AK = (function () {
         addClass: addClass, removeClass: removeClass,
         t: t, kt: kt, lang: lang, setLang: setLang, langName: langName, flagImg: flagImg,
         languages: languages, systemLangCode: systemLangCode,
-        api: api, reload: function () { return reload(false); }, readSession: readSession,
+        api: api, reload: userReload, readSession: readSession,
         hex: hex, chrome: chrome, segmented: segmented, iconImg: iconImg, setIcon: setIcon,
         dialog: dialog, closeDialog: closeDialog, dialogOpen: dialogOpen, button: button, ibutton: ibutton,
         toast: toast, toastHide: toastHide,

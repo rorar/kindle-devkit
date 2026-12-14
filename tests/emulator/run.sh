@@ -35,7 +35,7 @@ DK_PKG=/mnt/us/kmc/kpm/packages/kindle-devkit
 DK_WAF=io.github.rorar.kindledevkit
 DK_RUN=/tmp/kindle-devkit
 
-ALL="env kpkg dk_install dk_awake dk_light dk_app dk_launcher dk_rootfs dk_selfupdate dk_updateux dk_uninstall"
+ALL="env kpkg dk_install dk_awake dk_light dk_app dk_launcher dk_rootfs dk_selfupdate dk_updstatus dk_session dk_updateux dk_uninstall"
 # The instances are the rows of firmware.tsv (shared with setup.sh). Its
 # column "set" names a scenario set; kindle-devkit is plain shell, so the
 # kernel version does not matter here.
@@ -355,6 +355,161 @@ library_tile_shot() {
 dk_open() { # [AUTOTEST]: open the app (a new page load with AUTOTEST)
     vm_ssh "cd /tmp; AK_AUTOTEST='${1:-}' sh $DK_PKG/launch.sh app >/dev/null 2>&1; true"
 }
+# What App updates says, and the moving dots (kit 3.2), in German: the
+# dialog before any check ("Noch nicht geprüft."), "Prüfe" after "Jetzt
+# prüfen" while the check waits for its source (a FIFO in /tmp that the
+# test fills later, so the check runs as long as needed), the result ("Die
+# App ist aktuell." with its time), a check without Wi-Fi (the default
+# source on GitHub; the guest has none), and the banner while an update
+# runs (an updater stand-in: a sleep as update.pid). Frames a few hundred
+# ms apart must show the three steps of the dots; screenshots dk-st-*.png,
+# frames dk-st-*-N.ppm.gz.
+# distinct FILE.ppm...: the number of different images among FILEs, below
+# the status bar (its clock may change between two frames): the last 1248
+# of 1448 rows of 1072 RGB pixels.
+distinct() { local f; for f in "$@"; do tail -c $((1248 * 1072 * 3)) "$f" | md5sum; done | sort -u | wc -l; }
+sc_dk_updstatus() {
+    ensure_installed
+    local dir=$LOG_DIR/$VM_ROW i
+    mkdir -p "$dir"
+    dk_set lang de
+    dk_set update_auto off
+    vm_ssh "cd /tmp; lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; rm -f /mnt/us/kindle-devkit/update/state; true"
+    # The first opening after an install may take longer than the test
+    # hook's first tap (4 s): open once without taps first.
+    dk_open
+    sleep 15
+    dk_open b-updates
+    sleep 12
+    vm_screenshot "$dir/dk-st-never.png"
+    hcheck "status before any check: no checked, no check_error" test -z "$(upd_get kindle-devkit checked)$(upd_get kindle-devkit check_error)"
+    # A source that answers only when the test says so.
+    vm_ssh "rm -rf /tmp/slowrepo; mkdir -p /tmp/slowrepo && mkfifo /tmp/slowrepo/manifest.v2.json"
+    dk_set update_url "file:///tmp/slowrepo/manifest.v2.json"
+    dk_open b-updates,ak-upd-check
+    # The tap drew "Prüfe" before the server started the check (the lock).
+    vm_wait_guest 60 "test -d $DK_RUN/update-check.lock" || true
+    check "Jetzt prüfen started a check that waits for its source" "test -d $DK_RUN/update-check.lock"
+    sleep 3
+    # A screenshot takes about 70 ms; 12 frames 0.3 s apart span two rounds
+    # of the dots (0.6 s a step). The guest's timers may run late under
+    # load, so a step can be shorter in one place: at least the 3 steps.
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do vm_screenshot "$dir/dk-st-checking-$i.ppm"; sleep 0.25; done
+    hcheck "the frames while checking show the steps of the dots: $(distinct "$dir"/dk-st-checking-*.ppm) different of 12" test "$(distinct "$dir"/dk-st-checking-*.ppm)" -ge 3
+    vm_ssh "cat /mnt/us/test-repos/$(dk_repo)/manifest.v2.json >/tmp/slowrepo/manifest.v2.json"
+    sleep 8
+    vm_screenshot "$dir/dk-st-current.png"
+    check "the check worked: checked set, no check_error" "grep -q '^checked=[0-9]' /mnt/us/kindle-devkit/update/state && ! grep -q '^check_error=.' /mnt/us/kindle-devkit/update/state"
+    vm_screenshot "$dir/dk-st-current-0.ppm"
+    for i in 1 2 3; do vm_screenshot "$dir/dk-st-current-$i.ppm"; sleep 0.3; done
+    hcheck "after the check nothing moves any more" test "$(distinct "$dir"/dk-st-current-*.ppm)" -eq 1
+    # The default source needs Wi-Fi, which the guest does not have.
+    dk_set update_url ""
+    dk_open b-updates,ak-upd-check
+    sleep 16
+    vm_screenshot "$dir/dk-st-failed.png"
+    check "Jetzt prüfen without Wi-Fi is recorded as a check that did not work" "grep -qx check_error=wifi /mnt/us/kindle-devkit/update/state"
+    # The banner while an update runs.
+    vm_ssh "cd /tmp; sleep 300 >/dev/null 2>&1 </dev/null & echo \$! >$DK_RUN/update.pid; PKG_DIR=$DK_PKG sh -c '. $DK_PKG/lib.sh && ak_upd_set state running version 9.9.9'"
+    # (a new page load: without AK_AUTOTEST the open page with its dialog stays)
+    dk_open scroll-0
+    sleep 12
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do vm_screenshot "$dir/dk-st-running-$i.ppm"; sleep 0.25; done
+    hcheck "the frames of the running banner show the steps of the dots: $(distinct "$dir"/dk-st-running-*.ppm) different of 12" test "$(distinct "$dir"/dk-st-running-*.ppm)" -ge 3
+    # The update ended: the banner goes, nothing moves any more.
+    vm_ssh "kill \$(cat $DK_RUN/update.pid) 2>/dev/null; rm -f $DK_RUN/update.pid; PKG_DIR=$DK_PKG sh -c '. $DK_PKG/lib.sh && ak_upd_set state none version \"\"'"
+    sleep 15
+    for i in 1 2 3 4; do vm_screenshot "$dir/dk-st-ended-$i.ppm"; sleep 0.3; done
+    hcheck "after the update ended the page stands still" test "$(distinct "$dir"/dk-st-ended-*.ppm)" -eq 1
+    vm_ssh "rm -f /mnt/us/kindle-devkit/update/state; rm -rf /tmp/slowrepo; lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; true"
+    dk_set update_auto check
+    dk_set lang en
+    # the frames are large and mostly white
+    gzip -f "$dir"/dk-st-*.ppm 2>/dev/null
+    info "screenshots $VM_ROW/dk-st-*.png, frames dk-st-*.ppm.gz"
+}
+
+# The session of an open app (kit 3.2), in German: the server stays while
+# the app is in front, also past AK_APP_MAX_SECONDS (kit 3.1 stopped it
+# after it, and the open page had no server: "No connection to the app"
+# after Reload, finger test 2026-12-14); a killed server is started again
+# on the same port with the same token; a page without server and without
+# session.js (the case of that finger test) shows only the error card and
+# Reload, in German, and Reload opens the app again through its library
+# entry (AK_RELAUNCH), which brings the server and the page back. The tap
+# on Reload is a QMP tap. Screenshots dk-ses-*.png.
+# ses_answer: the HTTP code of /api/status for the session in session.js.
+ses_answer() {
+    vm_ssh "T=\$(sed -n 's/.*\"token\": \"\\([0-9a-f]*\\)\".*/\\1/p' /var/local/mesquite/kindle-devkit/session.js 2>/dev/null)
+P=\$(sed -n 's/.*\"port\": \\([0-9]*\\).*/\\1/p' /var/local/mesquite/kindle-devkit/session.js 2>/dev/null)
+curl -s -m 10 -o /dev/null -w '%{http_code}' \"http://127.0.0.1:\$P/api/status?t=\$T\""
+}
+sc_dk_session() {
+    ensure_installed
+    local dir=$LOG_DIR/$VM_ROW port pid mark
+    mkdir -p "$dir"
+    dk_set lang de
+    dk_set update_auto off
+    vm_ssh "lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; true"
+    sleep 5
+    # (a kept page has the port of an earlier session: only the log lines
+    # from here on count)
+    mark=$(vm_ssh "wc -l <$DK_RUN/kindle-devkit.log" | tr -d ' ')
+    vm_ssh "cd /tmp; AK_APP_MAX_SECONDS=20 sh $DK_PKG/launch.sh app >/dev/null 2>&1; true"
+    sleep 15
+    pid=$(vm_ssh "cat $DK_RUN/app-server.pid")
+    port=$(session_field port)
+    sleep 30
+    vm_screenshot "$dir/dk-ses-after-limit.png"
+    g "echo pid=$pid port=$port; cat $DK_RUN/app-server.pid /var/local/mesquite/kindle-devkit/session.js; tail -n 3 $DK_RUN/kindle-devkit.log"
+    check "45 s after the opening (AK_APP_MAX_SECONDS=20) the server of the app in front still runs" "kill -0 $pid && grep -q '\"port\": $port' /var/local/mesquite/kindle-devkit/session.js && ! tail -n +$((mark + 1)) $DK_RUN/kindle-devkit.log | grep -q 'session on port $port closed'"
+    hcheck "... and answers ($(ses_answer))" test "$(ses_answer)" = 200
+    # A killed server: the session watcher starts it again.
+    vm_ssh "kill $pid"
+    vm_wait_guest 20 "[ -s $DK_RUN/app-server.pid ] && [ \"\$(cat $DK_RUN/app-server.pid)\" != $pid ] && kill -0 \$(cat $DK_RUN/app-server.pid)" || true
+    sleep 2
+    g "tail -n 3 $DK_RUN/kindle-devkit.log"
+    check "a killed server is started again on port $port, logged" "tail -n +$((mark + 1)) $DK_RUN/kindle-devkit.log | grep -q 'app: the server on port $port ended while the app is in front; started again'"
+    hcheck "... and the page's session answers again (same port and token)" test "$(ses_answer)" = 200
+    vm_screenshot "$dir/dk-ses-after-kill.png"
+    # The finger test of 2026-12-14 itself: the in-app "Neu laden" (power
+    # menu) of a page that looks fine while the server and session.js are
+    # gone. A new page load whose test hook opens the power menu and taps
+    # "Neu laden" (4 + 3 s per step); server, watcher and session.js go
+    # before the last tap.
+    mark=$(vm_ssh "wc -l <$DK_RUN/kindle-devkit.log" | tr -d ' ')
+    dk_open scroll-0,scroll-0,b-power,d-pw-reload
+    port=$(session_field port)
+    sleep 6
+    vm_ssh "for w in \$(pgrep -f 'launch.sh [a]pp-watch'); do kill \$w; done; rm -f /var/local/mesquite/kindle-devkit/session.js; kill \$(cat $DK_RUN/app-server.pid); true"
+    sleep 4
+    vm_screenshot "$dir/dk-ses-inapp-menu.png"
+    sleep 26
+    vm_screenshot "$dir/dk-ses-inapp-reloaded.png"
+    g "tail -n 4 $DK_RUN/kindle-devkit.log"
+    check "the in-app Neu laden without server opened the app again (page kept, a new server)" "tail -n +$((mark + 1)) $DK_RUN/kindle-devkit.log | grep -q 'app: open on port $port (page kept)' && test -e /var/local/mesquite/kindle-devkit/session.js && kill -0 \$(cat $DK_RUN/app-server.pid)"
+    hcheck "... and the session answers" test "$(ses_answer)" = 200
+    # The finger test of 2026-12-14: the page loads again (Reload) while
+    # the app has no server and no session.js. Without the watcher (it
+    # would start the server again): the page asks for the reload (205),
+    # then session.js and the server go.
+    mark=$(vm_ssh "wc -l <$DK_RUN/kindle-devkit.log" | tr -d ' ')
+    vm_ssh "for w in \$(pgrep -f 'launch.sh [a]pp-watch'); do kill \$w; done; S=\$(cat $DK_RUN/app-server.pid); cd /tmp; (sh $DK_PKG/launch.sh app-reload >/dev/null 2>&1 &); i=0; while [ ! -e $DK_RUN/reload ] && [ \$i -lt 50 ]; do usleep 100000; i=\$((i + 1)); done; i=0; while [ -e $DK_RUN/reload ] && [ \$i -lt 2500 ]; do usleep 20000; i=\$((i + 1)); done; rm -f /var/local/mesquite/kindle-devkit/session.js; kill \$S; true"
+    sleep 30
+    vm_screenshot "$dir/dk-ses-lost.png"
+    check "the page has no server and no session.js" "! test -e /var/local/mesquite/kindle-devkit/session.js && tail -n +$((mark + 1)) $DK_RUN/kindle-devkit.log | grep -q 'app: page asked to reload'"
+    # Neu laden (the Reload button below the error card).
+    qmp_tap 536 543
+    sleep 30
+    vm_screenshot "$dir/dk-ses-relaunched.png"
+    check "Neu laden opened the app again through its library entry (page kept, a new server)" "tail -n +$((mark + 1)) $DK_RUN/kindle-devkit.log | grep -q 'app: open on port $port (page kept)' && test -e /var/local/mesquite/kindle-devkit/session.js && kill -0 \$(cat $DK_RUN/app-server.pid)"
+    hcheck "... and the session answers" test "$(ses_answer)" = 200
+    vm_ssh "lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; true"
+    dk_set update_auto check
+    dk_set lang en
+    info "screenshots $VM_ROW/dk-ses-*.png"
+}
+
 sc_dk_updateux() {
     ensure_installed
     local dir=$LOG_DIR/$VM_ROW up i

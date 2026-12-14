@@ -264,17 +264,32 @@ ak_update_due() {
     [ $((_au_now - _au_c)) -ge "$_au_i" ] && [ $((_au_now - _au_t)) -ge 3600 ]
 }
 
+# ak_update_check_failed CODE records a check that did not work (kit
+# 3.2: check_error and check_failed, its time; App updates says so with
+# the reason) and prints CODE. A successful check clears check_error.
+ak_update_check_failed() {
+    ak_upd_set check_error "$1" check_failed "$(date +%s)"
+    echo "$1"
+}
+
 # ak_update_check [force]: reads the update source and records the newest
 # version. Without "force" only when due and with Wi-Fi (a file://
 # source needs none). Prints a result word: available, latest, wifi,
-# fetch, notdue, busy. 0 on a successful check.
+# fetch, source, notdue, busy. 0 on a successful check. A check that was
+# tried and did not work is recorded (ak_update_check_failed): no
+# answer (fetch), no version of the app in the answer (source), and no
+# Wi-Fi for "Check now" (force; the background step without Wi-Fi did
+# not try anything).
 ak_update_check() {
     ak_update_enabled || { echo off; return 1; }
     if [ "${1:-}" != force ]; then
         ak_update_due || { echo notdue; return 1; }
     fi
     if ak_update_busy; then echo busy; return 1; fi
-    if ak_update_needs_wifi && ! ak_wifi_up; then echo wifi; return 1; fi
+    if ak_update_needs_wifi && ! ak_wifi_up; then
+        if [ "${1:-}" = force ]; then ak_update_check_failed wifi; else echo wifi; fi
+        return 1
+    fi
     mkdir -p "$AK_UPDATE_DIR" "$AK_RUN_DIR" 2>/dev/null
     _au_lock=$AK_RUN_DIR/update-check.lock
     if ! mkdir "$_au_lock" 2>/dev/null; then
@@ -302,18 +317,18 @@ ak_update_check() {
     if ! run_limited 150 ak_fetch "$_au_url" "$_au_m" || [ ! -s "$_au_m" ]; then
         rmdir "$_au_lock"
         ak_update_log "check: no answer from $_au_url"
-        echo fetch; return 1
+        ak_update_check_failed fetch; return 1
     fi
     _au_latest=$(ak_repo_versions "$_au_m" "$AK_APP" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
     if ! ak_valid_version "$_au_latest"; then
         rmdir "$_au_lock"
         ak_update_log "check: no version of $AK_APP in $_au_url"
-        echo fetch; return 1
+        ak_update_check_failed source; return 1
     fi
     cp -f "$_au_m" "$AK_UPDATE_DIR/manifest.json" 2>/dev/null
     _au_cur=$(package_version)
     _au_state=$(ak_upd_get state)
-    ak_upd_set checked "$_au_now" latest "$_au_latest"
+    ak_upd_set checked "$_au_now" latest "$_au_latest" check_error ""
     if ak_version_gt "$_au_latest" "$_au_cur"; then
         if [ "$(ak_upd_get version)" != "$_au_latest" ] || [ ! -s "$AK_UPDATE_DIR/changes.txt" ]; then
             # What is new: changes-VERSION.txt next to the manifest (optional).
@@ -817,7 +832,7 @@ ak_update_fields() {
     [ -n "$_au_pa" ] && _au_pf=$(cat "$AK_UPDATE_PENDING" 2>/dev/null)
     _au_url=$(get update_url)
     _au_l=$(lang)
-    printf '"update":{"enabled":true,"state":%s,"version":%s,"from":%s,"error":%s,"checked":%s,"latest":%s,"auto":%s,"interval":%s,"custom_url":%s,"changes":%s,"waiting":%s,"checking":%s,"action":%s,"reason":%s,"pending":%s,"pending_version":%s,"pending_reason":%s}' \
+    printf '"update":{"enabled":true,"state":%s,"version":%s,"from":%s,"error":%s,"checked":%s,"latest":%s,"auto":%s,"interval":%s,"custom_url":%s,"changes":%s,"waiting":%s,"checking":%s,"action":%s,"reason":%s,"pending":%s,"pending_version":%s,"pending_reason":%s,"check_error":%s,"check_failed":%s}' \
         "$(json_str "$_au_s")" "$(json_str "$(ak_upd_get version)")" "$(json_str "$(ak_upd_get from)")" \
         "$(json_str "$(ak_upd_get error)")" "$(json_num "$(ak_upd_get checked)")" "$(json_str "$(ak_upd_get latest)")" \
         "$(json_str "$(get update_auto)")" "$(json_str "$(get update_check)")" "$(json_str "$_au_url")" \
@@ -826,7 +841,8 @@ ak_update_fields() {
         "$(json_str "$(printf '%s\n' "$_au_of" | sed -n 's/^action=//p')")" \
         "$(json_str "$(printf '%s\n' "$_au_of" | ak_reason_of "$_au_l")")" \
         "$(json_str "$_au_pa")" "$(json_str "$(ak_pend_get version)")" \
-        "$(json_str "$(printf '%s\n' "$_au_pf" | ak_reason_of "$_au_l")")"
+        "$(json_str "$(printf '%s\n' "$_au_pf" | ak_reason_of "$_au_l")")" \
+        "$(json_str "$(ak_upd_get check_error)")" "$(json_num "$(ak_upd_get check_failed)")"
 }
 
 # ak_reason_of LANG reads key=value lines (stdin) and prints reason_LANG,

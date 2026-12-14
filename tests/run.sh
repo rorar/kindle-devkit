@@ -1786,10 +1786,21 @@ check "app-reload: a page that does not ask in time: exit 2, the request withdra
 # The app stays in front: the watcher of the new session must keep it.
 AK_WATCH_WAIT=1 $L app-watch "$OLD_PID" "$OLD_PORT" >/dev/null 2>&1
 check "an old watcher leaves a newer session alone" '[ -f "$SESSION" ] && kill -0 "$NEW_PID" 2>/dev/null'
+# Kit 3.2: the server of an app in front never stops; one that ends (a
+# crash, a kill) is started again by the session watcher of app_open.
 kill "$NEW_PID" 2>/dev/null
+n=0; while [ "$(cat "$RUNDIR/app-server.pid" 2>/dev/null)" = "$NEW_PID" ] && [ "$n" -lt 40 ]; do sleep 0.2; n=$((n + 1)); done
+P2=$(cat "$RUNDIR/app-server.pid" 2>/dev/null)
+check "a server that ends while the app is in front starts again: same port and token, logged" '[ -n "$P2" ] && [ "$P2" != "$NEW_PID" ] && kill -0 "$P2" 2>/dev/null && [ -f "$SESSION" ] && grep -q "\"port\": $NEW_PORT, \"token\": \"$NEW_TOKEN\"" "$SESSION" && [ "$(grep -c "tcpsvd -c 4 -E 127.0.0.1 $NEW_PORT " "$STATE/calls")" -ge 2 ] && grep -q "app: the server on port $NEW_PORT ended while the app is in front; started again (pid $P2, restart 1)" "$RUNDIR/kindle-devkit.log"'
+AK_APP_MAX_SECONDS=2 AK_WATCH_WAIT=1 $L app-watch "$P2" "$NEW_PORT" >/dev/null 2>&1 &
+W=$!
+sleep 5
+check "no time limit while the app is in front (AK_APP_MAX_SECONDS=2, after 5 s)" 'kill -0 "$W" 2>/dev/null && [ -f "$SESSION" ] && [ "$(cat "$RUNDIR/app-server.pid")" = "$P2" ] && kill -0 "$P2" 2>/dev/null'
+: >"$STATE/active_app"
+n=0; while kill -0 "$W" 2>/dev/null && [ "$n" -lt 40 ]; do sleep 0.25; n=$((n + 1)); done
+check "only while appmgrd gives no answer the session ends after AK_APP_MAX_SECONDS" '! kill -0 "$W" 2>/dev/null && [ ! -e "$SESSION" ] && ! kill -0 "$P2" 2>/dev/null'
+wait "$W" 2>/dev/null
 echo io.github.rorar.kindledevkit >"$STATE/active_app"
-AK_APP_MAX_SECONDS=2 AK_WATCH_WAIT=1 $L app-watch "$NEW_PID" "$(sed -n 's/.*"port": \([0-9]*\).*/\1/p' "$SESSION")" >/dev/null 2>&1
-check "the session ends after the time limit even in front" '[ ! -e "$SESSION" ]'
 $L app-reload >/dev/null 2>&1; RC=$?
 check "app-reload without an open app: exit 1, nothing asked" '[ "$RC" = 1 ] && [ ! -e "$RUNDIR/reload" ]'
 # The library tile reads the output of "launch.sh app" to the end; the
@@ -2069,8 +2080,18 @@ echo "NOT_CONNECTED" >"$STATE/wifi"
 lib set_setting update_url "https://example.invalid/r/manifest.v2.json"
 check "without Wi-Fi a check from the network waits" '[ "$($L ak-update check force)" = wifi ]'
 check "without Wi-Fi an install from the network waits" '[ "$($L ak-update install)" = wifi ] && [ "$(upd state)" = available ]'
+check "Check now without Wi-Fi is a check that did not work: the reason and its time, the last good check stays" 'c0=$(upd checked) && [ "$($L ak-update check force)" = wifi ] && [ "$(upd check_error)" = wifi ] && [ -n "$(upd check_failed)" ] && [ "$(upd checked)" = "$c0" ] && ( cd "$R"; . "$PKG_DIR/lib.sh"; kit_status_fields ) | grep -q "\"check_error\":\"wifi\",\"check_failed\":[0-9][0-9]*}"'
+check "the background check without Wi-Fi tried nothing and records nothing" 'lib ak_upd_set checked 0 tried 0 check_error "" && [ "$($L ak-update check)" = wifi ] && [ -z "$(upd check_error)" ]'
 lib set_setting update_url ""
 check "a file:// source needs no Wi-Fi" '[ "$($L ak-update check force)" = available ]'
+check "a check that worked clears the failure" '[ -z "$(upd check_error)" ] && ( cd "$R"; . "$PKG_DIR/lib.sh"; kit_status_fields ) | grep -q "\"check_error\":\"\","'
+lib set_setting update_url "file://$R/repo/missing/manifest.v2.json"
+check "a source without an answer: check_error fetch" '[ "$($L ak-update check force)" = fetch ] && [ "$(upd check_error)" = fetch ]'
+mkdir -p "$R/repo/other"; printf '{"id":"r","packages":{"other-app":{"artifacts":[{"version":[9,9,9]}]}}}' >"$R/repo/other/manifest.v2.json"
+lib set_setting update_url "file://$R/repo/other/manifest.v2.json"
+check "a source that does not list the app: check_error source" '[ "$($L ak-update check force)" = source ] && [ "$(upd check_error)" = source ]'
+lib set_setting update_url ""
+$L ak-update check force >/dev/null
 rm -f "$STATE/wifi"
 echo 12 >"$STATE/battlevel"
 check "an automatic install waits for the battery, a tap does not mind it" '[ "$(lib ak_update_guard auto)" = battery ] && lib ak_update_guard manual >/dev/null'
