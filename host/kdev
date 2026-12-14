@@ -338,7 +338,10 @@ app=$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)
 [ -n "$app" ]; chk "app" $? "${app:-none}"
 lipc-probe com.lab126.chromebar >/dev/null 2>&1; chk "chromebar" $? ""
 pidof cvm >/dev/null; chk "cvm" $? ""
-pidof tailscaled >/dev/null && chk "tailscaled" 0 "running" || echo "info tailscaled not running"
+# tailscaled: the daemons only (Tailscale SSH runs "tailscaled be-child"
+# helpers of the same program); more than one daemon is a warning.
+t=""; for p in $(pidof tailscaled); do case " $(tr "\000" " " </proc/$p/cmdline 2>/dev/null)" in *" be-child "*) ;; *) t="$t $p" ;; esac; done
+case "$t" in "") echo "info tailscaled not running" ;; " "*" "*) echo "warn tailscaled more than one daemon:$t" ;; *) chk "tailscaled" 0 "running (pid${t})" ;; esac
 ps=$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null); echo "info prevent_screen_saver=$ps"
 c=$(grep -c "exitcode=139" /var/log/messages 2>/dev/null); echo "info app_crashes_since_log_rotation=${c:-0}"
 # The X server that crashed wrote Xorg.0.log.old; the running one Xorg.0.log.

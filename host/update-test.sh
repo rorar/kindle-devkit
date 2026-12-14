@@ -136,6 +136,15 @@ tile() {
     done
     echo other
 }
+# tsd_pid: the PID of the tailscaled daemon. With Tailscale SSH on, the
+# daemon runs helpers of the same program ("tailscaled be-child
+# ssh-monitor"), which pidof lists too; they are not a second daemon. Two
+# daemons still show as two PIDs.
+tsd_pid() {
+    for _p in $(pidof tailscaled); do
+        case " $(tr '\000' ' ' </proc/$_p/cmdline 2>/dev/null)" in *" be-child "*) ;; *) echo "$_p" ;; esac
+    done | sort -n | tr '\n' ' ' | sed 's/ $//'
+}
 ts_json() { "$TS" --socket="$TS_SOCK" status --json --peers=false 2>/dev/null; }
 ts_backend() { ts_json | sed -n 's/^  "BackendState": *"\([A-Za-z]*\)".*/\1/p'; }
 # ts_login: a short hash of the node and user ids (the login), no ids
@@ -153,7 +162,7 @@ meta() {
     "$KPM" launch kindle-devkit status 2>/dev/null |
         grep -E '^(awake|remember|autostart|dialog_watcher|ui_watchdog|crash_capture|core_pattern)=' | sed 's/^/dk_/'
     if [ -x "$TS" ]; then
-        echo "ts_pid=$(pidof tailscaled)"
+        echo "ts_pid=$(tsd_pid)"
         echo "ts_backend=$(ts_backend)"
         echo "ts_login=$(ts_login)"
         echo "ts_mode=$(cat /tmp/kindle-tailscale/mode 2>/dev/null)"
@@ -274,7 +283,7 @@ while [ ! -e "$OUT.stop" ]; do
             j=$(ts_json)
             bs=$(printf '%s\n' "$j" | sed -n 's/^  "BackendState": *"\([A-Za-z]*\)".*/\1/p')
             on=$(printf '%s\n' "$j" | sed -n 's/^    "Online": *\([a-z]*\).*/\1/p' | head -n 1)
-            line="$line pid=$(pidof tailscaled | tr ' ' ,) backend=${bs:-none} online=${on:-none} mode=${m:-none} tun=$n proxy=$px" ;;
+            line="$line pid=$(tsd_pid | tr ' ' ,) backend=${bs:-none} online=${on:-none} mode=${m:-none} tun=$n proxy=$px" ;;
         kindle-devkit)
             w=0; kill -0 "$(cat "$RUN/watch.pid" 2>/dev/null)" 2>/dev/null && w=1
             d=0; kill -0 "$(cat "$RUN/dialogs.pid" 2>/dev/null)" 2>/dev/null && d=1
