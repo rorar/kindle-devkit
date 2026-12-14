@@ -35,7 +35,7 @@ DK_PKG=/mnt/us/kmc/kpm/packages/kindle-devkit
 DK_WAF=io.github.rorar.kindledevkit
 DK_RUN=/tmp/kindle-devkit
 
-ALL="env kpkg dk_install dk_awake dk_light dk_app dk_launcher dk_rootfs dk_selfupdate dk_uninstall"
+ALL="env kpkg dk_install dk_awake dk_light dk_app dk_launcher dk_rootfs dk_selfupdate dk_updateux dk_uninstall"
 # The instances are the rows of firmware.tsv (shared with setup.sh). Its
 # column "set" names a scenario set; kindle-devkit is plain shell, so the
 # kernel version does not matter here.
@@ -72,6 +72,14 @@ prepare_packages() {
     make_repo "$WORK/repos/dk-n1" t-dk-n1 "$DK_KPKG" "$WORK/kindle-devkit_$DK_N1.kpkg"
     make_repo "$WORK/repos/dk-bad" t-dk-bad "$DK_KPKG" "$WORK/kindle-devkit_$DK_N1.kpkg" "$WORK/kindle-devkit_$DK_BAD.kpkg"
     make_repo "$WORK/repos/dk-dead" t-dk-dead "$DK_KPKG" "$WORK/kindle-devkit_$DK_N1.kpkg" "$WORK/kindle-devkit_$DK_DEAD.kpkg"
+    # Update UX (app kit 3.1): a version whose release says "restart the
+    # Kindle after this update" (the header that tools/build.sh writes from
+    # the CHANGELOG marker).
+    DK_ACT=$(echo "$DK_VER" | awk -F. '{print $1"."$2"."$3+5}')
+    repack "$DK_KPKG" "$WORK/kindle-devkit_$DK_ACT.kpkg" "$DK_ACT" || return 1
+    make_repo "$WORK/repos/dk-act" t-dk-act "$DK_KPKG" "$WORK/kindle-devkit_$DK_ACT.kpkg"
+    printf 'Action: restart-device %s\nReason: The test version loads a new kernel module at the start.\nReason-de: Die Testversion lädt beim Start ein neues Kernelmodul.\n\nChanged\n\n- A test version for the emulator.\n' \
+        "$DK_ACT" >"$WORK/repos/dk-act/changes-$DK_ACT.txt"
     local rev dirty=""
     rev=$(git -C "$REPO" rev-parse --short HEAD)
     [ -n "$(git -C "$REPO" status --porcelain)" ] && dirty=" + uncommitted changes"
@@ -320,6 +328,92 @@ sc_dk_selfupdate() {
     vm_screenshot "$LOG_DIR/$VM_ROW/dk-update-after-failures.png"
     vm_ssh "lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; cd /tmp; sh $DK_PKG/launch.sh awake-off >/dev/null 2>&1; true"
     info "screenshots $VM_ROW/dk-update-*.png"
+}
+
+# Update UX of the app kit (kit 3.1) with an action after the update: a
+# release that says "restart the Kindle". The page (in English) shows the
+# banner at the top with the notice before the install, the dialog "App
+# updates" with icon buttons, the question before the install and the toast
+# "Update started"; after the install the banner asks for the restart and
+# the library tile has the attention badge; the button "Restart" restarts
+# the guest, and after the restart the badge and the banner are gone.
+# Taps in the page only through the kit's test hook (AK_AUTOTEST); Cancel of
+# "Cloud Not Available" in the library by QMP. Screenshots dk-ux-*.png.
+# qmp_tap X Y: a finger tap at screen pixel X,Y (1072 x 1448) through
+# QEMU's absolute pointer (QMP input-send-event), not through the X server.
+qmp_tap() {
+    vm_qmp tap --size 1072 1448 "$1" "$2" >/dev/null 2>&1
+}
+# library_tile_shot FILE: the library, with "Cloud Not Available" (it covers
+# the tiles in the emulator) closed by a tap on Cancel.
+library_tile_shot() {
+    library_shot "$1.dialog.png"
+    qmp_tap 588 786
+    sleep 6
+    vm_screenshot "$1"
+}
+dk_open() { # [AUTOTEST]: open the app (a new page load with AUTOTEST)
+    vm_ssh "cd /tmp; AK_AUTOTEST='${1:-}' sh $DK_PKG/launch.sh app >/dev/null 2>&1; true"
+}
+sc_dk_updateux() {
+    ensure_installed
+    local dir=$LOG_DIR/$VM_ROW up i
+    mkdir -p "$dir"
+    dk_set lang en
+    vm_ssh "cd /tmp; rm -f /mnt/us/kindle-devkit/update/pending; sh $DK_PKG/launch.sh ak-update dismiss >/dev/null 2>&1; sh $DK_PKG/launch.sh ui-watchdog on >/dev/null 2>&1; true"
+    dk_set update_url "file:///mnt/us/test-repos/dk-act/manifest.v2.json"
+    g "cd /tmp; sh $DK_PKG/launch.sh ak-update check force; cat /mnt/us/kindle-devkit/update/changes.head"
+    check "a check offers $DK_ACT and keeps its header (restart-device)" "grep -qx available /tmp/g.out && grep -qx 'Action: restart-device $DK_ACT' /mnt/us/kindle-devkit/update/changes.head && grep -qx version=$DK_ACT /mnt/us/kindle-devkit/update/state"
+    check "what is new is without the header" "! grep -q '^Action:' /mnt/us/kindle-devkit/update/changes.txt"
+    dk_open
+    sleep 14
+    vm_screenshot "$dir/dk-ux-banner-available.png"
+    dk_open b-updates
+    sleep 14
+    vm_screenshot "$dir/dk-ux-dialog.png"
+    dk_open ak-upd-install
+    sleep 12
+    vm_screenshot "$dir/dk-ux-confirm.png"
+    hcheck "nothing installs before the answer to the question" test "$(upd_get kindle-devkit state)" = available
+    # Install: the toast, shot every second while it shows.
+    dk_open ak-upd-install,ak-upd-c-ok
+    sleep 6
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do vm_screenshot "$dir/dk-ux-toast-$i.png"; sleep 1; done
+    upd_wait kindle-devkit 400 || true
+    g "cat /mnt/us/kindle-devkit/update/state /mnt/us/kindle-devkit/update/pending; tail -n 6 /mnt/us/kindle-devkit/update/update.log"
+    check "the page's Install (after the question) installed $DK_ACT" "grep -qx state=updated /mnt/us/kindle-devkit/update/state && grep -q 'start (manual): .* -> $DK_ACT' /mnt/us/kindle-devkit/update/update.log"
+    check "restart-device is pending, with the boot id of this run" "grep -qx action=restart-device /mnt/us/kindle-devkit/update/pending && grep -qx \"boot=\$(cat /proc/sys/kernel/random/boot_id)\" /mnt/us/kindle-devkit/update/pending"
+    hcheck "the library tile shows attention" tile_is kindle-devkit kdev- attention
+    sleep 10
+    vm_screenshot "$dir/dk-ux-banner-pending.png"
+    library_tile_shot "$dir/dk-ux-tile-attention.png"
+    dk_open
+    sleep 12
+    hcheck "opening the app again does not clear restart-device" tile_is kindle-devkit kdev- attention
+    # The button "Restart" of the banner, then "Restart now" of the question.
+    up=$(vm_ssh 'cut -d. -f1 /proc/uptime')
+    dk_open ak-upd-act,ak-upd-r-ok
+    sleep 6
+    vm_screenshot "$dir/dk-ux-restart-question.png"
+    sleep 3
+    vm_screenshot "$dir/dk-ux-restart-toast.png"
+    if vm_wait_reboot 600 "$up"; then
+        say "    ok    the button Restart restarted the Kindle"
+    else
+        say "    FAIL  the button Restart did not restart the Kindle"
+        SC_FAILS=$((SC_FAILS + 1))
+        vm_reboot
+    fi
+    vm_wait_guest 300 "! test -e /mnt/us/kindle-devkit/update/pending" || true
+    g "tail -n 4 /mnt/us/kindle-devkit/update/update.log; ls /mnt/us/kindle-devkit/update"
+    check "after the restart the pending action is done (the boot job)" "! test -e /mnt/us/kindle-devkit/update/pending && grep -q 'restart-device after the update to $DK_ACT is done: the Kindle was restarted' /mnt/us/kindle-devkit/update/update.log"
+    hcheck "the tile has no attention any more" tile_is kindle-devkit kdev- none
+    library_tile_shot "$dir/dk-ux-tile-cleared.png"
+    dk_open
+    sleep 14
+    vm_screenshot "$dir/dk-ux-after-restart.png"
+    vm_ssh "lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1; true"
+    info "screenshots $VM_ROW/dk-ux-*.png"
 }
 
 # dk_set NAME VALUE: a setting of the package in the guest.

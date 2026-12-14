@@ -26,7 +26,20 @@
 #
 # State in AK_UPDATE_DIR (USB storage, survives a restart): "state" with
 # key=value lines, changes.txt (what is new in the offered version),
-# update.log, backup/ (the .kpkg of the version before the last update).
+# changes.head (its header: the actions after the update, kit 3.1),
+# pending (an action after an update that the user still has to do, kit
+# 3.1), update.log, backup/ (the .kpkg of the version before the last
+# update).
+#
+# Actions after an update (kit 3.1): changes-VERSION.txt may start with
+# header lines, written by tools/build.sh from a marker in CHANGELOG.md:
+#   Action: restart-device|restart-app [VERSION]
+#   Reason: one line in English
+#   Reason-de: the same in another language (two letters)
+# and an empty line before the text. An Action line without VERSION is the
+# offered version. The action of an update from A to B is the strongest one
+# (restart-device, then restart-app) of the versions after A up to B; none
+# without a header (older releases) or with an unknown action.
 
 AK_UPDATE_URL=${AK_UPDATE_URL:-}
 AK_SCRIPTLET_PREFIX=${AK_SCRIPTLET_PREFIX:-}
@@ -34,6 +47,9 @@ AK_UPDATE_DIR=${AK_UPDATE_DIR:-$AK_DATA_DIR/update}
 AK_UPDATE_STATE=$AK_UPDATE_DIR/state
 AK_UPDATE_LOG=$AK_UPDATE_DIR/update.log
 AK_UPDATE_PID=$AK_RUN_DIR/update.pid
+AK_UPDATE_PENDING=$AK_UPDATE_DIR/pending
+# The launch action that opens the app (a restart of the app runs it).
+AK_APP_ACTION=${AK_APP_ACTION:-app}
 AK_BADGE_DIR=${AK_BADGE_DIR:-$PKG_DIR/scriptlets/badges}
 AK_KPM=${AK_KPM:-$KT_ROOT/var/local/kmc/bin/kpm}
 AK_KPM_DB=${AK_KPM_DB:-$KT_ROOT/mnt/us/kmc/kpm/kpm.db}
@@ -304,9 +320,9 @@ ak_update_check() {
             _au_c=$AK_RUN_DIR/update-changes.txt
             rm -f "$_au_c"
             if run_limited 60 ak_fetch "${_au_url%/*}/changes-$_au_latest.txt" "$_au_c" && [ -s "$_au_c" ]; then
-                head -c 4096 "$_au_c" | tr -d '\000-\010\013-\037' >"$AK_UPDATE_DIR/changes.txt"
+                head -c 4096 "$_au_c" | tr -d '\000-\010\013-\037' | ak_changes_split "$AK_UPDATE_DIR/changes.head" "$AK_UPDATE_DIR/changes.txt"
             else
-                rm -f "$AK_UPDATE_DIR/changes.txt"
+                rm -f "$AK_UPDATE_DIR/changes.txt" "$AK_UPDATE_DIR/changes.head"
             fi
             rm -f "$_au_c"
         fi
@@ -323,7 +339,7 @@ ak_update_check() {
         return 0
     fi
     case "$_au_state" in
-        available|failed) ak_upd_set state none version "" error "" time "$_au_now"; rm -f "$AK_UPDATE_DIR/changes.txt" ;;
+        available|failed) ak_upd_set state none version "" error "" time "$_au_now"; rm -f "$AK_UPDATE_DIR/changes.txt" "$AK_UPDATE_DIR/changes.head" ;;
     esac
     rmdir "$_au_lock"
     ak_update_badge
@@ -331,11 +347,225 @@ ak_update_check() {
     return 0
 }
 
+# ---------------------------------------------------------------- actions after an update (kit 3.1)
+
+# ak_changes_split HEAD BODY: what is new (stdin) into its header lines
+# (HEAD, maybe empty) and the text (BODY). The header is the lines at the
+# top that start with "Action: " or "Reason: " / "Reason-xx: ", and the
+# empty line after them.
+ak_changes_split() {
+    : >"$1.new"
+    awk -v hf="$1.new" -v bf="$2.new" '
+        st == 0 && /^(Action|Reason|Reason-[a-z][a-z]): / { print > hf; got = 1; next }
+        st == 0 && got && /^[ \t]*$/ { st = 1; next }
+        { st = 1; print > bf }
+        END { if (!st) printf "" > bf }'
+    mv -f "$1.new" "$1"
+    mv -f "$2.new" "$2"
+    [ -s "$1" ] || rm -f "$1"
+}
+
+# ak_update_header prints the header of what is new: changes.head, or the
+# header lines at the top of a changes.txt that a kit before 3.1 kept whole.
+ak_update_header() {
+    if [ -f "$AK_UPDATE_DIR/changes.head" ]; then
+        cat "$AK_UPDATE_DIR/changes.head"
+        return 0
+    fi
+    awk '/^(Action|Reason|Reason-[a-z][a-z]): / { print; next } { exit }' "$AK_UPDATE_DIR/changes.txt" 2>/dev/null
+}
+
+# ak_update_changes prints the text of what is new, without a header.
+ak_update_changes() {
+    if [ -f "$AK_UPDATE_DIR/changes.head" ]; then
+        cat "$AK_UPDATE_DIR/changes.txt" 2>/dev/null
+        return 0
+    fi
+    awk 'st == 0 && /^(Action|Reason|Reason-[a-z][a-z]): / { got = 1; next }
+         st == 0 && got && /^[ \t]*$/ { st = 1; next }
+         { st = 1; print }' "$AK_UPDATE_DIR/changes.txt" 2>/dev/null
+}
+
+# ak_action_rank ACTION: 2 restart-device, 1 restart-app, 0 anything else.
+ak_action_rank() {
+    case "$1" in
+        restart-device) echo 2 ;;
+        restart-app) echo 1 ;;
+        *) echo 0 ;;
+    esac
+}
+
+# ak_update_action FROM TO reads header lines (stdin) and prints the action
+# of an update from FROM to TO as key=value lines: action, version (of the
+# Action line), reason, reason_xx. Nothing for none. The strongest action
+# of the versions after FROM up to TO counts; of two equal ones the first
+# (tools/build.sh writes the newest first). Unknown actions count as none.
+ak_update_action() {
+    awk -v from="$1" -v to="$2" '
+        function vcmp(a, b,   x, y, i) {
+            split(a, x, "."); split(b, y, ".")
+            for (i = 1; i <= 3; i++) {
+                if (x[i] + 0 > y[i] + 0) return 1
+                if (x[i] + 0 < y[i] + 0) return -1
+            }
+            return 0
+        }
+        function rank(a) { return a == "restart-device" ? 2 : (a == "restart-app" ? 1 : 0) }
+        /^Action: / {
+            cur = 0
+            n = split(substr($0, 9), f, " ")
+            v = n > 1 ? f[2] : to
+            if (v !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) next
+            if (vcmp(v, from) > 0 && vcmp(v, to) <= 0 && rank(f[1]) > best) {
+                best = rank(f[1]); act = f[1]; ver = v; rs = ""; cur = 1
+            }
+            next
+        }
+        /^Reason(-[a-z][a-z])?: / {
+            if (!cur) next
+            k = $0; sub(/:.*/, "", k); k = tolower(k); sub(/-/, "_", k)
+            t = $0; sub(/^[^:]*: */, "", t)
+            rs = rs k "=" t "\n"
+        }
+        END { if (best) printf "action=%s\nversion=%s\n%s", act, ver, rs }'
+}
+
+# ak_update_offer prints the action of the offered version (from the
+# installed one), as ak_update_action.
+ak_update_offer() {
+    ak_update_header | ak_update_action "$(package_version)" "$(ak_upd_get version)"
+}
+
+# ak_boot_id prints what tells this run of the Kindle from the next one:
+# the kernel's boot_id, else the boot time of /proc/stat.
+ak_boot_id() {
+    _au_bi=$(cat "$KT_ROOT/proc/sys/kernel/random/boot_id" 2>/dev/null)
+    [ -n "$_au_bi" ] || _au_bi=$(sed -n 's/^btime /btime-/p' "$KT_ROOT/proc/stat" 2>/dev/null)
+    printf '%s\n' "$_au_bi"
+}
+
+# ak_pend_get KEY prints one value of the pending action (file "pending":
+# action, version, boot, time, reason, reason_xx).
+ak_pend_get() {
+    sed -n "s/^$1=//p" "$AK_UPDATE_PENDING" 2>/dev/null | head -n 1
+}
+
+# ak_update_pending prints the action the user still has to do after an
+# update (restart-device, restart-app), or nothing. A restart of the Kindle
+# since the update (another boot id) has done both.
+ak_update_pending() {
+    [ -f "$AK_UPDATE_PENDING" ] || return 0
+    _au_pa=$(ak_pend_get action)
+    case "$_au_pa" in
+        restart-device|restart-app)
+            _au_bi=$(ak_boot_id)
+            if [ -n "$_au_bi" ] && [ "$_au_bi" != "$(ak_pend_get boot)" ]; then
+                ak_update_pending_done "the Kindle was restarted"
+                return 0
+            fi
+            echo "$_au_pa" ;;
+        *) rm -f "$AK_UPDATE_PENDING" ;;
+    esac
+}
+
+# ak_update_pending_done WHY: the pending action is done.
+ak_update_pending_done() {
+    [ -f "$AK_UPDATE_PENDING" ] || return 0
+    ak_update_log "$(ak_pend_get action) after the update to $(ak_pend_get version) is done: $1"
+    rm -f "$AK_UPDATE_PENDING"
+}
+
+# ak_update_settle: once per finished update (state updated, key "acted"),
+# the action of the update becomes pending, with the boot id of now. A
+# weaker action does not replace a stronger one that is still pending.
+# ak_update_badge calls it, so the updater of any kit 3 version (it runs
+# "ak-update badge" of the new package at its end) records it.
+ak_update_settle() {
+    [ "$(ak_upd_get state)" = updated ] || return 0
+    _au_sv=$(ak_upd_get version)
+    [ -n "$_au_sv" ] && [ "$(ak_upd_get acted)" != "$_au_sv" ] || return 0
+    ak_upd_set acted "$_au_sv"
+    _au_sa=$(ak_update_header | ak_update_action "$(ak_upd_get from)" "$_au_sv")
+    _au_act=$(printf '%s\n' "$_au_sa" | sed -n 's/^action=//p')
+    [ -n "$_au_act" ] || return 0
+    [ "$(ak_action_rank "$_au_act")" -ge "$(ak_action_rank "$(ak_update_pending)")" ] || return 0
+    {
+        printf '%s\n' "$_au_sa" | grep -v '^version='
+        echo "version=$_au_sv"
+        echo "boot=$(ak_boot_id)"
+        echo "time=$(date +%s)"
+    } >"$AK_UPDATE_PENDING.new" && mv -f "$AK_UPDATE_PENDING.new" "$AK_UPDATE_PENDING"
+    ak_update_log "after the update to $_au_sv: $_au_act (the tile shows attention until it is done)"
+}
+
+# ak_update_opened: app_open calls it. Opening the app starts it anew, so
+# a pending restart-app is done.
+ak_update_opened() {
+    ak_update_enabled || return 0
+    [ -f "$AK_UPDATE_PENDING" ] || return 0
+    [ "$(ak_update_pending)" = restart-app ] && ak_update_pending_done "the app was opened again"
+    [ -f "$AK_UPDATE_PENDING" ] || ak_update_badge
+}
+
+# ak_update_act does the pending action (the button of the page): a restart
+# of the Kindle (the app's hook app_device_restart, else ak_device_restart)
+# or of the app (closed and opened again, AK_APP_ACTION). Prints a reason
+# and returns 1 if it cannot now (system), 3 if nothing is pending.
+ak_update_act() {
+    case "$(ak_update_pending)" in
+        restart-device)
+            if ak_system_busy; then echo system; return 1; fi
+            ak_update_log "restart of the Kindle, asked in the app"
+            if command -v app_device_restart >/dev/null 2>&1; then
+                app_device_restart >/dev/null 2>&1 || { echo failed; return 1; }
+            else
+                ak_spawn sh "$AK_LAUNCH" ak-update reboot-run
+            fi ;;
+        restart-app)
+            ak_update_log "restart of the app, asked in the app"
+            ak_spawn sh "$AK_LAUNCH" ak-update app-restart-run ;;
+        *) echo none; return 3 ;;
+    esac
+    echo started
+    return 0
+}
+
+# ak_update_reboot_run: the restart of the Kindle (detached): after
+# AK_REBOOT_DELAY seconds (3, so the page gets its answer) the powerd
+# property deviceRestart, as the Kindle's own update job does; powerd runs
+# "reboot" through upstart's shutdown job. If no shutdown has begun after
+# AK_REBOOT_WAIT seconds (30), plain "reboot".
+ak_update_reboot_run() {
+    sleep "${AK_REBOOT_DELAY:-3}"
+    log "update: restarting the Kindle (powerd deviceRestart)"
+    sync
+    sys lipc-set-prop com.lab126.powerd deviceRestart 1 >/dev/null 2>&1
+    _au_n=0
+    while [ "$_au_n" -lt "${AK_REBOOT_WAIT:-30}" ]; do
+        [ -e "$KT_ROOT/tmp/shutdown_in_progress" ] && return 0
+        sleep 1
+        _au_n=$((_au_n + 1))
+    done
+    log "update: no shutdown after deviceRestart; reboot"
+    sys reboot
+}
+
+# ak_update_app_restart_run: the restart of the app (detached): after 2 s
+# (the page gets its answer) the app opens as from the library, without
+# keeping the running page (a new session), so app_open stops the old
+# instance first.
+ak_update_app_restart_run() {
+    sleep "${AK_REBOOT_DELAY:-2}"
+    rm -f "$APP_LAST"
+    sh "$AK_LAUNCH" "$AK_APP_ACTION"
+}
+
 # ---------------------------------------------------------------- badge
 
 # ak_badge STATE sets the library tile of the app (AK_SCRIPTLET_PREFIX +
 # app.sh in documents/) to STATE: none (the tile of the package),
-# available, running, failed or updated (scriptlets/badges/STATE.icon,
+# available, running, failed, updated or attention (kit 3.1: an action
+# after an update is pending) (scriptlets/badges/STATE.icon,
 # one "# Icon:" line made by make-icon.py --status). The library reads the
 # icon again when the file changes and is scanned again.
 ak_badge() {
@@ -358,11 +588,14 @@ ak_badge() {
     rescan_library
 }
 
-# ak_update_badge sets the tile from the state file (running while an
-# updater runs).
+# ak_update_badge sets the tile from the state file: running while an
+# updater runs, then attention while an action after an update is pending
+# (kit 3.1; a package without attention.icon shows failed), then the state.
 ak_update_badge() {
     ak_update_enabled || return 0
+    ak_update_settle
     if ak_update_busy; then ak_badge running; return; fi
+    if [ -n "$(ak_update_pending)" ]; then ak_badge attention || ak_badge failed; return; fi
     case "$(ak_upd_get state)" in
         available) ak_badge available ;;
         failed) ak_badge failed ;;
@@ -459,6 +692,8 @@ ak_update_auto() {
 # call it where they run anyway (app_open, connect, watchers, boot).
 ak_update_tick() {
     ak_update_enabled || return 0
+    # A pending action that is done (the Kindle restarted): the tile.
+    if [ -f "$AK_UPDATE_PENDING" ] && [ -z "$(ak_update_pending)" ]; then ak_update_badge; fi
     ak_update_busy && return 0
     [ "$(get update_auto)" = off ] && return 0
     _au_now=$(date +%s)
@@ -501,7 +736,7 @@ ak_update_after_install() {
         _au_cur=$(package_version)
         case "$_au_s" in
             available|failed)
-                ak_version_gt "$_au_v" "$_au_cur" || { ak_upd_set state none version "" error ""; rm -f "$AK_UPDATE_DIR/changes.txt"; } ;;
+                ak_version_gt "$_au_v" "$_au_cur" || { ak_upd_set state none version "" error ""; rm -f "$AK_UPDATE_DIR/changes.txt" "$AK_UPDATE_DIR/changes.head"; } ;;
             running)
                 ak_upd_set state failed error interrupted time "$(date +%s)"
                 ak_update_log "the update to $_au_v was interrupted; $_au_cur is installed" ;;
@@ -574,14 +809,32 @@ ak_update_fields() {
     ak_update_busy && _au_s=running
     [ -n "$_au_s" ] || _au_s=none
     _au_ch=""
-    case "$_au_s" in available|failed|running|updated) _au_ch=$(cat "$AK_UPDATE_DIR/changes.txt" 2>/dev/null) ;; esac
+    _au_of=""
+    case "$_au_s" in available|failed|running|updated) _au_ch=$(ak_update_changes) ;; esac
+    case "$_au_s" in available|failed|running) _au_of=$(ak_update_offer) ;; esac
+    _au_pa=$(ak_update_pending)
+    _au_pf=""
+    [ -n "$_au_pa" ] && _au_pf=$(cat "$AK_UPDATE_PENDING" 2>/dev/null)
     _au_url=$(get update_url)
-    printf '"update":{"enabled":true,"state":%s,"version":%s,"from":%s,"error":%s,"checked":%s,"latest":%s,"auto":%s,"interval":%s,"custom_url":%s,"changes":%s,"waiting":%s,"checking":%s}' \
+    _au_l=$(lang)
+    printf '"update":{"enabled":true,"state":%s,"version":%s,"from":%s,"error":%s,"checked":%s,"latest":%s,"auto":%s,"interval":%s,"custom_url":%s,"changes":%s,"waiting":%s,"checking":%s,"action":%s,"reason":%s,"pending":%s,"pending_version":%s,"pending_reason":%s}' \
         "$(json_str "$_au_s")" "$(json_str "$(ak_upd_get version)")" "$(json_str "$(ak_upd_get from)")" \
         "$(json_str "$(ak_upd_get error)")" "$(json_num "$(ak_upd_get checked)")" "$(json_str "$(ak_upd_get latest)")" \
         "$(json_str "$(get update_auto)")" "$(json_str "$(get update_check)")" "$(json_str "$_au_url")" \
         "$(json_str "$_au_ch")" "$(json_str "$(ak_upd_get waiting)")" \
-        "$([ -d "$AK_RUN_DIR/update-check.lock" ] && echo true || echo false)"
+        "$([ -d "$AK_RUN_DIR/update-check.lock" ] && echo true || echo false)" \
+        "$(json_str "$(printf '%s\n' "$_au_of" | sed -n 's/^action=//p')")" \
+        "$(json_str "$(printf '%s\n' "$_au_of" | ak_reason_of "$_au_l")")" \
+        "$(json_str "$_au_pa")" "$(json_str "$(ak_pend_get version)")" \
+        "$(json_str "$(printf '%s\n' "$_au_pf" | ak_reason_of "$_au_l")")"
+}
+
+# ak_reason_of LANG reads key=value lines (stdin) and prints reason_LANG,
+# else reason.
+ak_reason_of() {
+    awk -v k="reason_$1=" 'index($0, k) == 1 { l = substr($0, length(k) + 1) }
+        index($0, "reason=") == 1 { e = substr($0, 8) }
+        END { print (l != "" ? l : e) }'
 }
 
 # ---------------------------------------------------------------- uninstall
@@ -611,6 +864,10 @@ ak_update_remove() {
 #   health VER FILE     check of the new package (the updater runs it)
 #   badge               set the tile from the state
 #   dismiss             OK on the note of a finished update
+#   act                 do the pending action (restart the Kindle or app)
+#   pending             print the pending action (empty: none)
+#   reboot-run          restart the Kindle (detached part of act)
+#   app-restart-run     restart the app (detached part of act)
 #   status              the state file
 ak_update_cmd() {
     case "${1:-status}" in
@@ -621,6 +878,10 @@ ak_update_cmd() {
         health) ak_update_health "${2:-}" "${3:-}" ;;
         badge) ak_update_badge ;;
         dismiss) ak_update_dismiss ;;
+        act) ak_update_act ;;
+        pending) ak_update_pending ;;
+        reboot-run) ak_update_reboot_run ;;
+        app-restart-run) ak_update_app_restart_run ;;
         status) cat "$AK_UPDATE_STATE" 2>/dev/null; return 0 ;;
         *) return 2 ;;
     esac

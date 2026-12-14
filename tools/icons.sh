@@ -29,7 +29,7 @@ fi
 mkdir -p "$BADGES"
 
 $MI --symbol "$ICONS/kindle-devkit.svg" --name "Devkit" --scriptlet "$SCR/kdev-app.sh" --square "$APP_PNG"
-for st in available running failed updated; do
+for st in available running failed updated attention; do
     $MI --symbol "$ICONS/kindle-devkit.svg" --name "Devkit" --status "$st" --icon-line "$BADGES/$st.icon"
 done
 # Quick actions: NAME SYMBOL LABEL (the label is short, the library list

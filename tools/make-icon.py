@@ -21,7 +21,9 @@ Makes, from one symbol source (SVG or PNG, black on white or transparent):
   --status    (with --tile, --scriptlet or --icon-line) the app tile with
               an update badge at the bottom right, in the place of the
               quick action badge: available (arrow down), running (three
-              dots), failed (exclamation mark) or updated (check mark);
+              dots), failed (exclamation mark), updated (check mark) or
+              attention (a warning sign: a triangle, not a disc, with an
+              exclamation mark; an action after an update is pending);
               the name moves to the left of the badge. --icon-line FILE
               writes only the "# Icon:" line, for the kit's
               scriptlets/badges/STATE.icon (see "Updates" in appkit.md).
@@ -81,7 +83,14 @@ STATUS_SIGNS = {
                '<circle cx="95" cy="65" r="10" fill="#fff" stroke="none"/>',
     "failed": '<path d="M65 28 V76"/><circle cx="65" cy="100" r="9" fill="#fff" stroke="none"/>',
     "updated": '<path d="M33 68 L56 91 L98 45"/>',
+    "attention": '<path d="M65 44 V80"/><circle cx="65" cy="101" r="8" fill="#fff" stroke="none"/>',
 }
+# The shape behind the sign: a disc, for attention a warning triangle (it
+# fills the same 130 px box, so it sits where the disc sits).
+STATUS_SHAPES = {
+    "attention": '<path d="M65 4 L127 120 L3 120 Z" fill="#000" stroke="#000" stroke-width="6" stroke-linejoin="round"/>',
+}
+STATUS_DISC = '<circle cx="65" cy="65" r="63" fill="#000"/>'
 
 FONT_NAMES = ["DejaVuSerif-Bold.ttf", "LiberationSerif-Bold.ttf"]
 FONT_DIRS = ["/usr/share/fonts/TTF", "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/dejavu",
@@ -226,7 +235,7 @@ def quick_tile(src, name, font_file, badge):
 
 def status_svg(state):
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="130" height="130" viewBox="0 0 130 130">'
-            '<circle cx="65" cy="65" r="63" fill="#000"/>'
+            + STATUS_SHAPES.get(state, STATUS_DISC) +
             '<g fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">'
             + STATUS_SIGNS[state] + '</g></svg>')
 

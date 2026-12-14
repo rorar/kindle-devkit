@@ -785,15 +785,52 @@ var AK = (function () {
         return true;
     }
 
+    // ------------------------------------------------------------ icon buttons and toast (kit 3.1)
+
+    // ibutton(action, label, icon, cls, id) is a dialog button (like
+    // button) with a kit icon (icons/ICON.svg) in front of its label, both
+    // centered. label is HTML (escaped by the caller).
+    function ibutton(action, label, icon, cls, id) {
+        return button(action, '<img class="bicon" src="icons/' + esc(icon) + '.svg" alt=""><span class="blabel">' + label + "</span>",
+                      "ibtn " + (cls || ""), id);
+    }
+
+    // toast(text, icon, ms) shows a short message at the bottom of the
+    // screen for ms (TOAST_MS) and hides it again. It blocks nothing: the
+    // page below takes taps and scrolls as before. A new toast replaces the
+    // one on the screen. Id ak-toast.
+    var TOAST_MS = 4000;
+    function toast(text, icon, ms) {
+        var el = $("ak-toast");
+        if (!el) {
+            el = document.createElement("div");
+            el.id = "ak-toast";
+            el.className = "toast hidden";
+            document.body.appendChild(el);
+        }
+        setHtml(el, (icon ? '<img class="ticon" src="icons/' + esc(icon) + '.svg" alt="">' : "") +
+                '<span class="tlabel">' + esc(text) + "</span>");
+        show(el, true);
+        schedule("ak-toast", toastHide, ms || TOAST_MS);
+    }
+    function toastHide() {
+        var el = $("ak-toast");
+        if (timers["ak-toast"]) { clearTimeout(timers["ak-toast"]); timers["ak-toast"] = null; }
+        if (el) { show(el, false); }
+    }
+
     // ------------------------------------------------------------ updates (kit 3)
 
     // The status of every kit app has "update" (update.sh, ak_update_fields).
-    // updateNote(cell, status, o) draws the note of an offered, running,
-    // failed or finished update into cell (hidden when there is none);
-    // updateDialog(status, o) is the dialog "App updates" (settings, check,
-    // install). o.done(data) runs after each answer of the server (the app
-    // draws its status again). When the package version changes under the
-    // page (an update), the page loads again.
+    // updateNote(cell, status, o) draws the update banner into cell (hidden
+    // when there is nothing to say): state icon, one line, its buttons, for
+    // an offered, running, failed or finished update and (kit 3.1) for an
+    // action after an update that is still to do (restart the Kindle or the
+    // app). The app puts cell at the top of its page. updateDialog(status, o)
+    // is the dialog "App updates" (settings, check, install). o.done(data)
+    // runs after each answer of the server (the app draws its status
+    // again). When the package version changes under the page (an update),
+    // the page loads again.
     var updSeen = { pkg: "" };
     function updWhy(code) {
         switch (code) {
@@ -834,7 +871,7 @@ var AK = (function () {
     function updChangesDialog(u, back) {
         dialog('<div class="dtitle">' + esc(kt("updChangesTitle", u.version)) + "</div>" +
                '<div class="dtext updtext">' + updChanges(u.changes, 400) + "</div>" +
-               button("#back", esc(kt("updClose")), "cancel", "ak-upd-back"),
+               ibutton("#back", esc(kt("updClose")), "close", "cancel", "ak-upd-back"),
                function (a) { if (a === "#back") { back(); } });
     }
     function updApi(path, o, after) {
@@ -843,61 +880,138 @@ var AK = (function () {
             if (o && o.done) { o.done(data, code); }
         });
     }
+    // An action after an update (kit 3.1): restart-device or restart-app.
+    function isAction(a) { return a === "restart-device" || a === "restart-app"; }
+    // updNotice(action, reason) is the black box that says before the
+    // install what the user must do after it (warning sign, one bold line,
+    // the reason of the release below).
+    function updNotice(action, reason) {
+        if (!isAction(action)) { return ""; }
+        return '<div class="unotice"><table class="unrow"><tr><td class="unicon"><img class="unicon" src="icons/attention.svg" alt=""></td>' +
+            '<td><div class="unline">' + esc(kt(action === "restart-device" ? "updActDevice" : "updActApp")) + "</div>" +
+            (reason ? '<div class="unreason">' + esc(reason) + "</div>" : "") + "</td></tr></table></div>";
+    }
+    // updPendText(u) is the instruction of a pending action.
+    function updPendText(u) {
+        return kt(u.pending === "restart-device" ? "updPendDevice" : "updPendApp", u.pending_version);
+    }
+    function updActButton(u, id) {
+        return u.pending === "restart-device" ? ibutton("#act", esc(kt("updBtnDevice")), "restart", "next", id) :
+            ibutton("#act", esc(kt("updBtnApp")), "retry", "next", id);
+    }
+    // banner(icon, line, sub, buttons, notice, attn) is the HTML of the banner.
+    function banner(icon, line, sub, btns, notice, attn) {
+        return '<div class="ubanner' + (attn ? " attn" : "") + '"><table class="ubrow"><tr>' +
+            '<td class="ubicon"><img class="ubicon" src="icons/' + icon + '.svg" alt=""></td>' +
+            '<td class="ubtext"><div class="ubline">' + esc(line) + "</div>" + (sub ? '<div class="ubsub">' + sub + "</div>" : "") + "</td>" +
+            (btns ? '<td class="ubbtns">' + btns + "</td>" : "") + "</tr></table>" + (notice || "") + "</div>";
+    }
     function updateNote(cell, s, o) {
-        var u = s && s.update, html = "", btns = "";
+        var u = s && s.update, html = "";
         cell = $(cell);
         if (s && s.package) {
             if (!updSeen.pkg) { updSeen.pkg = s.package; }
             else if (s.package !== updSeen.pkg && u && u.state !== "running") { updSeen.pkg = s.package; reload(false); return; }
         }
-        if (!u || !u.enabled || u.state === "none" || !u.state) { show(cell, false); setHtml(cell, ""); return; }
-        if (u.state === "available") {
-            html = '<div class="updhead">' + esc(kt("updAvailable", u.version)) + "</div>";
-            if (u.changes) { html += '<div class="updtext">' + updChanges(u.changes, 4) + "</div>"; }
-            if (u.waiting) { html += '<div class="updtext">' + esc(updWhy(u.waiting)) + "</div>"; }
-            btns = u.changes ? buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-changes"),
-                                          button("#install", esc(kt("updInstall")), "next", "ak-upd-install")) :
-                button("#install", esc(kt("updInstall")), "next", "ak-upd-install");
+        if (u && u.enabled && isAction(u.pending)) {
+            html = banner("attention", updPendText(u), u.pending_reason ? esc(u.pending_reason) : "", updActButton(u, "ak-upd-act"), "", true);
+        } else if (!u || !u.enabled || u.state === "none" || !u.state) {
+            show(cell, false); setHtml(cell, ""); return;
+        } else if (u.state === "available") {
+            html = banner("upd-available", kt("updAvailable", u.version), u.waiting ? esc(updWhy(u.waiting)) : "",
+                          ibutton("#install", esc(kt("updBtnInstall")), "download", "next", "ak-upd-install") +
+                          (u.changes ? ibutton("#changes", esc(kt("updChanges")), "notes", "", "ak-upd-changes") : ""),
+                          updNotice(u.action, u.reason), false);
         } else if (u.state === "running") {
-            html = '<div class="updhead">' + esc(kt("updRunning", u.version)) + "</div>" +
-                '<div class="updtext">' + esc(kt("updRunningHint")) + "</div>";
+            html = banner("state-wait", kt("updRunning", u.version), esc(kt("updRunningHint")), "", updNotice(u.action, u.reason), false);
         } else if (u.state === "failed") {
-            html = '<div class="updhead">' + esc(kt("updFailed", u.version)) + "</div>" +
-                '<div class="updtext">' + esc(updWhy(u.error)) + " " +
-                esc(s.package === u.from ? kt("updBack", u.from) : kt("updNoBack")) + "</div>";
-            btns = buttonPair(button("#ok", esc(kt("updOk")), "", "ak-upd-ok"),
-                              button("#install", esc(kt("updRetry")), "next", "ak-upd-retry"));
+            html = banner("upd-failed", kt("updFailed", u.version),
+                          esc(updWhy(u.error)) + " " + esc(s.package === u.from ? kt("updBack", u.from) : kt("updNoBack")),
+                          ibutton("#install", esc(kt("updBtnRetry")), "retry", "next", "ak-upd-retry") +
+                          ibutton("#ok", esc(kt("updOk")), "check", "", "ak-upd-ok"), "", false);
         } else if (u.state === "updated") {
-            html = '<div class="updhead">' + esc(kt("updDone", u.version)) + "</div>";
-            if (u.changes) { html += '<div class="updtext">' + updChanges(u.changes, 4) + "</div>"; }
-            btns = u.changes ? buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-changes"),
-                                          button("#ok", esc(kt("updOk")), "ok", "ak-upd-ok")) :
-                button("#ok", esc(kt("updOk")), "ok", "ak-upd-ok");
+            html = banner("state-ok", kt("updDone", u.version), "",
+                          ibutton("#ok", esc(kt("updOk")), "check", "", "ak-upd-ok") +
+                          (u.changes ? ibutton("#changes", esc(kt("updChanges")), "notes", "", "ak-upd-changes") : ""), "", false);
+        } else {
+            show(cell, false); setHtml(cell, ""); return;
         }
         show(cell, true);
-        if (setHtml(cell, '<div class="note upd">' + html + btns + "</div>")) {
+        if (setHtml(cell, html)) {
             var b = cell.getElementsByTagName("button"), i;
             for (i = 0; i < b.length; i++) {
                 bindPress(b[i], (function (btn) {
                     return function () {
                         var a = btn.getAttribute("data-a");
                         if (a === "#changes") { updChangesDialog(u, closeDialog); }
-                        else if (a === "#install") { updInstall(o); }
+                        else if (a === "#install") { updInstall(o, null, u); }
                         else if (a === "#ok") { updApi("update-dismiss", o); }
+                        else if (a === "#act") { updAct(o, null, u); }
                     };
                 }(b[i])));
             }
         }
     }
-    // updInstall(o) starts the update; a refusal shows why.
-    function updInstall(o, back) {
-        updApi("update-install", o, function (data, code) {
-            if (code === 202) { if (back) { closeDialog(); } return; }
-            dialog('<div class="dtitle">' + esc(kt("updNotNow")) + "</div>" +
-                   '<div class="dtext">' + esc(updWhy(data && data.error)) + "</div>" +
-                   button("#back", esc(kt("updOk")), "ok", "ak-upd-why-ok"),
-                   function (a) { if (a !== "#back") { return; } if (back) { back(); } else { closeDialog(); } });
-        });
+    // updInstall(o, back, u) starts the update; a refusal shows why. With an
+    // action after the update (u.action), a dialog says it first and asks.
+    // A tap shows the toast "Starting the update …" at once, and "Update
+    // started" when the server has started it. back() draws the dialog the
+    // tap came from again (Cancel, OK on a refusal); without back the
+    // dialogs close.
+    function updInstall(o, back, u) {
+        function again() { if (back) { back(); } else { closeDialog(); } }
+        function go() {
+            toast(kt("updStarting"), "download", 60000);
+            updApi("update-install", o, function (data, code) {
+                if (code === 202) {
+                    toast(kt("updStarted"), "download");
+                    if (back || dialogOpen()) { closeDialog(); }
+                    return;
+                }
+                toastHide();
+                dialog('<div class="dtitle">' + esc(kt("updNotNow")) + "</div>" +
+                       '<div class="dtext">' + esc(updWhy(data && data.error)) + "</div>" +
+                       ibutton("#back", esc(kt("updOk")), "check", "ok", "ak-upd-why-ok"),
+                       function (a) { if (a === "#back") { again(); } });
+            });
+        }
+        if (!u || !isAction(u.action)) { go(); return; }
+        dialog('<div class="dtitle">' + esc(kt("updConfirmTitle", u.version)) + "</div>" +
+               updNotice(u.action, u.reason) +
+               buttonPair(ibutton("#cancel", esc(kt("cancel")), "close", "cancel", "ak-upd-c-cancel"),
+                          ibutton("#go", esc(kt("updBtnInstall")), "download", "next", "ak-upd-c-ok")),
+               function (a) {
+                   if (a === "#cancel") { again(); }
+                   else if (a === "#go") { closeDialog(); go(); }
+               });
+    }
+    // updAct(o, back, u) does the pending action after an update: a restart
+    // of the Kindle (after a question) or of the app.
+    function updAct(o, back, u) {
+        var dev = u && u.pending === "restart-device";
+        function again() { if (back) { back(); } else { closeDialog(); } }
+        function go() {
+            updApi("update-act", o, function (data, code) {
+                if (code === 202) {
+                    toast(kt(dev ? "updRebooting" : "updAppRestarting"), dev ? "restart" : "retry", 60000);
+                    if (dialogOpen()) { closeDialog(); }
+                    return;
+                }
+                dialog('<div class="dtitle">' + esc(kt("updNotNow")) + "</div>" +
+                       '<div class="dtext">' + esc(updWhy(data && data.error)) + "</div>" +
+                       ibutton("#back", esc(kt("updOk")), "check", "ok", "ak-upd-why-ok"),
+                       function (a) { if (a === "#back") { again(); } });
+            });
+        }
+        if (!dev) { go(); return; }
+        dialog('<div class="dtitle">' + esc(kt("updRebootTitle")) + "</div>" +
+               '<div class="dtext">' + esc(kt("updRebootHint")) + "</div>" +
+               buttonPair(ibutton("#cancel", esc(kt("cancel")), "close", "cancel", "ak-upd-r-cancel"),
+                          ibutton("#go", esc(kt("updRebootOk")), "restart", "next", "ak-upd-r-ok")),
+               function (a) {
+                   if (a === "#cancel") { again(); }
+                   else if (a === "#go") { go(); }
+               });
     }
     function updRow(name, value, options, active) {
         var html = '<div class="updrow' + (active ? "" : " inactive") + '">', i;
@@ -914,27 +1028,36 @@ var AK = (function () {
         function draw() {
             var html = '<div class="dtitle">' + esc(kt("updTitle")) + "</div>", st;
             html += '<div class="dline">' + esc(kt("updInstalled", s.package)) + "</div>";
+            if (isAction(u.pending)) {
+                html += '<div class="dline"><b>' + esc(updPendText(u)) + "</b></div>" +
+                    (u.pending_reason ? '<div class="dhint">' + esc(u.pending_reason) + "</div>" : "") +
+                    updActButton(u, "ak-upd-d-act");
+            }
             if (checking || u.checking) { st = kt("updChecking"); }
             else if (u.state === "available") { st = kt("updAvailable", u.version); }
             else if (u.state === "running") { st = kt("updRunning", u.version); }
+            else if (u.state === "failed") { st = kt("updFailed", u.version); }
             else if (u.checked) { st = kt("updLatest"); }
             else { st = ""; }
             if (st) { html += '<div class="dline"><b>' + esc(st) + "</b></div>"; }
             html += '<div class="dhint">' + esc(kt("updLast", updDate(u.checked))) + "</div>";
             if (u.custom_url) { html += '<div class="dhint fpath">' + esc(kt("updSource", u.custom_url)) + "</div>"; }
+            if (u.state === "available" || u.state === "running") { html += updNotice(u.action, u.reason); }
+            if (u.state === "available") {
+                html += u.changes ? buttonPair(ibutton("#changes", esc(kt("updChanges")), "notes", "", "ak-upd-d-changes"),
+                                               ibutton("#install", esc(kt("updInstall")), "download", "next", "ak-upd-d-install")) :
+                    ibutton("#install", esc(kt("updInstall")), "download", "next", "ak-upd-d-install");
+            } else if (u.state === "failed") {
+                html += ibutton("#install", esc(kt("updRetry")), "retry", "next", "ak-upd-d-retry");
+            }
             html += '<div class="dline"><b>' + esc(kt("updAuto")) + "</b></div>" +
                 updRow("auto", u.auto, [["off", kt("updAutoOff")], ["check", kt("updAutoCheck")], ["install", kt("updAutoInstall")]], true) +
                 '<div class="dhint">' + esc(kt("updAutoHint")) + "</div>";
             html += '<div class="dline"><b>' + esc(kt("updEvery")) + "</b></div>" +
                 updRow("interval", u.interval, [["daily", kt("updDaily")], ["weekly", kt("updWeekly")], ["monthly", kt("updMonthly")]],
                        u.auto !== "off" && u.interval !== "off");
-            if (u.state === "available") {
-                html += u.changes ? buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-d-changes"),
-                                               button("#install", esc(kt("updInstall")), "next", "ak-upd-d-install")) :
-                    button("#install", esc(kt("updInstall")), "next", "ak-upd-d-install");
-            }
-            html += buttonPair(button("#close", esc(kt("updClose")), "cancel", "ak-upd-close"),
-                               button("#check", esc(kt("updCheckNow")), checking ? "inactive" : "", "ak-upd-check"));
+            html += buttonPair(ibutton("#close", esc(kt("updClose")), "close", "cancel", "ak-upd-close"),
+                               ibutton("#check", esc(kt("updCheckNow")), "search", checking ? "inactive" : "", "ak-upd-check"));
             dialog(html, act);
         }
         function took(data) {
@@ -955,7 +1078,8 @@ var AK = (function () {
             if (btn && hasClass(btn, "inactive")) { return; }
             if (a === "#close") { closeDialog(); return; }
             if (a === "#changes") { updChangesDialog(u, draw); return; }
-            if (a === "#install") { updInstall(o, draw); return; }
+            if (a === "#install") { updInstall(o, draw, u); return; }
+            if (a === "#act") { updAct(o, draw, u); return; }
             if (a === "#check") {
                 checking = true; tries = 0; draw();
                 api("update-check", function (data) { took(data); schedule("ak-upd", wait, 2000); });
@@ -1185,7 +1309,8 @@ var AK = (function () {
         languages: languages, systemLangCode: systemLangCode,
         api: api, reload: function () { return reload(false); }, readSession: readSession,
         hex: hex, chrome: chrome, segmented: segmented, iconImg: iconImg, setIcon: setIcon,
-        dialog: dialog, closeDialog: closeDialog, dialogOpen: dialogOpen, button: button,
+        dialog: dialog, closeDialog: closeDialog, dialogOpen: dialogOpen, button: button, ibutton: ibutton,
+        toast: toast, toastHide: toastHide,
         buttonPair: buttonPair, langDialog: langDialog, langButton: langButton,
         quickDialog: quickDialog, folderPicker: folderPicker, folderNameError: folderNameError, NAME_MAX: NAME_MAX,
         openUrl: openUrl, linkButtons: linkButtons, linkText: linkText, linkAction: linkAction,

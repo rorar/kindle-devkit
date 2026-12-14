@@ -1,6 +1,31 @@
 # Changelog
 
+## [0.8.0] - 2026-12-14
+
+<!-- update-action: none -->
+
+Updates that say what to do afterwards, and are easier to see (app kit 3.1).
+
+### Added
+
+- **Actions after an update.** A release can say that the user must restart the Kindle or the app after it: a marker in its section of `CHANGELOG.md` (`<!-- update-action: restart-device -->`, `restart-app` or `none`, with optional `<!-- update-reason: … -->` and `<!-- update-reason-de: … -->`), which `tools/build.sh` turns into a header of `changes-VERSION.txt` (`Action: restart-device 0.9.0`, `Reason: …`). Old releases without the header mean none. Before the install the app shows a black notice ("After this update, restart the Kindle.", with the reason) and asks before it installs; after the install the banner at the top of the page says **Restart the Kindle to finish the update to X.** with a **Restart** button (the app's own **Power > Restart**), and the library tile shows a warning sign. Both go away by themselves after the restart (the kit compares the kernel's boot id), or, for `restart-app`, when the app is opened again. A user who skips versions gets the strongest action of all of them. Documented for maintainers in `docs/appkit.md` ("Actions after an update", English and German).
+- **Update banner at the top of the page**: an offered, running, failed or finished update, or an action still to do, shows as one line with a state icon and its buttons at the very top of the app, not only in **App updates**.
+- **"Update started"**: a tap on **Install** shows a short message at the bottom at once ("Starting the update …", then "Update started"); it blocks nothing and goes away by itself.
+
+### Changed
+
+- **The buttons of App updates have icons and centred text**: **What is new** (a list), **Check now** (a magnifier), **Install now** (an arrow into a tray), **Try again** (a circular arrow), **OK**, **Close**, **Restart**.
+- App kit 3.1 (see the table in `docs/appkit.md`): `AK.updateNote` draws the banner, new `AK.toast`, `AK.ibutton`, server action `update-act`, hook `app_device_restart`, tile badge `attention` (`make-icon.py --status attention`), 16 texts, 10 icons. Nothing was removed or renamed.
+
+### Fixed (repository)
+
+- `.gitignore` lists `kdev-evidence-*.txt`: `kdev ui-restart` writes such a file with traces of the device into the current folder; it must never be committed.
+
 ## [0.7.1] - 2026-12-14
+
+<!-- update-action: restart-device -->
+<!-- update-reason: Taps of 0.7.0 may have damaged the running X server; a restart clears it. -->
+<!-- update-reason-de: Tipps von 0.7.0 können den laufenden X-Server beschädigt haben; ein Neustart behebt das. -->
 
 ### Fixed
 

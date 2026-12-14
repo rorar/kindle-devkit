@@ -234,8 +234,9 @@
         renderLight(s);
         renderMore(s);
 
-        // Updates (app kit 3): the note of an offered or finished update,
-        // and the row that opens the dialog "App updates".
+        // Updates (app kit 3.1): the banner at the top (offered, running,
+        // failed or finished update, an action still to do after an
+        // update), and the row that opens the dialog "App updates".
         AK.updateNote("upd", s, { done: updDone });
         AK.setText("l-updates", AK.kt("updTitle"));
         AK.setText("s-updates", updLine(s.update));
@@ -269,6 +270,9 @@
     // updLine(u) is the short line of the row "App updates".
     function updLine(u) {
         if (!u || !u.enabled) { return ""; }
+        if (u.pending === "restart-device" || u.pending === "restart-app") {
+            return AK.kt(u.pending === "restart-device" ? "updPendDevice" : "updPendApp", u.pending_version);
+        }
         if (u.state === "available") { return AK.kt("updAvailable", u.version); }
         if (u.state === "running") { return AK.kt("updRunning", u.version); }
         if (u.auto === "off") { return t("updatesOff"); }

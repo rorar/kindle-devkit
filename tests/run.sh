@@ -1486,7 +1486,7 @@ body() { req "$@" | tail -n 1; }
 T="t=$AK_TOKEN"
 check "status with token answers 200" '[ "$(code "/api/status?$T")" = 200 ]'
 body "/api/status?$T" >"$R/status.json"
-check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"0.7.1\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
+check "status is JSON with the fields of the app" 'grep -q "^{\"ok\":true,\"package\":\"$(lib package_version)\",\"lang\":\"en\"" "$R/status.json" && grep -q "\"awake\":false" "$R/status.json" && grep -q "\"battery\":65,\"charging\":false" "$R/status.json"'
 if command -v python3 >/dev/null 2>&1; then
     check "status parses as JSON" 'python3 -I -c "import json,sys; json.load(open(sys.argv[1]))" "$R/status.json"'
 else
@@ -2158,6 +2158,77 @@ wait_updater
 check "update_auto=install checks and installs a newer version by itself" '[ "$(lib package_version)" = "$AUTO" ] && [ "$(upd state)" = updated ]'
 check "the tick does nothing while nothing is due" 'lib ak_upd_set checked "$(date +%s)" && : >"$STATE/calls" && $L ak-update tick && sleep 1 && ! grep -q "^kpm" "$STATE/calls"'
 
+# actions after an update (kit 3.1): the header of changes-VERSION.txt,
+# the notice of the page, the pending action, the attention tile, cleared
+# by a restart (another boot id) or by opening the app again.
+mkdir -p "$R/proc/sys/kernel/random"
+echo boot-one >"$R/proc/sys/kernel/random/boot_id"
+for c in reboot sync; do printf '#!/bin/sh\necho "%s $*" >>"$STATE/calls"\n' "$c" >"$R/stubs/$c"; done
+chmod 755 "$R/stubs/reboot" "$R/stubs/sync"
+HDR='Action: restart-device 0.9.0
+Reason: The kernel module changed.
+Reason-de: Das Kernelmodul ist neu.
+Action: restart-app 0.8.0
+Reason: New helper.'
+act() { printf '%s\n' "$HDR" | lib ak_update_action "$1" "$2" | tr '\n' '|'; }
+check "flag parsing: the strongest action of the skipped versions, with its reasons" '[ "$(act 0.7.1 0.9.0)" = "action=restart-device|version=0.9.0|reason=The kernel module changed.|reason_de=Das Kernelmodul ist neu.|" ]'
+check "flag parsing: only versions after the installed one up to the offered one count" '[ "$(act 0.7.1 0.8.5)" = "action=restart-app|version=0.8.0|reason=New helper.|" ] && [ "$(act 0.8.0 0.8.9)" = "" ] && [ "$(act 0.8.9 0.9.0)" = "action=restart-device|version=0.9.0|reason=The kernel module changed.|reason_de=Das Kernelmodul ist neu.|" ]'
+check "flag parsing: no header, an unknown action or a bad version is none" '[ "$(printf "" | lib ak_update_action 0.1.0 9.0.0)" = "" ] && [ "$(printf "Action: wipe-all 0.9.0\nReason: x\n" | lib ak_update_action 0.1.0 0.9.0)" = "" ] && [ "$(printf "Action: restart-app 0.x.0\n" | lib ak_update_action 0.1.0 0.9.0)" = "" ]'
+check "flag parsing: an Action line without a version is the offered version" '[ "$(printf "Action: restart-app\n" | lib ak_update_action 0.1.0 0.2.0 | tr "\n" "|")" = "action=restart-app|version=0.2.0|" ]'
+printf '%s\n\nAdded\n\n- One.\n' "$HDR" | lib ak_changes_split "$R/h1" "$R/b1"
+printf 'Added\n\n- One.\n' | lib ak_changes_split "$R/h2" "$R/b2"
+check "the header is split from what is new; without one the text stays as it is" '[ "$(cat "$R/h1")" = "$HDR" ] && [ "$(cat "$R/b1")" = "$(printf "Added\n\n- One.")" ] && [ ! -e "$R/h2" ] && [ "$(cat "$R/b2")" = "$(printf "Added\n\n- One.")" ]'
+DEV=$(echo "$AUTO" | awk -F. '{print $1"."$2"."$3+1}')
+APPV=$(echo "$AUTO" | awk -F. '{print $1"."$2"."$3+2}')
+mkpkg "$DEV" "$R/repo/kindle-devkit_$DEV.kpkg"
+mkpkg "$APPV" "$R/repo/kindle-devkit_$APPV.kpkg"
+mkrepo "$CUR" "$AUTO" "$DEV"
+printf 'Action: restart-device %s\nReason: The kernel module changed.\nReason-de: Das Kernelmodul ist neu.\n\nChanged\n\n- Kernel module.\n' "$DEV" >"$R/repo/changes-$DEV.txt"
+lib ak_update_dismiss
+$L ak-update check force >/dev/null
+check "an offered version with restart-device: the page gets the action and the reason, what is new without the header" '( cd "$R"; . "$PKG_DIR/lib.sh"; ak_update_fields ) >"$R/f.json"; grep -q "\"action\":\"restart-device\",\"reason\":\"The kernel module changed.\",\"pending\":\"\"" "$R/f.json" && grep -q "\"changes\":\"Changed\\\\n\\\\n- Kernel module.\"" "$R/f.json"'
+check "the reason in the language of the app" 'lib set_setting lang de && ( cd "$R"; . "$PKG_DIR/lib.sh"; ak_update_fields ) | grep -q "\"reason\":\"Das Kernelmodul ist neu.\"" && lib set_setting lang en'
+echo "$R/repo/kindle-devkit_$DEV.kpkg" >"$STATE/kpm_next"
+$L ak-update install manual >/dev/null
+wait_updater
+check "after the update restart-device is pending, with the boot id of now" '[ "$(upd state)" = updated ] && [ "$(lib ak_update_pending)" = restart-device ] && grep -qx "boot=boot-one" "$UD/pending" && grep -qx "version=$DEV" "$UD/pending" && grep -q "after the update to $DEV: restart-device" "$UD/update.log"'
+check "the tile shows attention (warning sign)" 'icon_is "$PKG_DIR/scriptlets/badges/attention.icon"'
+check "the page gets the pending action" '( cd "$R"; . "$PKG_DIR/lib.sh"; ak_update_fields ) | grep -q "\"pending\":\"restart-device\",\"pending_version\":\"$DEV\",\"pending_reason\":\"The kernel module changed.\""'
+lib ak_update_seen; $L ak-update dismiss; lib ak_update_opened
+check "opening the app and OK on the note keep the attention while the Kindle was not restarted" 'icon_is "$PKG_DIR/scriptlets/badges/attention.icon" && [ "$(lib ak_update_pending)" = restart-device ] && [ "$(upd state)" = none ]'
+check "a later check runs the settle step only once (acted)" '[ "$(upd acted)" = "$DEV" ] && [ "$(grep -c "after the update to $DEV: restart-device" "$UD/update.log")" = 1 ]'
+# the button of the banner: kindle-devkit's own power reboot (app_device_restart)
+ureq() { printf 'GET %s HTTP/1.1\r\nHost: 127.0.0.1:45000\r\n\r\n' "$1" | sh "$PKG_DIR/appkit/server.sh"; }
+export AK_TOKEN=0123456789abcdef AK_PORT=45000 AK_API="$PKG_DIR/app/api.sh" KDEV_POWER_DELAY=0
+: >"$STATE/calls"
+check "update-act restarts the Kindle (202), through the app's power reboot" 'ureq "/api/update-act?t=$AK_TOKEN" | head -n 1 | grep -q " 202 " && _n=0; while ! grep -q "deviceRestart" "$STATE/calls" && [ $_n -lt 40 ]; do sleep 0.25; _n=$((_n + 1)); done; grep -q "^lipc-set-prop com.lab126.powerd deviceRestart" "$STATE/calls"'
+_n=0; while [ -s "$RUNDIR/power.pid" ] && kill -0 "$(cat "$RUNDIR/power.pid")" 2>/dev/null && [ $_n -lt 120 ]; do sleep 0.5; _n=$((_n + 1)); done
+unset AK_TOKEN AK_PORT AK_API KDEV_POWER_DELAY
+check "the kit's own restart: deviceRestart, then reboot when no shutdown begins" ': >"$STATE/calls"; AK_REBOOT_DELAY=0 AK_REBOOT_WAIT=1 lib ak_update_reboot_run; grep -q "^lipc-set-prop com.lab126.powerd deviceRestart 1" "$STATE/calls" && grep -q "^reboot" "$STATE/calls"'
+check "the kit's own restart does not call reboot when powerd begins the shutdown" ': >"$STATE/calls"; : >"$STATE/restart_works"; AK_REBOOT_DELAY=0 AK_REBOOT_WAIT=3 lib ak_update_reboot_run; rm -f "$STATE/restart_works" "$R/tmp/shutdown_in_progress"; grep -q "deviceRestart" "$STATE/calls" && ! grep -q "^reboot" "$STATE/calls"'
+echo boot-two >"$R/proc/sys/kernel/random/boot_id"
+lib set_setting update_auto off
+$L ak-update tick
+check "after a restart (another boot id) the tick clears the action and the tile (also with update_auto=off)" '[ ! -e "$UD/pending" ] && icon_is "$PKG_DIR/scriptlets/kdev-app.sh" && grep -q "restart-device after the update to $DEV is done: the Kindle was restarted" "$UD/update.log"'
+lib set_setting update_auto install
+# restart-app: done when the app is opened again
+mkrepo "$CUR" "$AUTO" "$DEV" "$APPV"
+printf 'Action: restart-app %s\nReason: The page changed.\nAction: restart-device %s\n\n- New page.\n' "$APPV" "$DEV" >"$R/repo/changes-$APPV.txt"
+$L ak-update check force >/dev/null
+check "restart-device of an installed version does not count for the next update" '( cd "$R"; . "$PKG_DIR/lib.sh"; ak_update_fields ) | grep -q "\"action\":\"restart-app\""'
+echo "$R/repo/kindle-devkit_$APPV.kpkg" >"$STATE/kpm_next"
+$L ak-update install manual >/dev/null
+wait_updater
+check "restart-app is pending after its update, the tile shows attention" '[ "$(lib ak_update_pending)" = restart-app ] && icon_is "$PKG_DIR/scriptlets/badges/attention.icon"'
+lib ak_update_opened
+check "opening the app again clears restart-app and the attention" '[ -z "$(lib ak_update_pending)" ] && ! icon_is "$PKG_DIR/scriptlets/badges/attention.icon" && grep -q "restart-app after the update to $APPV is done: the app was opened again" "$UD/update.log"'
+check "update-act without a pending action: none" '[ "$($L ak-update act)" = none ]'
+printf 'action=restart-app\nversion=%s\nboot=boot-two\n' "$APPV" >"$UD/pending"
+check "a restart of the Kindle also does a pending restart of the app" 'echo boot-three >"$R/proc/sys/kernel/random/boot_id" && [ -z "$(lib ak_update_pending)" ] && [ ! -e "$UD/pending" ]'
+rm -rf "$R/proc/sys"
+printf 'cpu 1 2 3\nbtime 1797000000\n' >"$R/proc/stat"
+check "without boot_id the boot time of /proc/stat tells the restarts apart" '[ "$(lib ak_boot_id)" = btime-1797000000 ]'
+
 # the uninstall guard
 sleep 30 & echo $! >"$RUNDIR/update.pid"
 sh "$PKG_DIR/uninstall.sh" >/dev/null 2>&1
@@ -2167,7 +2238,6 @@ cleanup_watchers
 
 # the server actions of the page
 export AK_TOKEN=0123456789abcdef AK_PORT=45000 AK_API="$PKG_DIR/app/api.sh"
-ureq() { printf 'GET %s HTTP/1.1\r\nHost: 127.0.0.1:45000\r\n\r\n' "$1" | sh "$PKG_DIR/appkit/server.sh"; }
 check "update-status answers the update fields" 'ureq "/api/update-status?t=$AK_TOKEN" | tail -n 1 | grep -q "^{\"ok\":true,\"update\":{\"enabled\":true,\"state\":\"updated\""'
 check "update-set changes update_auto and refuses other names" 'ureq "/api/update-set?t=$AK_TOKEN&k=update_auto&v=check" | head -n 1 | grep -q " 200 " && [ "$(lib get update_auto)" = check ] && ureq "/api/update-set?t=$AK_TOKEN&k=lang&v=de" | head -n 1 | grep -q " 400 "'
 check "update-install without an offered version answers 409 none" 'ureq "/api/update-install?t=$AK_TOKEN" | tail -n 1 | grep -q "\"error\":\"none\""'
@@ -2247,6 +2317,19 @@ if command -v python3 >/dev/null 2>&1 && tar --version 2>/dev/null | grep -q GNU
     check "the package version is the one of manifest.json" 'v=$(python3 -I -c "import json,sys; print(\".\".join(map(str, json.load(open(sys.argv[1]))[\"version\"])))" "$REPO/package/manifest.json"); [ "${KP##*/}" = "kindle-devkit_$v.kpkg" ]'
     check "the release files: manifest, package, what is new and SHA256SUMS that match" 'v=${KP##*/kindle-devkit_}; v=${v%.kpkg}; [ -s "$B/1/repo/changes-$v.txt" ] && (cd "$B/1/repo" && sha256sum -c SHA256SUMS >/dev/null 2>&1) && [ "$(wc -l <"$B/1/repo/SHA256SUMS")" = 3 ] && ! grep -q "\*\*\|\`" "$B/1/repo/changes-$v.txt"'
     check "the kit reads the version of the release manifest" '( . "$PKG_DIR/lib.sh" 2>/dev/null; ak_repo_versions "$B/1/repo/manifest.v2.json" kindle-devkit ) | grep -qx "$(python3 -I -c "import json,sys; print(\".\".join(map(str, json.load(open(sys.argv[1]))[\"version\"])))" "$REPO/package/manifest.json")"'
+    # Actions after an update (kit 3.1): the CHANGELOG marker becomes the
+    # header of changes-VERSION.txt, which the kit reads.
+    BV=$(python3 -I -c "import json,sys; print(\".\".join(map(str, json.load(open(sys.argv[1]))[\"version\"])))" "$REPO/package/manifest.json")
+    printf '# Changelog\n\n## [Unreleased]\n\n<!-- update-action: restart-app -->\n\n## [%s] - x\n\n<!-- update-action: restart-device -->\n<!-- update-reason: The kernel module changed. -->\n<!-- update-reason-de: Das Kernelmodul ist neu. -->\n\n### Changed\n\n- **New** `module`.\n\n## [0.0.2] - y\n\n<!-- update-action: restart-app -->\n\n- x\n\n## [0.0.1] - z\n\n<!-- update-action: none -->\n' "$BV" >"$B/cl-act.md"
+    CHANGELOG=$B/cl-act.md DIST=$B/act sh "$REPO/tools/build.sh" >/dev/null 2>&1
+    check "build: the marker gives the header (newest first, none and Unreleased left out), the text has no comments" '[ "$(cat "$B/act/repo/changes-$BV.txt")" = "$(printf "Action: restart-device %s\nReason: The kernel module changed.\nReason-de: Das Kernelmodul ist neu.\nAction: restart-app 0.0.2\n\nChanged\n\n- New module." "$BV")" ]'
+    check "build: the kit takes restart-device from that header, without it none" '( . "$PKG_DIR/lib.sh" 2>/dev/null; ak_changes_split "$B/act/h" "$B/act/b" <"$B/act/repo/changes-$BV.txt"; ak_update_action 0.0.1 "$BV" <"$B/act/h" ) | grep -qx action=restart-device && ( . "$PKG_DIR/lib.sh" 2>/dev/null; ak_update_action 0.0.1 "$BV" </dev/null ) | wc -c | grep -qx 0'
+    printf '## [%s]\n\n- x\n' "$BV" >"$B/cl-none.md"
+    CHANGELOG=$B/cl-none.md DIST=$B/none sh "$REPO/tools/build.sh" >/dev/null 2>&1
+    check "build: without a marker no header (as before)" '[ "$(cat "$B/none/repo/changes-$BV.txt")" = "- x" ]'
+    printf '## [%s]\n\n<!-- update-action: reboot-now -->\n' "$BV" >"$B/cl-bad.md"
+    printf '## [%s]\n\n<!-- update-reason: no action -->\n' "$BV" >"$B/cl-bad2.md"
+    check "build: an unknown action or a reason without an action stops the build" '! CHANGELOG=$B/cl-bad.md DIST=$B/bad sh "$REPO/tools/build.sh" >/dev/null 2>&1 && ! CHANGELOG=$B/cl-bad2.md DIST=$B/bad2 sh "$REPO/tools/build.sh" >/dev/null 2>&1'
 else
     skip "build: package archive" "python3 and GNU tar"
 fi

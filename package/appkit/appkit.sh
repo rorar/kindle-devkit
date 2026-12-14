@@ -610,7 +610,9 @@ app_open() {
     _ak_rc=$?
     app_open_unlock
     log "app: opening done in $(($(date +%s) - _ak_t0))s"
-    # Updates (kit 3): the tile no longer says "updated"; a check may be due.
+    # Updates (kit 3): a pending restart of the app is done (kit 3.1); the
+    # tile no longer says "updated"; a check may be due.
+    ak_update_opened
     ak_update_seen
     ak_update_tick
     return $_ak_rc

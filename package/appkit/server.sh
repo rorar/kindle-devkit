@@ -215,6 +215,9 @@ reply_rename() {
 #                          none (nothing to install)
 #   update-set?k=&v=       update_auto or update_check
 #   update-dismiss         OK on the note of a finished or failed update
+#   update-act             do the pending action after an update (kit 3.1):
+#                          restart the Kindle or the app (202); 409 none
+#                          (nothing pending) or system
 reply_update() {
     ak_update_enabled || fail "404 Not Found" "action"
     case "$1" in
@@ -232,6 +235,13 @@ reply_update() {
             esac ;;
         update-set) set_from_query update_auto update_check ;;
         update-dismiss) ak_update_dismiss ;;
+        update-act)
+            _ru=$(ak_update_act 2>/dev/null | tail -n 1)
+            case "$_ru" in
+                started) reply "202 Accepted" "{\"ok\":true,$(ak_update_fields)}" ;;
+                ""|*[!a-z]*) fail "500 Internal Server Error" "failed" ;;
+                *) fail "409 Conflict" "$_ru" ;;
+            esac ;;
         *) fail "404 Not Found" "action" ;;
     esac
     reply "200 OK" "{\"ok\":true,$(ak_update_fields)}"

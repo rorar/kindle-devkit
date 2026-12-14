@@ -9,7 +9,9 @@
 #     manifest.v2.json             KPM repository with a relative URL
 #     kindle-devkit_<version>.kpkg
 #     changes-<version>.txt        the CHANGELOG section of the version as
-#                                  plain text ("What is new" in the app)
+#                                  plain text ("What is new" in the app),
+#                                  after a header with the actions after
+#                                  the update if CHANGELOG.md has markers
 #     SHA256SUMS                   SHA-256 of the three files above
 #
 # The archive is packed with numeric owner 0/0, so no user name of the build
@@ -60,7 +62,8 @@ for f in manifest.json install.sh uninstall.sh launch.sh lib.sh settings.default
     dialogs.sh capture.sh corecatch.sh app/api.sh app/waf/index.html app/waf/app.js app/waf/config.xml \
     app/waf/icons/app.png i18n/en.txt i18n/de.txt scriptlets/kdev-app.sh \
     appkit/update.sh appkit/updater.sh scriptlets/badges/available.icon scriptlets/badges/running.icon \
-    scriptlets/badges/failed.icon scriptlets/badges/updated.icon \
+    scriptlets/badges/failed.icon scriptlets/badges/updated.icon scriptlets/badges/attention.icon \
+    appkit/web/icons/download.svg appkit/web/icons/attention.svg appkit/web/icons/notes.svg appkit/web/icons/search.svg \
     appkit/i18n/en.txt appkit/i18n/de.txt appkit/web/icons/edit.svg appkit/web/icons/reset.svg appkit/web/icons/folder-new.svg appkit/web/icons/folder.svg appkit/web/icons/up.svg \
     LICENSE NOTICE.md THIRD_PARTY.md; do
     tar -tzf "$DIST/$NAME" | grep -qx "$f" || { echo "error: $f missing" >&2; exit 1; }
@@ -95,26 +98,80 @@ json.dump(repo, open(sys.argv[3], "w"), indent=2)
 EOF
 
 # What is new: the section "## [VERSION]" of CHANGELOG.md as plain text
-# (no Markdown marks, links as their words), at most 4000 bytes. The app
-# shows it with "Update available".
-python3 -I - "$REPO/CHANGELOG.md" "$VERSION" "$DIST/repo/changes-$VERSION.txt" <<'EOF'
+# (no Markdown marks, links as their words, no HTML comments), at most 4000
+# bytes. The app shows it with "Update available".
+#
+# Actions after an update (app kit 3.1): a version section may carry the
+# marker lines (HTML comments, invisible on GitHub)
+#   <!-- update-action: restart-device -->     (or restart-app, none)
+#   <!-- update-reason: One line in English. -->
+#   <!-- update-reason-de: Eine Zeile auf Deutsch. -->
+# Then changes-VERSION.txt starts with a header, one "Action: ACTION X.Y.Z"
+# line (and its "Reason:" lines) per released version up to VERSION that
+# has an action other than none, the newest first, and an empty line. The
+# app takes the strongest action of the versions it skips. Without any
+# marker there is no header (as before). A marker with another action, or
+# a reason without an action, stops the build. CHANGELOG (environment)
+# reads another file (tests).
+python3 -I - "${CHANGELOG:-$REPO/CHANGELOG.md}" "$VERSION" "$DIST/repo/changes-$VERSION.txt" <<'EOF'
 import re, sys
-out, on = [], False
+ACTIONS = ("none", "restart-app", "restart-device")
+MARK = re.compile(r"^\s*<!--\s*update-(action|reason(?:-[a-z][a-z])?)\s*:\s*(.*?)\s*-->\s*$")
+
+def key(v):
+    return tuple(int(x) for x in v.split("."))
+
+sections, cur = [], None
 for line in open(sys.argv[1], encoding="utf-8").read().split("\n"):
     if line.startswith("## "):
-        if on:
-            break
-        on = line.startswith("## [" + sys.argv[2] + "]")
+        m = re.match(r"## \[(\d+\.\d+\.\d+)\]", line)
+        cur = {"version": m.group(1), "lines": [], "marks": {}} if m else None
+        if cur:
+            sections.append(cur)
         continue
-    if on:
-        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
-        line = re.sub(r"^#+ ", "", line.replace("**", "").replace("`", ""))
-        out.append(line)
+    if cur is None:
+        continue
+    m = MARK.match(line)
+    if m:
+        name, value = m.group(1), m.group(2)
+        if name == "action" and value not in ACTIONS:
+            sys.exit("build: %s: update-action must be one of %s, not %r" % (cur["version"], ", ".join(ACTIONS), value))
+        if "\n" in value or not value:
+            sys.exit("build: %s: empty update-%s" % (cur["version"], name))
+        cur["marks"][name] = value
+        continue
+    cur["lines"].append(line)
+
+header = []
+for sec in sorted(sections, key=lambda x: key(x["version"]), reverse=True):
+    marks = sec["marks"]
+    if any(k.startswith("reason") for k in marks) and "action" not in marks:
+        sys.exit("build: %s: update-reason without update-action" % sec["version"])
+    if key(sec["version"]) > key(sys.argv[2]) or marks.get("action", "none") == "none":
+        continue
+    if len(header) >= 30:
+        break
+    header.append("Action: %s %s" % (marks["action"], sec["version"]))
+    for k in sorted(k for k in marks if k.startswith("reason")):
+        header.append("%s: %s" % (k[0].upper() + k[1:], marks[k][:300]))
+
+out = []
+for sec in sections:
+    if sec["version"] == sys.argv[2]:
+        for line in sec["lines"]:
+            if re.match(r"^\s*<!--.*-->\s*$", line):
+                continue
+            line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
+            line = re.sub(r"^#+ ", "", line.replace("**", "").replace("`", ""))
+            out.append(line)
+        break
 body = "\n".join(out).strip()
 data = ((body or "Version " + sys.argv[2]) + "\n").encode("utf-8")
-if len(data) > 4000:
-    data = data[:3990].rsplit(b"\n", 1)[0] + b"\n...\n"
-open(sys.argv[3], "wb").write(data)
+head = ("\n".join(header) + "\n\n").encode("utf-8") if header else b""
+limit = 4000 - len(head)
+if len(data) > limit:
+    data = data[:limit - 10].rsplit(b"\n", 1)[0] + b"\n...\n"
+open(sys.argv[3], "wb").write(head + data)
 EOF
 (cd "$DIST/repo" && sha256sum manifest.v2.json "$NAME" "changes-$VERSION.txt" >SHA256SUMS)
 

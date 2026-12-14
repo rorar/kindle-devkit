@@ -621,12 +621,13 @@ function busy(p) { return /(^| )ak-busy( |$)/.test(p.body.className) && !/hidden
     check("update note: nothing to show is hidden", /hidden/.test(cell.className) && cell.innerHTML === "");
     u = { enabled: true, state: "available", version: "0.7.1", changes: "Added\n\n- One <b>thing</b>\n- Two\n- Three\n- Four\n- Five", from: "0.7.0" };
     p.AK.updateNote("upd", { package: "0.7.0", update: u }, { done: function () { done++; } });
-    check("update note: an offered version shows with its first lines, escaped", !/hidden/.test(cell.className) &&
-          /Update available: 0\.7\.1/.test(cell.innerHTML) && /One &lt;b&gt;thing/.test(cell.innerHTML) && !/Four/.test(cell.innerHTML));
-    check("update note: buttons What is new and Install now", p.ids["ak-upd-changes"] && p.ids["ak-upd-install"] &&
+    check("update banner: an offered version shows as one line, without the text of what is new", !/hidden/.test(cell.className) &&
+          /Update available: 0\.7\.1/.test(cell.innerHTML) && !/thing/.test(cell.innerHTML));
+    check("update banner: buttons Install now and What is new", p.ids["ak-upd-changes"] && p.ids["ak-upd-install"] &&
           /next/.test(p.ids["ak-upd-install"].className));
     p.tap("ak-upd-changes");
-    check("What is new shows all lines in a dialog", p.AK.dialogOpen() && /Five/.test(p.ids["ak-overlay"].innerHTML));
+    check("What is new shows all lines in a dialog, escaped", p.AK.dialogOpen() && /Five/.test(p.ids["ak-overlay"].innerHTML) &&
+          /One &lt;b&gt;thing/.test(p.ids["ak-overlay"].innerHTML));
     p.tap("ak-upd-back");
     check("Close ends the dialog", !p.AK.dialogOpen());
     p.tap("ak-upd-install");
@@ -1300,6 +1301,205 @@ function cssOpacity(css, el) {
     last().answer(200, { ok: true, path: "/mnt/us/music", parent: "/mnt/us", fixed: false, dirs: [], more: false });
     up = p.ids["ak-folder-up"];
     check("picker: below the top the arrow is black again", !/inactive/.test(up.className) && cssOpacity(css, img(up)) === 1);
+}());
+
+// ------------------------------------------------------------ update UX (kit 3.1)
+
+// cssProp(css, el, prop): the value of prop that the rules of appkit.css
+// give el (the same small matcher as cssOpacity: tag, classes,
+// descendants; the rule with more classes wins).
+function cssProp(css, el, prop) {
+    var rules = [], re = /([^{}]+)\{([^}]*)\}/g, m, best = null;
+    css = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    while ((m = re.exec(css)) !== null) {
+        var v = new RegExp("(?:^|;)\\s*" + prop + "\\s*:\\s*([^;]+)").exec(m[2]);
+        if (v) { m[1].split(",").forEach(function (sel) { rules.push({ sel: sel.trim(), v: v[1].trim() }); }); }
+    }
+    function fits(node, part) {
+        var t = /^([a-z]*)((?:\.[a-zA-Z0-9_-]+)*)$/.exec(part), cls;
+        if (!t || !node || !node.tagName) { return false; }
+        if (t[1] && t[1].toUpperCase() !== node.tagName) { return false; }
+        cls = t[2] ? t[2].substring(1).split(".") : [];
+        return cls.every(function (c) { return new RegExp("(^| )" + c + "( |$)").test(node.className); });
+    }
+    function matches(sel, node) {
+        var parts = sel.split(/\s+/), i = parts.length - 1;
+        if (/[>+~:\[#]/.test(sel) || !fits(node, parts[i])) { return false; }
+        for (i--, node = node.parentNode; i >= 0 && node; node = node.parentNode) { if (fits(node, parts[i])) { i--; } }
+        return i < 0;
+    }
+    function weight(sel) { return (sel.match(/\./g) || []).length * 10 + sel.split(/\s+/).length; }
+    rules.forEach(function (r) { if (matches(r.sel, el) && (!best || weight(r.sel) >= weight(best.sel))) { best = r; } });
+    return best ? best.v : null;
+}
+
+// The real kit texts (English and German) and icons.
+var KIT_DIR = process.argv[2].replace(/web\/appkit\.js$/, "");
+function catalog(code) {
+    var o = {};
+    fs.readFileSync(KIT_DIR + "i18n/" + code + ".txt", "utf8").split("\n").forEach(function (l) {
+        var m = /^([A-Za-z0-9_.-]+)=(.*)$/.exec(l);
+        if (m) { o[m[1]] = m[2]; }
+    });
+    return o;
+}
+var KIT_I18N = { en: catalog("en"), de: catalog("de") };
+var KIT_CSS = fs.readFileSync(KIT_DIR + "web/appkit.css", "utf8");
+function uxPage(lang) { return page({ session: { port: 45000, token: "abc", lang: lang || "en" }, i18n: KIT_I18N }); }
+function within(p, root, tag) { return root.all.filter(function (e) { return e.tagName === tag; }); }
+function iconOf(root, btn) { return root.all.filter(function (e) { return e.tagName === "IMG" && e.parentNode === btn; })[0]; }
+function iconName(img) { var m = img && /^icons\/([a-z-]+)\.svg$/.exec(img.attrs.src || ""); return m ? m[1] : ""; }
+function iconExists(n) { return !!n && fs.existsSync(KIT_DIR + "web/icons/" + n + ".svg"); }
+function lastReq(p) { return p.requests[p.requests.length - 1]; }
+
+// Every button of the update banner and of "App updates" (except the
+// segmented settings): text centered by appkit.css, a kit icon that exists.
+function centredWithIcons(root) {
+    var bad = [];
+    within(null, root, "BUTTON").forEach(function (b) {
+        if (/(^| )seg( |$)/.test(b.className)) { return; }
+        var img = iconOf(root, b);
+        if (cssProp(KIT_CSS, b, "text-align") !== "center" || !iconExists(iconName(img))) { bad.push(b.id || b.className); }
+    });
+    return bad;
+}
+
+(function () {
+    var p = uxPage("de"), u, ov, b;
+    u = { enabled: true, state: "available", version: "0.8.0", from: "0.7.1", changes: "- Neu", auto: "check", interval: "weekly", checked: 1797000000 };
+    p.AK.setLang("de");
+    p.AK.updateDialog({ package: "0.7.1", update: u }, {});
+    ov = p.ids["ak-overlay"];
+    check("App updates (de): Was ist neu has the notes icon, Jetzt prüfen the search icon, Jetzt installieren the download icon",
+          iconName(iconOf(ov, p.ids["ak-upd-d-changes"])) === "notes" && /Was ist neu/.test(p.ids["ak-upd-d-changes"].innerHTML || ov.innerHTML) &&
+          iconName(iconOf(ov, p.ids["ak-upd-check"])) === "search" && /Jetzt prüfen/.test(ov.innerHTML) &&
+          iconName(iconOf(ov, p.ids["ak-upd-d-install"])) === "download");
+    check("App updates: every button has centred text and a kit icon (" + centredWithIcons(ov).join(" ") + ")", centredWithIcons(ov).length === 0);
+    p.AK.updateDialog({ package: "0.7.1", update: { enabled: true, state: "failed", version: "0.8.0", from: "0.7.1", error: "health", auto: "check", interval: "weekly" } }, {});
+    check("App updates after a failed update: Try again with the retry icon, all centred",
+          iconName(iconOf(p.ids["ak-overlay"], p.ids["ak-upd-d-retry"])) === "retry" && centredWithIcons(p.ids["ak-overlay"]).length === 0);
+    p.AK.closeDialog();
+    var cell = new p.Elem("DIV", "upd"), states = [
+        { state: "available", version: "0.8.0", changes: "x" }, { state: "failed", version: "0.8.0", error: "install" },
+        { state: "updated", version: "0.8.0", changes: "x" }, { state: "none", pending: "restart-device", pending_version: "0.8.0" },
+        { state: "none", pending: "restart-app", pending_version: "0.8.0" }];
+    b = [];
+    states.forEach(function (st) {
+        st.enabled = true;
+        p.AK.updateNote("upd", { package: "0.7.1", update: st }, {});
+        b = b.concat(centredWithIcons(cell));
+    });
+    check("update banner: every button has centred text and a kit icon, in every state", b.length === 0);
+    check("CSS: the label of an icon button is centred also as a plain button", cssProp(KIT_CSS, { tagName: "BUTTON", className: "ibtn", parentNode: null }, "text-align") === "center");
+}());
+
+(function () {
+    var p = uxPage(), cell = new p.Elem("DIV", "upd"), s, img;
+    function bannerIcon() { return iconName(cell.all.filter(function (e) { return e.tagName === "IMG" && /ubicon/.test(e.className); })[0]); }
+    function show(u, pkg) { u.enabled = true; p.AK.updateNote("upd", { package: pkg || "0.7.1", update: u }, {}); }
+    show({ state: "none" });
+    check("banner: nothing to say, nothing shown", /hidden/.test(cell.className) && cell.innerHTML === "");
+    show({ state: "available", version: "0.8.0", from: "0.7.1", changes: "- a" });
+    check("banner available: download state icon, one line, Install (black) and What is new, no notice",
+          bannerIcon() === "upd-available" && /Update available: 0\.8\.0/.test(cell.innerHTML) && /next/.test(p.ids["ak-upd-install"].className) &&
+          p.ids["ak-upd-changes"] && !/unotice/.test(cell.innerHTML));
+    show({ state: "available", version: "0.8.0", from: "0.7.1", action: "restart-device", reason: "The kernel module changed." });
+    check("banner available with restart-device: the notice before the install, black, with the reason",
+          /class="unotice"/.test(cell.innerHTML) && /After this update, restart the Kindle\./.test(cell.innerHTML) &&
+          /The kernel module changed\./.test(cell.innerHTML) && /icons\/attention\.svg/.test(cell.innerHTML) &&
+          cssProp(KIT_CSS, { tagName: "DIV", className: "unotice", parentNode: null }, "background") === "#000");
+    show({ state: "available", version: "0.8.0", from: "0.7.1", action: "restart-app" });
+    check("banner available with restart-app: its own notice", /After this update, restart the app\./.test(cell.innerHTML));
+    show({ state: "available", version: "0.8.0", from: "0.7.1", action: "" });
+    check("banner: a missing or empty action is none (no notice)", !/unotice/.test(cell.innerHTML));
+    show({ state: "running", version: "0.8.0", action: "restart-device" });
+    check("banner running: wait icon, the line, no button, the notice stays", bannerIcon() === "state-wait" &&
+          /Updating to 0\.8\.0/.test(cell.innerHTML) && cell.getElementsByTagName("BUTTON").length === 0 && /unotice/.test(cell.innerHTML));
+    show({ state: "failed", version: "0.8.0", from: "0.7.1", error: "health" });
+    check("banner failed: failed icon, the reason, Try again (retry icon) and OK", bannerIcon() === "upd-failed" &&
+          /did not work/.test(cell.innerHTML) && /did not answer/.test(cell.innerHTML) &&
+          iconName(iconOf(cell, p.ids["ak-upd-retry"])) === "retry" && iconName(iconOf(cell, p.ids["ak-upd-ok"])) === "check");
+    show({ state: "updated", version: "0.8.0" });
+    check("banner updated: ok icon, OK", bannerIcon() === "state-ok" && /Updated to 0\.8\.0/.test(cell.innerHTML) && p.ids["ak-upd-ok"]);
+    show({ state: "updated", version: "0.8.0", pending: "restart-device", pending_version: "0.8.0", pending_reason: "Kernel." });
+    check("banner pending restart-device: attention (thick frame, warning sign), the instruction and Restart",
+          /ubanner attn/.test(cell.innerHTML) && bannerIcon() === "attention" &&
+          /Restart the Kindle to finish the update to 0\.8\.0\./.test(cell.innerHTML) && /Kernel\./.test(cell.innerHTML) &&
+          iconName(iconOf(cell, p.ids["ak-upd-act"])) === "restart" && /next/.test(p.ids["ak-upd-act"].className) &&
+          cssProp(KIT_CSS, { tagName: "DIV", className: "ubanner attn", parentNode: null }, "border-width") === "8px");
+    show({ state: "none", pending: "restart-app", pending_version: "0.8.0" });
+    check("banner pending restart-app: shown also with state none, Restart app", !/hidden/.test(cell.className) &&
+          /Restart the app to finish the update to 0\.8\.0\./.test(cell.innerHTML) && /Restart app/.test(cell.innerHTML));
+    show({ state: "none", pending: "wipe-all", pending_version: "0.8.0" });
+    check("banner: an unknown pending action is none", /hidden/.test(cell.className));
+}());
+
+(function () {
+    var p = uxPage(), cell = new p.Elem("DIV", "upd"), b = new p.Elem("BUTTON", "other"), n = 0, toast, u, r;
+    p.AK.bindPress(b, function () { n++; });
+    function toastShown() { toast = p.ids["ak-toast"]; return toast && !/hidden/.test(toast.className); }
+    p.AK.toast("Hello", "download");
+    check("toast: shown at the bottom with its icon and text", toastShown() && /Hello/.test(toast.innerHTML) && /icons\/download\.svg/.test(toast.innerHTML) &&
+          cssProp(KIT_CSS, toast, "position") === "fixed");
+    p.tap("other");
+    check("toast: blocks nothing (a button below still works, no overlay)", n === 1 && !p.AK.dialogOpen());
+    p.advance(4000);
+    check("toast: goes away by itself after 4 s", !toastShown());
+    u = { enabled: true, state: "available", version: "0.8.0", from: "0.7.1" };
+    p.AK.updateNote("upd", { package: "0.7.1", update: u }, {});
+    r = p.requests.length;
+    p.tap("ak-upd-install");
+    check("Install: the toast says at once that the update starts (before the answer)", toastShown() && /Starting the update/.test(toast.innerHTML) &&
+          p.requests.length === r + 1 && /update-install/.test(lastReq(p).url));
+    lastReq(p).answer(202, { ok: true, update: { enabled: true, state: "running", version: "0.8.0" } });
+    check("Install: after the answer the toast says Update started, no dialog", toastShown() && /Update started/.test(toast.innerHTML) && !p.AK.dialogOpen());
+    p.advance(4100);
+    check("Install: the toast goes away", !toastShown());
+    p.tap("ak-upd-install");
+    lastReq(p).answer(409, { ok: false, error: "wifi" });
+    check("Install refused: no toast, the reason in a dialog", !toastShown() && p.AK.dialogOpen() && /Wi-Fi/.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-upd-why-ok");
+}());
+
+(function () {
+    var p = uxPage("de"), cell = new p.Elem("DIV", "upd"), r, ov;
+    p.AK.setLang("de");
+    var u = { enabled: true, state: "available", version: "0.8.0", from: "0.7.1", action: "restart-device", reason: "Kernelmodul." };
+    p.AK.updateNote("upd", { package: "0.7.1", update: u }, {});
+    r = p.requests.length;
+    p.tap("ak-upd-install");
+    ov = p.ids["ak-overlay"];
+    check("Install with restart-device asks first, with the notice (de), and sends nothing yet",
+          p.AK.dialogOpen() && /0\.8\.0 installieren\?/.test(ov.innerHTML) && /Nach diesem Update den Kindle neu starten\./.test(ov.innerHTML) &&
+          /Kernelmodul\./.test(ov.innerHTML) && p.requests.length === r && centredWithIcons(ov).length === 0);
+    p.tap("ak-upd-c-cancel");
+    check("Cancel: no install", !p.AK.dialogOpen() && p.requests.length === r);
+    p.tap("ak-upd-install");
+    p.tap("ak-upd-c-ok");
+    check("Installieren in the question: the install starts, toast Update wird gestartet", /update-install/.test(lastReq(p).url) &&
+          /Update wird gestartet/.test(p.ids["ak-toast"].innerHTML) && !p.AK.dialogOpen());
+    lastReq(p).answer(202, { ok: true });
+    check("then the toast says Update gestartet", /Update gestartet/.test(p.ids["ak-toast"].innerHTML) && !/hidden/.test(p.ids["ak-toast"].className));
+    // the pending restart of the Kindle: the button asks, then update-act
+    p.AK.updateNote("upd", { package: "0.7.1", update: { enabled: true, state: "updated", version: "0.8.0", pending: "restart-device", pending_version: "0.8.0" } }, {});
+    p.reloads.length = 0;
+    r = p.requests.length;
+    p.tap("ak-upd-act");
+    check("Neu starten asks before the restart", p.AK.dialogOpen() && /Kindle jetzt neu starten\?/.test(p.ids["ak-overlay"].innerHTML) && p.requests.length === r);
+    p.tap("ak-upd-r-ok");
+    check("Jetzt neu starten sends update-act", /\/api\/update-act\?/.test(lastReq(p).url));
+    lastReq(p).answer(202, { ok: true });
+    check("then the toast: Der Kindle startet neu", /Der Kindle startet neu/.test(p.ids["ak-toast"].innerHTML) && !p.AK.dialogOpen());
+    p.AK.updateNote("upd", { package: "0.7.1", update: { enabled: true, state: "none", pending: "restart-app", pending_version: "0.8.0" } }, {});
+    r = p.requests.length;
+    p.tap("ak-upd-act");
+    check("App neu starten sends update-act at once (no question)", p.requests.length === r + 1 && /update-act/.test(lastReq(p).url));
+    lastReq(p).answer(409, { ok: false, error: "system" });
+    check("a refused restart says why", p.AK.dialogOpen() && /Firmware-Update/.test(p.ids["ak-overlay"].innerHTML));
+    p.tap("ak-upd-why-ok");
+    p.AK.updateDialog({ package: "0.8.0", update: { enabled: true, state: "none", pending: "restart-device", pending_version: "0.8.0", pending_reason: "Kernel.", auto: "check", interval: "weekly" } }, {});
+    check("App updates shows the pending action with its button", /Bitte den Kindle neu starten/.test(p.ids["ak-overlay"].innerHTML) &&
+          iconName(iconOf(p.ids["ak-overlay"], p.ids["ak-upd-d-act"])) === "restart");
 }());
 
 console.log("kit-web: " + pass + " passed, " + failed + " failed");

@@ -471,6 +471,14 @@ app_update_busy() {
     return 1
 }
 
+# app_device_restart: the restart of the Kindle after an update (app kit
+# 3.1, the button of the update banner) is the app's own "power reboot":
+# it ends keep-awake (the remembered mode comes back after the start) and
+# falls back to "reboot" if powerd does not restart.
+app_device_restart() {
+    sh "$AK_LAUNCH" power reboot >/dev/null 2>&1
+}
+
 app_update_snapshot() {
     echo "awake=$(awake_on && echo on || echo off)"
     echo "until=$(cat "$UNTIL" 2>/dev/null)"

@@ -137,14 +137,46 @@ img.ficon { width: 48px; height: 48px; vertical-align: middle; margin-right: 14p
 .fcount.full { background: #000; color: #fff; font-weight: bold; }
 .fcount.over { text-decoration: line-through; }
 
-/* updates (kit 3): the note of an offered, running, failed or finished
-   update, and the rows of the dialog "App updates" */
-.note.upd { border-style: solid; }
-.updhead { font-size: 34px; font-weight: bold; margin-bottom: 6px; }
+/* updates (kit 3): what is new, and the rows of the dialog "App updates" */
 .updtext { font-size: 26px; line-height: 36px; margin-bottom: 10px; }
-.note.upd table.dbuttons { border-spacing: 0; }
-.note.upd table.dbuttons td:first-child { padding-right: 6px; }
-.note.upd table.dbuttons td:last-child { padding-left: 6px; }
-.note.upd button.lrow { margin-bottom: 0; text-align: center; font-size: 32px; }
 .updrow { white-space: nowrap; margin: 8px 0 10px 0; }
 .updrow button.seg { width: 33%; font-size: 28px; }
+
+/* icon buttons (AK.ibutton, kit 3.1): a kit icon and the label, both
+   centered. The icons have a white disc behind them, so they show on black
+   (next) buttons too. */
+button.ibtn { text-align: center; white-space: nowrap; }
+button.lrow.ibtn { text-align: center; padding: 0 12px; font-size: 32px; }
+img.bicon { width: 48px; height: 48px; vertical-align: middle; margin-right: 14px; }
+.blabel { vertical-align: middle; }
+
+/* update banner (AK.updateNote, kit 3.1): at the top of the page, state
+   icon, one bold line (a smaller line below), the buttons on the right.
+   attn (an action after an update is pending): a thick frame. */
+.ubanner { border: 4px solid #000; border-radius: 16px; padding: 12px 14px; margin-bottom: 18px; }
+.ubanner.attn { border-width: 8px; }
+table.ubrow { width: 100%; border-collapse: collapse; }
+table.ubrow td { vertical-align: middle; padding: 0; }
+td.ubicon { width: 76px; }
+img.ubicon { width: 64px; height: 64px; display: block; }
+td.ubtext { padding: 0 14px 0 4px; }
+.ubline { font-size: 32px; font-weight: bold; line-height: 40px; }
+.ubsub { font-size: 26px; line-height: 34px; margin-top: 4px; }
+td.ubbtns { width: 330px; }
+td.ubbtns button.lrow { width: 330px; height: 96px; font-size: 30px; margin: 0; }
+td.ubbtns button.lrow + button.lrow { margin-top: 10px; }
+/* what the user must do after the update: white on black, warning sign */
+.unotice { background: #000; color: #fff; border-radius: 10px; padding: 12px 16px; margin: 12px 0 14px 0; }
+table.unrow { width: 100%; border-collapse: collapse; }
+table.unrow td { vertical-align: middle; padding: 0; }
+td.unicon { width: 70px; }
+img.unicon { width: 56px; height: 56px; display: block; }
+.unline { font-size: 32px; font-weight: bold; line-height: 40px; }
+.unreason { font-size: 26px; line-height: 34px; margin-top: 4px; }
+
+/* toast (AK.toast): a short message at the bottom, over the page and
+   dialogs; it blocks nothing and goes away by itself. */
+.toast { position: fixed; left: 60px; right: 60px; bottom: 80px; z-index: 10; background: #000; color: #fff;
+         border-radius: 16px; padding: 22px 26px; font-size: 34px; font-weight: bold; text-align: center; }
+img.ticon { width: 52px; height: 52px; vertical-align: middle; margin-right: 16px; }
+.tlabel { vertical-align: middle; }
