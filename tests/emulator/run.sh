@@ -262,9 +262,12 @@ sc_dk_selfupdate() {
     library_shot "$LOG_DIR/$VM_ROW/dk-tile-available.png"
     # "Cloud Not Available" covers the lower part of the tiles: close it.
     # The one-shot dismiss (what agents use; the watcher stays off): it taps
-    # only on a still screen and says "wait ..." otherwise.
+    # only on a still screen and says "wait ..." otherwise. The library
+    # stands still here, so it must tap. (The emulator's touch screen does
+    # not take injected events: the dialog stays, "failed"; on a Kindle it
+    # closes.)
     g "cd /tmp; sh $DK_PKG/launch.sh dismiss; sleep 3; sh $DK_PKG/launch.sh dismiss"
-    check "dismiss closed the dialog on a still screen (no wait left)" "grep -q -e '^dismissed cloud-not-available' -e '^none\$' /tmp/g.out && ! tail -n 1 /tmp/g.out | grep -q '^wait ' && grep -qx 'auto_dismiss_dialogs=off' /mnt/us/kindle-devkit/settings.txt"
+    check "dismiss tapped the dialog on the still library (no wait), the watcher is off" "grep -q -e '^dismissed cloud-not-available' -e '^failed cloud-not-available' /tmp/g.out && ! grep -q '^wait ' /tmp/g.out && grep -q 'dismiss cloud-not-available-[a-z]*: tap at' $DK_RUN/kindle-devkit.log && grep -qx 'auto_dismiss_dialogs=off' /mnt/us/kindle-devkit/settings.txt"
     sleep 5
     vm_screenshot "$LOG_DIR/$VM_ROW/dk-tile-available-nodialog.png"
     info "library screenshots $VM_ROW/dk-tile-available*.png"
