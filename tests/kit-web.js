@@ -1080,7 +1080,7 @@ if (process.argv[3]) {
               /next/.test(p.ids["d-reload"].className) && /reloadHelp/.test(p.ids["ak-overlay"].innerHTML));
         check("app: the info dialog links to the repository and the README in the language in use",
               p.ids["ak-link-0"] && /https:\/\/github\.com\/rorar\/kindle-devkit</.test(p.ids["ak-overlay"].innerHTML) &&
-              /blob\/main\/README\.en\.md/.test(p.ids["ak-overlay"].innerHTML));
+              /blob\/main\/README\.md/.test(p.ids["ak-overlay"].innerHTML) && !/README\.de\.md/.test(p.ids["ak-overlay"].innerHTML));
         p.tap("ak-link-1");
         check("app: a link in the info dialog asks before it opens the browser", p.ids["ak-link-ok"] && p.AK.dialogOpen());
         p.tap("ak-link-cancel");

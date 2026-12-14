@@ -448,7 +448,7 @@
     var REPO = "https://github.com/rorar/kindle-devkit", FILES = AK.repoLinks(REPO);
     function links() {
         return [{ label: t("linkRepo"), url: REPO },
-                { label: t("linkReadme"), url: AK.repoFile(REPO, AK.lang() === "de" ? "README.md" : "README.en.md") }];
+                { label: t("linkReadme"), url: AK.repoFile(REPO, AK.lang() === "de" ? "README.de.md" : "README.md") }];
     }
 
     // About: unofficial tool, trademarks, license, version; Reload; links.
