@@ -7,15 +7,15 @@ Entwicklungshelfer für einen Kindle mit Jailbreak. Die App „Kindle Devkit“ 
 „Kindle Devkit“ ist ein inoffizieller Entwicklerhelfer, kein offizielles Entwicklungskit für Kindle oder von Amazon. Es stammt nicht von Amazon und wird von Amazon weder empfohlen noch unterstützt (siehe [Rechtliches](#rechtliches)). Es ist für Entwickler gedacht, nicht für den Alltag: Ein wacher Kindle braucht deutlich mehr Akku.
 
 <p>
-<img src="docs/images/app-main.de.png" width="260" alt="Die App Kindle Devkit: Wach-Modus aus, Akku, WLAN-Adresse, SSH und Licht, Knöpfe von 15 min bis Unendlich, Akku-Schutz">
-<img src="docs/images/power-menu.de.png" width="260" alt="Menü Ein/Aus: Neu laden, Oberfläche neu starten, Bildschirm auffrischen, Neustart, Ausschalten">
-<img src="docs/images/library-tiles.png" width="260" alt="Kacheln von Kindle Devkit und Tailscale in der Bibliothek; die runde Marke unten rechts zeigt ein App-Update (Haken: aktualisiert, Pfeil: verfügbar)">
+<img src="docs/images/app/main.de.png" width="260" alt="Die App Kindle Devkit: Wach-Modus aus, Akku, WLAN-Adresse, SSH und Licht, Knöpfe von 15 min bis Unendlich, Akku-Schutz">
+<img src="docs/images/app/power-menu.de.png" width="260" alt="Menü Ein/Aus: Neu laden, Oberfläche neu starten, Bildschirm auffrischen, Neustart, Ausschalten">
+<img src="docs/images/library/tiles.png" width="260" alt="Kacheln von Kindle Devkit und Tailscale in der Bibliothek; die runde Marke unten rechts zeigt ein App-Update (Haken: aktualisiert, Pfeil: verfügbar)">
 </p>
 
 <sub>Bildschirmfotos aus dem Emulator (Paperwhite 4, Firmware 5.18.1, ohne Netz; 10.0.2.15 ist die Adresse des Emulators). Die Bibliothek zeigt der Kindle in seiner Sprache, hier Englisch.</sub>
 
 <p>
-<img src="docs/images/app-scroll.de.gif" width="300" alt="Animation: die Seite der App von oben bis unten: Status, Wach halten, Akku-Schutz, Licht im Wach-Modus, Dimmen ohne Berührung, Nach Neustart merken, Störende Dialoge schließen, Neustart nach weißem Bildschirm, Abstürze der Anzeige aufzeichnen, Quick Actions, App-Updates, Sprache">
+<img src="docs/images/app/scroll.de.gif" width="300" alt="Animation: die Seite der App von oben bis unten: Status, Wach halten, Akku-Schutz, Licht im Wach-Modus, Dimmen ohne Berührung, Nach Neustart merken, Störende Dialoge schließen, Neustart nach weißem Bildschirm, Abstürze der Anzeige aufzeichnen, Quick Actions, App-Updates, Sprache">
 </p>
 
 ## Teile
