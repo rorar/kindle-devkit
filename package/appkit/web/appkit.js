@@ -855,8 +855,9 @@ var AK = (function () {
             html = '<div class="updhead">' + esc(kt("updAvailable", u.version)) + "</div>";
             if (u.changes) { html += '<div class="updtext">' + updChanges(u.changes, 4) + "</div>"; }
             if (u.waiting) { html += '<div class="updtext">' + esc(updWhy(u.waiting)) + "</div>"; }
-            btns = buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-changes"),
-                              button("#install", esc(kt("updInstall")), "next", "ak-upd-install"));
+            btns = u.changes ? buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-changes"),
+                                          button("#install", esc(kt("updInstall")), "next", "ak-upd-install")) :
+                button("#install", esc(kt("updInstall")), "next", "ak-upd-install");
         } else if (u.state === "running") {
             html = '<div class="updhead">' + esc(kt("updRunning", u.version)) + "</div>" +
                 '<div class="updtext">' + esc(kt("updRunningHint")) + "</div>";
@@ -869,8 +870,9 @@ var AK = (function () {
         } else if (u.state === "updated") {
             html = '<div class="updhead">' + esc(kt("updDone", u.version)) + "</div>";
             if (u.changes) { html += '<div class="updtext">' + updChanges(u.changes, 4) + "</div>"; }
-            btns = buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-changes"),
-                              button("#ok", esc(kt("updOk")), "ok", "ak-upd-ok"));
+            btns = u.changes ? buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-changes"),
+                                          button("#ok", esc(kt("updOk")), "ok", "ak-upd-ok")) :
+                button("#ok", esc(kt("updOk")), "ok", "ak-upd-ok");
         }
         show(cell, true);
         if (setHtml(cell, '<div class="note upd">' + html + btns + "</div>")) {
@@ -927,8 +929,9 @@ var AK = (function () {
                 updRow("interval", u.interval, [["daily", kt("updDaily")], ["weekly", kt("updWeekly")], ["monthly", kt("updMonthly")]],
                        u.auto !== "off" && u.interval !== "off");
             if (u.state === "available") {
-                html += buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-d-changes"),
-                                   button("#install", esc(kt("updInstall")), "next", "ak-upd-d-install"));
+                html += u.changes ? buttonPair(button("#changes", esc(kt("updChanges")), "", "ak-upd-d-changes"),
+                                               button("#install", esc(kt("updInstall")), "next", "ak-upd-d-install")) :
+                    button("#install", esc(kt("updInstall")), "next", "ak-upd-d-install");
             }
             html += buttonPair(button("#close", esc(kt("updClose")), "cancel", "ak-upd-close"),
                                button("#check", esc(kt("updCheckNow")), checking ? "inactive" : "", "ak-upd-check"));

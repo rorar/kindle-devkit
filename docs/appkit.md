@@ -514,7 +514,7 @@ Everything is logged in `AK_DATA_DIR/update/update.log` (on USB storage, it surv
 
 ### Badge
 
-`ak_badge STATE` replaces the `# Icon:` line of `documents/PREFIXapp.sh` (a new file, moved over the old one) and asks the library to scan again; the library reads the new icon (checked in the emulator with firmware 5.18.1). `none` takes the line of the package's own scriptlet. The tile shows `available` while a version is offered, `running` during the update, `failed` after a failure, and `updated` until the app is opened (`ak_update_seen`) or for a day at most. `install.sh` sets it again after `install_scriptlets` copied the plain one (`ak_update_after_install`).
+`ak_badge STATE` replaces the `# Icon:` line of `documents/PREFIXapp.sh` (a new file, moved over the old one) and asks the library to scan again; the library reads the new icon (checked in the emulator and on a Paperwhite 4 with firmware 5.18.1: the tile changed within about a minute and moved to the front of the library, as a changed file does). Measured on a screenshot of the Paperwhite 4 library, in tile pixels: the badge disc at x 332-456, y 483-607; the library's check mark at x 22-105, y 622-704 and its menu dots at x 427-449, y 622-706, so 15 px below the badge and never over it. `none` takes the line of the package's own scriptlet. The tile shows `available` while a version is offered, `running` during the update, `failed` after a failure, and `updated` until the app is opened (`ak_update_seen`) or for a day at most. `install.sh` sets it again after `install_scriptlets` copied the plain one (`ak_update_after_install`).
 
 ### Page
 

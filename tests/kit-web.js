@@ -636,6 +636,8 @@ function busy(p) { return /(^| )ak-busy( |$)/.test(p.body.className) && !/hidden
     check("a refusal says why (no Wi-Fi)", p.AK.dialogOpen() && /No Wi-Fi/.test(p.ids["ak-overlay"].innerHTML) && done === 1);
     p.tap("ak-upd-why-ok");
     check("OK closes the reason", !p.AK.dialogOpen());
+    p.AK.updateNote("upd", { package: "0.7.0", update: { enabled: true, state: "available", version: "0.7.2", from: "0.7.0", changes: "" } }, {});
+    check("without what is new only Install now shows (device, 2026-12-14)", p.ids["ak-upd-install"] && !/ak-upd-changes/.test(cell.innerHTML));
     p.AK.updateNote("upd", { package: "0.7.0", update: { enabled: true, state: "failed", version: "0.7.1", from: "0.7.0", error: "health" } }, {});
     check("a failed update says why and that the old version is back", /did not work/.test(cell.innerHTML) &&
           /no answer/.test(cell.innerHTML) && /0\.7\.0 is installed again/.test(cell.innerHTML) && p.ids["ak-upd-retry"] && p.ids["ak-upd-ok"]);
