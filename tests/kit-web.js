@@ -1547,6 +1547,54 @@ function dotsOf(root) {
     check("banner: dots that went away without the kit (the app emptied the cell) end the timer at the next step", p.timerCount() === 0);
 }());
 
+// Kit 3.4: busy dots in any cell of the page (a state line, a button
+// "Please wait …"), not only in the banner and the dialog (finger test of
+// kindle-tailscale 0.12.0: "Signing out of the tailnet ..." stood still).
+(function () {
+    var p = page({ session: { port: 45000, token: "abc", lang: "en" }, i18n: KIT_I18N, kindle: true });
+    var box = new p.Elem("DIV", "box"), cell = new p.Elem("DIV", "line"), btn = new p.Elem("BUTTON", "btn"), f;
+    cell.parentNode = box; btn.parentNode = p.body; box.parentNode = p.body;
+    p.AK.init({ appId: "x" });
+    p.AK.online();
+    check("AK.dotsHtml: the text, its ellipsis replaced by three dot places",
+          p.AK.dotsHtml("Signing out …") === 'Signing out<span class="akdots ds1"><span class="akd akd1">.</span><span class="akd akd2">.</span><span class="akd akd3">.</span></span>' &&
+          /^Signing out of the tailnet<span class="akdots/.test(p.AK.dotsHtml("Signing out of the tailnet ...")) &&
+          p.AK.dotsHtml("a < b …").indexOf("a &lt; b<span") === 0);
+    p.AK.setHtml(cell, p.AK.dotsHtml("Signing out …"));
+    check("a page cell with dots: they show at once, one timer", dotsOf(cell)[0] === 1 && p.timerCount() === 1);
+    p.advance(600);
+    f = dotsOf(cell)[0];
+    p.advance(600);
+    check("a page cell with dots: they step every 600 ms (" + f + "," + dotsOf(cell)[0] + ")", f === 2 && dotsOf(cell)[0] === 3);
+    p.AK.setHtml(btn, p.AK.dotsHtml("Please wait …"));
+    p.advance(600);
+    check("two cells with dots: one timer, the same step in both", p.timerCount() === 1 && dotsOf(cell)[0] === dotsOf(btn)[0]);
+    p.AK.show(box, false);
+    p.advance(600);
+    f = dotsOf(btn)[0];
+    check("a hidden parent: those dots stop, the others go on", dotsOf(cell)[0] !== f && p.timerCount() === 1);
+    p.AK.setText(btn, "Disconnect");
+    check("setText without dots takes the cell out; with no dots in sight no timer is left", p.timerCount() === 0);
+    p.AK.show(box, true);
+    check("the parent shown again: the dots step again", p.timerCount() === 1);
+    p.AK.setHtml(btn, p.AK.dotsHtml("Please wait …"));
+    p.AK.setText(btn, "Connect");
+    check("setText between two equal setHtml: the second one draws the dots again", p.AK.setHtml(btn, p.AK.dotsHtml("Please wait …")) === true);
+    p.AK.dialog('<div class="dtitle">X</div>', function () {});
+    f = dotsOf(cell)[0];
+    p.advance(1800);
+    check("a dialog over the page: no steps below it, no timer", dotsOf(cell)[0] === f && p.timerCount() === 0);
+    p.AK.closeDialog();
+    p.advance(300);
+    check("the dialog closed: the page dots step again", p.timerCount() === 1 && (p.advance(300), dotsOf(cell)[0] === f % 3 + 1));
+    p.AK.setHtml(cell, "Signed out.");
+    p.AK.setHtml(btn, "Connect");
+    check("the state changed (no dots in any cell): the timer stops at once", p.timerCount() === 0);
+    p.AK.setHtml(cell, p.AK.dotsHtml("Connecting …"));
+    p.pauseApp();
+    check("the app paused: no timer left", p.timerCount() === 0);
+}());
+
 (function () {
     var p = page({ session: { port: 45000, token: "abc", lang: "de" }, i18n: KIT_I18N, kindle: true }), cell = new p.Elem("DIV", "upd"), f;
     p.AK.init({ appId: "x" });

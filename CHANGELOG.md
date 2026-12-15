@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.3] - 2026-12-15
+
+<!-- update-action: none -->
+
+The moving dots of the app kit work anywhere on a page (app kit 3.4), for apps such as kindle-tailscale. The app Kindle Devkit looks and works as before.
+
+### Changed
+
+- App kit 3.4 (see the table in `docs/appkit.md`): `AK.dotsHtml(text)` and `AK.syncDots()` are exported, and the three moving dots step in any cell of the page that got them through `AK.setHtml`, not only in the open dialog and the update banner: still one timer, only while dots are in sight, stopped at once when the state changes, the cell is hidden, a dialog covers the page, or the app is paused, loading or without a server. Nothing was removed or renamed.
+
+### Fixed
+
+- App kit: `AK.setText` on an element that `AK.setHtml` had filled made the next `AK.setHtml` with the same HTML a no-op, so the text of `setText` stayed on the screen. `setText` now forgets the remembered HTML.
+
 ## [0.8.2] - 2026-12-15
 
 <!-- update-action: none -->

@@ -12,6 +12,8 @@ var AK = (function () {
     var cfg = { prefix: "app.", appId: "", titleKey: "title" };
     var current = "";          // language in use, set by the app from status
     var onAction = null;       // handler of the open dialog
+    var DOTS_MS = 600;         // busy dots: one step (dotsHtml)
+    var dots = { step: 1, cells: [] };
 
     function $(id) { return typeof id === "string" ? document.getElementById(id) : id; }
 
@@ -181,17 +183,28 @@ var AK = (function () {
 
     function show(el, visible) {
         el = $(el);
+        var was = hasClass(el, "hidden");
         if (visible) { removeClass(el, "hidden"); } else { addClass(el, "hidden"); }
+        if (dots.cells.length && was === !!visible) { syncDots(); }
     }
 
     // setText and setHtml change the page only when the content changed:
-    // every change costs an e-ink refresh.
-    function setText(el, text) { el = $(el); if (el.textContent !== text) { el.textContent = text; } }
+    // every change costs an e-ink refresh. A cell whose HTML has busy dots
+    // (dotsHtml, kit 3.4) is in dots.cells, so the dots step on the page
+    // too; new content without dots takes it out again.
+    function setText(el, text) {
+        el = $(el);
+        if (el.textContent === text) { return; }
+        el.textContent = text;
+        if (el.getAttribute("data-v")) { el.setAttribute("data-v", ""); }
+        dotsCell(el, false);
+    }
     function setHtml(el, html) {
         el = $(el);
         if (el.getAttribute("data-v") === html) { return false; }
         el.setAttribute("data-v", html);
         el.innerHTML = html;
+        dotsCell(el, html.indexOf('class="akdots') >= 0);
         return true;
     }
 
@@ -893,26 +906,44 @@ var AK = (function () {
     // are always there and only their visibility changes, so the line
     // keeps its width. E-ink: one class change every DOTS_MS, no
     // animation, and one timer ("ak-udots") for all dots in sight: in the
-    // open dialog, else in the update banner (updateNote). syncDots()
-    // starts it when there are dots in sight and stops it at once when
-    // there are none (another state, the dialog closed) or the app is
-    // paused or loading. The kit calls it after every change of the
-    // dialog, the banner and the loading state.
-    var DOTS_MS = 600;
-    var dots = { step: 1, cell: null };
+    // open dialog, else in the cells of the page that got them through
+    // setHtml (kit 3.4: the update banner, and any cell of the app, such
+    // as a state line or a button "Please wait …"). syncDots() starts it
+    // when there are dots in sight and stops it at once when there are
+    // none (another state, the dialog closed, the cell hidden) or the app
+    // is paused, loading or without a server. The kit calls it after every
+    // change of the dialog, of a cell with dots, of its visibility (show)
+    // and of the loading state; an app may call it (AK.syncDots) after it
+    // hid an element in another way.
+    function dotsCell(el, on) {
+        var i, at = -1;
+        for (i = 0; i < dots.cells.length; i++) { if (dots.cells[i] === el) { at = i; } }
+        if (on && at < 0) { dots.cells.push(el); }
+        if (!on && at >= 0) { dots.cells.splice(at, 1); }
+        if (on || at >= 0) { syncDots(); }
+    }
+    // inSight(el): no element from el up to <body> has the class hidden.
+    function inSight(el) {
+        for (; el && el !== document.body; el = el.parentNode) {
+            if (hasClass(el, "hidden")) { return false; }
+        }
+        return true;
+    }
     function dotsHtml(text) {
         var m = /^([\s\S]*?)\s*(?:\u2026|\.\.\.)$/.exec(String(text));
         return esc(m ? m[1] : text) + '<span class="akdots ds1"><span class="akd akd1">.</span>' +
             '<span class="akd akd2">.</span><span class="akd akd3">.</span></span>';
     }
     function dotsInSight() {
-        var root, all, list = [], i;
-        if (life.paused || link.state === "loading") { return list; }
-        root = dialogOpen() ? overlay() : dots.cell;
-        if (!root || hasClass(root, "hidden")) { return list; }
-        all = root.getElementsByTagName("span");
-        for (i = 0; i < all.length; i++) {
-            if (hasClass(all[i], "akdots")) { list.push(all[i]); }
+        var roots, all, list = [], i, k;
+        if (life.paused || link.state === "loading" || hasClass(document.body, "ak-lost")) { return list; }
+        roots = dialogOpen() ? [overlay()] : dots.cells;
+        for (k = 0; k < roots.length; k++) {
+            if (!inSight(roots[k])) { continue; }
+            all = roots[k].getElementsByTagName("span");
+            for (i = 0; i < all.length; i++) {
+                if (hasClass(all[i], "akdots")) { list.push(all[i]); }
+            }
         }
         return list;
     }
@@ -1031,7 +1062,6 @@ var AK = (function () {
     function updateNote(cell, s, o) {
         var u = s && s.update, html = "";
         cell = $(cell);
-        dots.cell = cell;
         if (s && s.package) {
             if (!updSeen.pkg) { updSeen.pkg = s.package; }
             else if (s.package !== updSeen.pkg && u && u.state !== "running") { updSeen.pkg = s.package; reload(false); return; }
@@ -1556,7 +1586,7 @@ var AK = (function () {
         quickDialog: quickDialog, folderPicker: folderPicker, folderNameError: folderNameError, NAME_MAX: NAME_MAX,
         openUrl: openUrl, linkButtons: linkButtons, linkText: linkText, linkAction: linkAction,
         repoFile: repoFile, repoLinks: repoLinks, updateNote: updateNote, updateDialog: updateDialog,
-        schedule: schedule, press: press,
+        schedule: schedule, press: press, dotsHtml: dotsHtml, syncDots: syncDots,
         loading: loading, online: online, offline: offline, isLoading: isLoading,
         TAP_SLOP: TAP_SLOP
     };
